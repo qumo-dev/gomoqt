@@ -771,3 +771,61 @@ func TestClient_Publish_GoawayMigration_And_Lifecycle(t *testing.T) {
 	_, err = client.PublishFunc(ctx, urlC, "/room/2/charlie", publishEcho)
 	assert.ErrorIs(t, err, ErrClientClosed)
 }
+
+func TestClient_AcquireSession_LeaderCancelAndIdleTimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	var accepted atomic.Pointer[Session]
+	_, urlA := startClientTestServer(t, NewTrackMux(0), nil, func(sess *Session) {
+		accepted.Store(sess)
+	}, "")
+
+	enteredOnSession := make(chan struct{})
+	releaseOnSession := make(chan struct{})
+	client := &Client{
+		Dialer:      newTestClientDialer(nil),
+		IdleTimeout: 50 * time.Millisecond,
+		OnSession: func(onCtx context.Context, _ string, _ *Session) error {
+			close(enteredOnSession)
+			select {
+			case <-releaseOnSession:
+				return nil
+			case <-onCtx.Done():
+				return onCtx.Err()
+			}
+		},
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	callCtx, callCancel := context.WithCancel(ctx)
+	sessionErrCh := make(chan error, 1)
+	go func() {
+		_, err := client.Session(callCtx, urlA)
+		sessionErrCh <- err
+	}()
+
+	select {
+	case <-enteredOnSession:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for OnSession")
+	}
+
+	// Canceling the sole leader caller's context must unblock Session immediately
+	// while the background dial finishes.
+	callCancel()
+	select {
+	case err := <-sessionErrCh:
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("singleflight leader did not honor caller context cancellation")
+	}
+
+	// Releasing OnSession installs an unreferenced session that must close once
+	// IdleTimeout elapses rather than leaking.
+	close(releaseOnSession)
+	require.Eventually(t, func() bool {
+		sess := accepted.Load()
+		return sess != nil && sess.Context().Err() != nil
+	}, 5*time.Second, 10*time.Millisecond)
+}

@@ -178,6 +178,7 @@ export class GroupWriter {
 }
 
 const groupDoneCallbacks = new WeakMap<GroupReader, Set<() => void>>();
+const doneGroups = new WeakSet<GroupReader>();
 
 /**
  * Registers a callback invoked once when `group` ends (on `EOFError`, read
@@ -185,6 +186,10 @@ const groupDoneCallbacks = new WeakMap<GroupReader, Set<() => void>>();
  * @internal
  */
 export function onGroupReaderDone(group: GroupReader, fn: () => void): void {
+	if (doneGroups.has(group)) {
+		fn();
+		return;
+	}
 	let set = groupDoneCallbacks.get(group);
 	if (!set) {
 		set = new Set();
@@ -237,6 +242,7 @@ export class GroupReader {
 			return;
 		}
 		this.#doneCalled = true;
+		doneGroups.add(this);
 		this.#onDone?.();
 		const callbacks = groupDoneCallbacks.get(this);
 		if (callbacks) {

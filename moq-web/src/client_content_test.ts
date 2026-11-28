@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertExists, assertInstanceOf } from "@std/assert";
+import { assert, assertEquals, assertExists, assertInstanceOf, assertRejects } from "@std/assert";
 import { FakeTime } from "@std/testing/time";
 import { Buffer } from "@okdaichi/golikejs/bytes";
 import { EOFError } from "@okdaichi/golikejs/io";
@@ -647,6 +647,31 @@ Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", 
 			await client.close();
 		}
 	});
+
+	await t.step("client.close ends active discover with ClientClosedError", async () => {
+		const mock = new HoldOpenAnnounceMock({
+			acceptUniStreamData: [await peerSetupUniStream()],
+			openStreamResponses: [
+				await announceStreamResponse([await announceStartBytes("cam1")], 1),
+			],
+		});
+		const client = new Client({
+			connect: (_u, init) => openMock(mock, init),
+		});
+
+		const gen = client.discover("https://relay-a.example/", "/live/" as const);
+		try {
+			const rb = (await gen.next()).value!;
+			assertEquals(rb.broadcastPath, "/live/cam1");
+			const nextPromise = gen.next();
+			await client.close();
+			await assertRejects(() => nextPromise, ClientClosedError);
+			assertEquals(rb.isActive(), false);
+		} finally {
+			await gen.return(undefined);
+			await client.close();
+		}
+	});
 });
 
 Deno.test("Client respects idleTimeout, closeIdleSessions, and close", async () => {
@@ -998,4 +1023,34 @@ Deno.test("Publication migrates across GOAWAY and ends on session drop or client
 		async () => {},
 	);
 	assertInstanceOf(afterCloseErr, ClientClosedError);
+});
+
+Deno.test("Client skips onSession on pre-ready GOAWAY and retries migration target", async () => {
+	const mockA = new MockWebTransportSession();
+	const mockB = new MockWebTransportSession({
+		openStreamResponses: [await okResponse()],
+	});
+
+	const seenOnSession: string[] = [];
+	const client = new Client({
+		onSession: (url) => {
+			seenOnSession.push(url);
+		},
+		connect: async (url, init) => {
+			if (url === "https://relay-a.example/") {
+				const s = await openMock(mockA, init);
+				init.onGoaway?.("https://relay-b.example/");
+				return s;
+			}
+			return await openMock(mockB, init);
+		},
+	});
+
+	const [tr, err] = await client.subscribe("https://relay-a.example/", "/live/cam", "video");
+	assertEquals(err, undefined);
+	assertExists(tr);
+	assertEquals(seenOnSession, ["https://relay-b.example/"]);
+
+	await tr.close();
+	await client.close();
 });

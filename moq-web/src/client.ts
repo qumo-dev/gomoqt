@@ -167,6 +167,24 @@ function aborted(signal: AbortSignal): Promise<never> {
 	});
 }
 
+/** Races `promise` against `signal` abort, cleaning up the listener on settle. */
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) {
+		return promise;
+	}
+	if (signal.aborted) {
+		return Promise.reject(signal.reason);
+	}
+	let onAbort!: () => void;
+	const abortPromise = new Promise<never>((_, reject) => {
+		onAbort = () => reject(signal.reason);
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+	return Promise.race([promise, abortPromise]).finally(() => {
+		signal.removeEventListener("abort", onAbort);
+	});
+}
+
 /** How long {@link connectAny} gives one URL by default, in milliseconds. */
 export const DEFAULT_ATTEMPT_TIMEOUT = 5000;
 
@@ -308,7 +326,7 @@ interface PooledSession {
 interface PublicationHost {
 	acquireSession(url: string | URL, signal?: AbortSignal): Promise<PooledSession>;
 	releaseSession(ps: PooledSession): void;
-	readonly closedPromise: Promise<void>;
+	onClose(fn: () => void): () => void;
 	isClosed(): boolean;
 }
 
@@ -343,16 +361,23 @@ export class Client {
 	#inFlight = new Map<string, Promise<PooledSession>>();
 	#migrations = new Map<string, string>();
 	#closed = false;
-	#closedPromise: Promise<void>;
-	#resolveClosed!: () => void;
-	/** Overridden in tests via {@link setClientGoawayGraceForTest} if needed; defaults to 2000ms. */
+	#closeListeners = new Set<() => void>();
+	// Overridden in tests via _setGoawayGraceMs; defaults to 2000ms.
 	#goawayGraceMs = DEFAULT_GOAWAY_GRACE_MS;
 
 	constructor(init?: ClientInit) {
 		this.#init = { ...init };
-		this.#closedPromise = new Promise<void>((resolve) => {
-			this.#resolveClosed = resolve;
-		});
+	}
+
+	#onClose(fn: () => void): () => void {
+		if (this.#closed) {
+			fn();
+			return () => {};
+		}
+		this.#closeListeners.add(fn);
+		return () => {
+			this.#closeListeners.delete(fn);
+		};
 	}
 
 	/**
@@ -431,11 +456,11 @@ export class Client {
 
 			let ps: PooledSession;
 			try {
-				ps = signal === undefined
-					? await connecting
-					: await Promise.race([connecting, aborted(signal)]);
+				ps = await raceAbort(connecting, signal);
 			} catch (err) {
-				if (targetKey !== key && this.#migrations.get(key) === targetKey) {
+				if (
+					!signal?.aborted && targetKey !== key && this.#migrations.get(key) === targetKey
+				) {
 					this.#migrations.delete(key);
 				}
 				throw err;
@@ -526,12 +551,21 @@ export class Client {
 			this.#handleGoaway(pooled, preGoaway ?? "");
 		}
 
-		if (this.#closed || sessEnded) {
-			pooled.closed = true;
-			await sess.close().catch(() => {});
+		const abortIfUnusable = async (): Promise<boolean> => {
+			if (!this.#closed && !pooled.draining && !sessEnded && !pooled.closed) {
+				return false;
+			}
+			if (!pooled.closed) {
+				pooled.closed = true;
+				await sess.close().catch(() => {});
+			}
 			if (this.#closed) {
 				throw new ClientClosedError();
 			}
+			return true;
+		};
+
+		if (await abortIfUnusable()) {
 			return pooled;
 		}
 
@@ -543,21 +577,17 @@ export class Client {
 				await sess.close().catch(() => {});
 				throw err;
 			}
-		}
-
-		if (this.#closed || pooled.draining || sessEnded || pooled.closed) {
-			if (pooled.draining && !this.#closed) {
+			if (await abortIfUnusable()) {
 				return pooled;
 			}
-			pooled.closed = true;
-			await sess.close().catch(() => {});
-			if (this.#closed) {
-				throw new ClientClosedError();
-			}
-			return pooled;
 		}
 
 		this.#sessions.set(targetKey, pooled);
+		if (this.#init.idleTimeout !== undefined && this.#init.idleTimeout > 0) {
+			pooled.idleTimer = setTimeout(() => {
+				this.#closeIfIdle(pooled);
+			}, this.#init.idleTimeout);
+		}
 
 		return pooled;
 	}
@@ -865,9 +895,9 @@ export class Client {
 			rb._end();
 			return rb;
 		}
-		this.#closedPromise.then(() => {
+		rb._setStopClient(this.#onClose(() => {
 			rb._end();
-		}).catch(() => {});
+		}));
 		return rb;
 	}
 
@@ -922,11 +952,11 @@ export class Client {
 		signal?.addEventListener("abort", onAbort, { once: true });
 
 		let stopped = false;
-		this.#closedPromise.then(() => {
+		const stopClose = this.#onClose(() => {
 			if (!stopped) {
 				push({ type: "clientClosed" });
 			}
-		}).catch(() => {});
+		});
 
 		const attachGoaway = (ps: PooledSession): void => {
 			ps.goawayPromise.then((newURI) => {
@@ -1020,6 +1050,21 @@ export class Client {
 			}, this.#goawayGraceMs);
 		};
 
+		const tryMigrate = async (newURI: string): Promise<boolean> => {
+			try {
+				await migrate(newURI);
+				return true;
+			} catch (err) {
+				if (signal?.aborted) {
+					return false;
+				}
+				if (this.#closed) {
+					throw new ClientClosedError();
+				}
+				throw err;
+			}
+		};
+
 		try {
 			while (true) {
 				if (events.length === 0) {
@@ -1045,19 +1090,26 @@ export class Client {
 							if (ev.ps !== curPS) {
 								break;
 							}
-							await migrate(ev.newURI);
+							if (!(await tryMigrate(ev.newURI))) {
+								return;
+							}
 							break;
 						}
 						case "err": {
 							if (ev.token !== pumpToken) {
 								break;
 							}
-							if (curPS.draining) {
-								await migrate(curPS.goawayURI);
-								break;
-							}
 							if (signal?.aborted) {
 								return;
+							}
+							if (this.#closed) {
+								throw new ClientClosedError();
+							}
+							if (curPS.draining) {
+								if (!(await tryMigrate(curPS.goawayURI))) {
+									return;
+								}
+								break;
 							}
 							throw ev.err;
 						}
@@ -1074,7 +1126,7 @@ export class Client {
 							}
 
 							const rb = new RemoteBroadcast(this, curPS.key, path);
-							this.#closedPromise.then(() => rb._end()).catch(() => {});
+							rb._setStopClient(this.#onClose(() => rb._end()));
 							bindAnnouncement(rb, ev.ann);
 							active.set(path, rb);
 							yield rb;
@@ -1085,6 +1137,7 @@ export class Client {
 			}
 		} finally {
 			stopped = true;
+			stopClose();
 			signal?.removeEventListener("abort", onAbort);
 			stopGrace();
 			await stopPump();
@@ -1144,7 +1197,7 @@ export class Client {
 		const host: PublicationHost = {
 			acquireSession: (u, sig) => this.#acquireSession(u, sig),
 			releaseSession: (s) => this.#releaseSession(s),
-			closedPromise: this.#closedPromise,
+			onClose: (fn) => this.#onClose(fn),
 			isClosed: () => this.#closed,
 		};
 		const pub = new Publication(host, ps, path, handler);
@@ -1211,7 +1264,11 @@ export class Client {
 			return;
 		}
 		this.#closed = true;
-		this.#resolveClosed();
+		const listeners = [...this.#closeListeners];
+		this.#closeListeners.clear();
+		for (const fn of listeners) {
+			fn();
+		}
 
 		const toClose: PooledSession[] = [];
 		for (const ps of this.#sessions.values()) {
@@ -1258,6 +1315,7 @@ export class RemoteBroadcast {
 	#boundAnn?: Announcement;
 	#migrating = false;
 	#stopAnn?: () => boolean;
+	#stopClient?: () => void;
 	#active = true;
 	#endedPromise: Promise<void>;
 	#resolveEnded!: () => void;
@@ -1332,6 +1390,15 @@ export class RemoteBroadcast {
 	}
 
 	/** @internal */
+	_setStopClient(stop: () => void): void {
+		if (!this.#active) {
+			stop();
+			return;
+		}
+		this.#stopClient = stop;
+	}
+
+	/** @internal */
 	_end(): void {
 		if (!this.#active) {
 			return;
@@ -1339,6 +1406,8 @@ export class RemoteBroadcast {
 		this.#active = false;
 		this.#stopAnn?.();
 		this.#stopAnn = undefined;
+		this.#stopClient?.();
+		this.#stopClient = undefined;
 		this.#resolveEnded();
 	}
 
@@ -1388,6 +1457,7 @@ export class RemoteBroadcast {
 		let cleanupSignal: (() => void) | undefined;
 		if (options?.signal) {
 			const sig = options.signal;
+			let cleaned = false;
 			const signalDone = new Promise<void>((resolve) => {
 				if (sig.aborted) {
 					resolve();
@@ -1395,7 +1465,11 @@ export class RemoteBroadcast {
 				}
 				const onAbort = () => resolve();
 				sig.addEventListener("abort", onAbort, { once: true });
-				cleanupSignal = () => sig.removeEventListener("abort", onAbort);
+				cleanupSignal = () => {
+					if (cleaned) return;
+					cleaned = true;
+					sig.removeEventListener("abort", onAbort);
+				};
 			});
 			done = done ? Promise.race([done, signalDone]) : signalDone;
 		}
@@ -1413,6 +1487,7 @@ export class RemoteBroadcast {
 		}
 		if (cleanupSignal) {
 			onGroupReaderDone(group, cleanupSignal);
+			req.done().then(cleanupSignal, cleanupSignal);
 		}
 		return [group, undefined];
 	}
@@ -1443,6 +1518,7 @@ export class Publication {
 	#curPS?: PooledSession;
 	#curAnn?: Announcement;
 	#stopAnn?: () => boolean;
+	#stopClient?: () => void;
 	#active = true;
 	#closedByUser = false;
 	#err?: Error;
@@ -1479,9 +1555,9 @@ export class Publication {
 			this.#resolveEnded = resolve;
 		});
 
-		this.#host.closedPromise.then(() => {
+		this.#stopClient = this.#host.onClose(() => {
 			this.#resolveStop();
-		}).catch(() => {});
+		});
 	}
 
 	/** Current origin session URI for this publication. */
@@ -1713,11 +1789,14 @@ export class Publication {
 		const oldStop = this.#stopAnn;
 		const oldAnn = this.#curAnn;
 		const ps = this.#curPS;
+		const stopClient = this.#stopClient;
 		this.#stopAnn = undefined;
 		this.#curAnn = undefined;
 		this.#curPS = undefined;
+		this.#stopClient = undefined;
 		oldStop?.();
 		oldAnn?.end();
+		stopClient?.();
 		if (ps) {
 			this.#host.releaseSession(ps);
 		}

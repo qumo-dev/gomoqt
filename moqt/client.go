@@ -198,23 +198,20 @@ func (c *Client) acquireSession(ctx context.Context, rawURL string) (*pooledSess
 		c.mu.Unlock()
 
 		if isLeader {
-			ps, dialErr := c.dialAndInstall(targetKey)
-			if dialErr != nil && targetKey != key {
+			go func() {
+				ps, dialErr := c.dialAndInstall(targetKey)
 				c.mu.Lock()
-				if c.migrations[key] == targetKey {
+				if dialErr != nil && targetKey != key && c.migrations[key] == targetKey {
 					delete(c.migrations, key)
 				}
+				if c.dialing[targetKey] == call {
+					delete(c.dialing, targetKey)
+				}
 				c.mu.Unlock()
-			}
-			call.ps = ps
-			call.err = dialErr
-			close(call.done)
-
-			c.mu.Lock()
-			if c.dialing[targetKey] == call {
-				delete(c.dialing, targetKey)
-			}
-			c.mu.Unlock()
+				call.ps = ps
+				call.err = dialErr
+				close(call.done)
+			}()
 		}
 
 		select {
@@ -318,6 +315,12 @@ func (c *Client) dialAndInstall(targetKey string) (*pooledSession, error) {
 	ps.stopEvict = context.AfterFunc(sess.Context(), func() {
 		c.evictSession(ps)
 	})
+	if c.IdleTimeout > 0 {
+		idleTimeout := c.IdleTimeout
+		ps.idleTimer = time.AfterFunc(idleTimeout, func() {
+			c.closeIfIdle(ps)
+		})
+	}
 	c.mu.Unlock()
 	return ps, nil
 }
@@ -675,24 +678,21 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, req *FetchRequest) (*
 		return nil, err
 	}
 
-	releaseOnce := sync.OnceFunc(func() { c.releaseSession(ps) })
-	stopCtx := context.AfterFunc(ctx, releaseOnce)
-	stopSess := context.AfterFunc(ps.sess.Context(), releaseOnce)
-	origStop := gr.stop
-	gr.stop = func() bool {
-		stopped := false
-		if origStop != nil {
-			stopped = origStop()
-		}
-		stopCtx()
-		stopSess()
-		return stopped
+	var stopOnce sync.Once
+	var stopCtx, stopSess func() bool
+	ready := make(chan struct{})
+	release := func() {
+		stopOnce.Do(func() {
+			<-ready
+			stopCtx()
+			stopSess()
+			c.releaseSession(ps)
+		})
 	}
-	gr.onDone = func() {
-		stopCtx()
-		stopSess()
-		releaseOnce()
-	}
+	stopCtx = context.AfterFunc(ctx, release)
+	stopSess = context.AfterFunc(ps.sess.Context(), release)
+	close(ready)
+	gr.onDone = release
 	return gr, nil
 }
 
@@ -895,6 +895,17 @@ func (c *Client) Discover(ctx context.Context, rawURL string, prefix string) ite
 			return nil
 		}
 
+		yieldMigrateErr := func(mErr error) {
+			if ctx.Err() != nil {
+				return
+			}
+			if closeCtx.Err() != nil {
+				yield(nil, ErrClientClosed)
+				return
+			}
+			yield(nil, mErr)
+		}
+
 		for {
 			select {
 			case <-ctx.Done():
@@ -904,9 +915,7 @@ func (c *Client) Discover(ctx context.Context, rawURL string, prefix string) ite
 				return
 			case <-curPS.goawayCh:
 				if err := migrate(); err != nil {
-					if ctx.Err() == nil {
-						yield(nil, err)
-					}
+					yieldMigrateErr(err)
 					return
 				}
 			case <-graceCh:
@@ -925,19 +934,21 @@ func (c *Client) Discover(ctx context.Context, rawURL string, prefix string) ite
 				}
 			case res := <-annCh:
 				if res.err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					if closeCtx.Err() != nil {
+						yield(nil, ErrClientClosed)
+						return
+					}
 					select {
 					case <-curPS.goawayCh:
 						if err := migrate(); err != nil {
-							if ctx.Err() == nil {
-								yield(nil, err)
-							}
+							yieldMigrateErr(err)
 							return
 						}
 						continue
 					default:
-					}
-					if ctx.Err() != nil {
-						return
 					}
 					yield(nil, res.err)
 					return
@@ -1305,6 +1316,10 @@ func (p *Publication) Reannounce(ctx context.Context) error {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	p.mu.Lock()
 	if p.closed || p.pubCtx.Err() != nil || p.curPS == nil {
 		p.mu.Unlock()
@@ -1385,6 +1400,14 @@ func (p *Publication) monitor() {
 				return
 			}
 		case <-ps.sess.Context().Done():
+			if p.closeByUser.Load() {
+				p.finish(nil)
+				return
+			}
+			if p.client.isClosed() {
+				p.finish(ErrClientClosed)
+				return
+			}
 			select {
 			case <-ps.goawayCh:
 				if err := p.migrate(ps); err != nil {
