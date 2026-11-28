@@ -16,7 +16,7 @@ import { BiStreamTypes, UniStreamTypes } from "./stream_type.ts";
 import { redirectHandler, TrackMux } from "./track_mux.ts";
 import type { BroadcastPath } from "./broadcast_path.ts";
 import type { TrackWriter } from "./track_writer.ts";
-import type { SendStream } from "./internal/webtransport/mod.ts";
+import { type SendStream, WebTransportStreamError } from "./internal/webtransport/mod.ts";
 import {
 	InvalidBroadcastPathError,
 	type Redirect,
@@ -678,18 +678,15 @@ Deno.test("redirectHandler", async (t) => {
 		for (const [name, tt] of Object.entries(cases)) {
 			await st.step(name, async () => {
 				const h = redirectHandler(tt.to);
-				const closedCodes: number[] = [];
+				let closeErr: unknown;
 				const written = await serve(tt.follows, async (tw) => {
-					const origCloseWithError = tw.closeWithError.bind(tw);
-					tw.closeWithError = async (code) => {
-						closedCodes.push(code);
-						await origCloseWithError(code);
-					};
 					await h.serveTrack(tw);
+					closeErr = tw.context.err();
 				});
 
 				assertEquals(written.length, 0);
-				assertEquals(closedCodes, [SubscribeErrorCode.TrackNotFound]);
+				assertInstanceOf(closeErr, WebTransportStreamError);
+				assertEquals(closeErr.code, SubscribeErrorCode.TrackNotFound);
 			});
 		}
 	});

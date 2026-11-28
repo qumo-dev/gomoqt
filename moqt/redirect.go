@@ -100,6 +100,8 @@ func RedirectHandler(to Redirect) TrackHandler {
 	return &redirectHandler{to: to}
 }
 
+var _ TrackHandler = (*redirectHandler)(nil)
+
 type redirectHandler struct {
 	to Redirect
 }
