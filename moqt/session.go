@@ -685,7 +685,12 @@ func (sess *Session) subscribe(ctx context.Context, path BroadcastPath, name Tra
 		if len(via) == 0 {
 			via = []Redirect{{BroadcastPath: path, TrackName: name}}
 		}
-		return sess.followRedirect(ctx, redirectFromMessage(resp.redirect), config, via)
+		to := Redirect{
+			URI:           resp.redirect.ConnectURI,
+			BroadcastPath: BroadcastPath(resp.redirect.BroadcastPath),
+			TrackName:     TrackName(resp.redirect.TrackName),
+		}
+		return sess.followRedirect(ctx, to, config, via)
 	default:
 		cancelStreamWithError(stream, transport.StreamErrorCode(SubscribeErrorCodeInternal))
 		return nil, fmt.Errorf("moqt: unexpected SUBSCRIBE_DROP message before SUBSCRIBE_OK")

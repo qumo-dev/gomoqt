@@ -3,8 +3,6 @@ package moqt
 import (
 	"errors"
 	"fmt"
-
-	"github.com/qumo-dev/gomoqt/moqt/internal/message"
 )
 
 const (
@@ -83,22 +81,6 @@ func (err *RedirectError) Error() string {
 		where = err.Redirect.URI + " " + where
 	}
 	return "moqt: subscription redirected to " + where
-}
-
-func (to Redirect) message() message.SubscribeRedirectMessage {
-	return message.SubscribeRedirectMessage{
-		ConnectURI:    to.URI,
-		BroadcastPath: string(to.BroadcastPath),
-		TrackName:     string(to.TrackName),
-	}
-}
-
-func redirectFromMessage(m *message.SubscribeRedirectMessage) Redirect {
-	return Redirect{
-		URI:           m.ConnectURI,
-		BroadcastPath: BroadcastPath(m.BroadcastPath),
-		TrackName:     TrackName(m.TrackName),
-	}
 }
 
 func (to Redirect) validate() error {

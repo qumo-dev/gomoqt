@@ -230,7 +230,11 @@ func (w *TrackWriter) Redirect(ctx context.Context, to Redirect) error {
 	if w.subscribeStream == nil {
 		return errSubscriptionAnswered
 	}
-	err := w.subscribeStream.writeRedirect(to.message())
+	err := w.subscribeStream.writeRedirect(message.SubscribeRedirectMessage{
+		ConnectURI:    to.URI,
+		BroadcastPath: string(to.BroadcastPath),
+		TrackName:     string(to.TrackName),
+	})
 	if errors.Is(err, errSubscriptionAnswered) {
 		// Nothing was sent: the subscription is as it was.
 		return err
