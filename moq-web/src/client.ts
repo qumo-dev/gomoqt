@@ -175,13 +175,15 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 	if (signal.aborted) {
 		return Promise.reject(signal.reason);
 	}
-	let onAbort!: () => void;
+	let onAbort: (() => void) | undefined;
 	const abortPromise = new Promise<never>((_, reject) => {
 		onAbort = () => reject(signal.reason);
 		signal.addEventListener("abort", onAbort, { once: true });
 	});
 	return Promise.race([promise, abortPromise]).finally(() => {
-		signal.removeEventListener("abort", onAbort);
+		if (onAbort) {
+			signal.removeEventListener("abort", onAbort);
+		}
 	});
 }
 
@@ -348,6 +350,12 @@ function stopAllRedirects(): Error {
 	return StopRedirect;
 }
 
+function closeSessionQuietly(sess: Session): Promise<void> {
+	return sess.close().catch(() => {
+		// reason: best-effort teardown of pooled or abandoned session
+	});
+}
+
 /**
  * Content-oriented MOQ client that pools sessions across relay URLs, follows
  * same-session and cross-session redirects under a single `checkRedirect` policy,
@@ -451,7 +459,9 @@ export class Client {
 					if (this.#inFlight.get(targetKey) === connecting) {
 						this.#inFlight.delete(targetKey);
 					}
-				}).catch(() => {});
+				}).catch(() => {
+					// reason: dial errors are observed by #acquireSession callers
+				});
 			}
 
 			let ps: PooledSession;
@@ -488,10 +498,7 @@ export class Client {
 			throw new ClientClosedError();
 		}
 
-		let resolveGoaway!: (uri: string) => void;
-		const goawayPromise = new Promise<string>((resolve) => {
-			resolveGoaway = resolve;
-		});
+		const { promise: goawayPromise, resolve: resolveGoaway } = Promise.withResolvers<string>();
 		let preGoaway: string | undefined;
 		let sawPreGoaway = false;
 		let onGoawayCallback = (newURI: string): void => {
@@ -545,7 +552,9 @@ export class Client {
 		sess.closed.then(() => {
 			sessEnded = true;
 			this.#evictSession(pooled);
-		}).catch(() => {});
+		}).catch(() => {
+			// reason: eviction handles close; close errors are observed by session callers
+		});
 
 		if (sawPreGoaway) {
 			this.#handleGoaway(pooled, preGoaway ?? "");
@@ -557,7 +566,7 @@ export class Client {
 			}
 			if (!pooled.closed) {
 				pooled.closed = true;
-				await sess.close().catch(() => {});
+				await closeSessionQuietly(sess);
 			}
 			if (this.#closed) {
 				throw new ClientClosedError();
@@ -574,7 +583,7 @@ export class Client {
 				await this.#init.onSession(targetKey, sess);
 			} catch (err) {
 				pooled.closed = true;
-				await sess.close().catch(() => {});
+				await closeSessionQuietly(sess);
 				throw err;
 			}
 			if (await abortIfUnusable()) {
@@ -632,7 +641,7 @@ export class Client {
 		this.#init.onGoaway?.(ps.key, normURI);
 
 		if (closeNow) {
-			ps.session.close().catch(() => {});
+			closeSessionQuietly(ps.session);
 		}
 	}
 
@@ -651,7 +660,7 @@ export class Client {
 					clearTimeout(ps.idleTimer);
 					ps.idleTimer = undefined;
 				}
-				ps.session.close().catch(() => {});
+				closeSessionQuietly(ps.session);
 			} else if (
 				this.#init.idleTimeout !== undefined &&
 				this.#init.idleTimeout > 0 &&
@@ -673,7 +682,7 @@ export class Client {
 			}
 			this.#draining.delete(ps);
 			ps.closed = true;
-			ps.session.close().catch(() => {});
+			closeSessionQuietly(ps.session);
 		}
 	}
 
@@ -729,10 +738,10 @@ export class Client {
 		config?: TrackConfig,
 	): Promise<[TrackReader, undefined] | [undefined, Error]> {
 		const [track, , err] = await this._subscribeResolved(url, path, name, config);
-		if (err) {
+		if (track === undefined) {
 			return [undefined, err];
 		}
-		return [track!, undefined];
+		return [track, undefined];
 	}
 
 	/** @internal */
@@ -805,6 +814,7 @@ export class Client {
 					new RedirectError(to, new InvalidBroadcastPathError(to.broadcastPath)),
 				];
 			}
+			const nextPath = validateBroadcastPath(to.broadcastPath);
 			if (to.uri !== "") {
 				try {
 					curUrl = normalizeUrl(to.uri);
@@ -821,7 +831,7 @@ export class Client {
 			}
 
 			via = [...via, to];
-			curPath = to.broadcastPath as BroadcastPath;
+			curPath = nextPath;
 			curName = to.trackName;
 		}
 	}
@@ -963,7 +973,7 @@ export class Client {
 				if (!stopped) {
 					push({ type: "goaway", ps, newURI });
 				}
-			}).catch(() => {});
+			});
 		};
 		attachGoaway(curPS);
 
@@ -992,7 +1002,9 @@ export class Client {
 			pumpResolve?.();
 			pumpResolve = undefined;
 			if (curAR) {
-				await curAR.close().catch(() => {});
+				await curAR.close().catch(() => {
+					// reason: best-effort close during discover stop or migration
+				});
 			}
 			await pumpDone;
 		};
@@ -1080,7 +1092,10 @@ export class Client {
 				}
 
 				while (events.length > 0) {
-					const ev = events.shift()!;
+					const ev = events.shift();
+					if (ev === undefined) {
+						break;
+					}
 					switch (ev.type) {
 						case "abort":
 							return;
@@ -1131,6 +1146,10 @@ export class Client {
 							active.set(path, rb);
 							yield rb;
 							break;
+						}
+						default: {
+							const _: never = ev;
+							void _;
 						}
 					}
 				}
@@ -1318,7 +1337,7 @@ export class RemoteBroadcast {
 	#stopClient?: () => void;
 	#active = true;
 	#endedPromise: Promise<void>;
-	#resolveEnded!: () => void;
+	#resolveEnded: () => void;
 
 	constructor(client: Client, uri: string, path: BroadcastPath) {
 		this.#client = client;
@@ -1326,9 +1345,9 @@ export class RemoteBroadcast {
 		this.broadcastPath = path;
 		this.#resolvedUri = uri;
 		this.#resolvedPath = path;
-		this.#endedPromise = new Promise<void>((resolve) => {
-			this.#resolveEnded = resolve;
-		});
+		const { promise, resolve } = Promise.withResolvers<void>();
+		this.#endedPromise = promise;
+		this.#resolveEnded = resolve;
 	}
 
 	/** Current origin session URI. */
@@ -1525,11 +1544,11 @@ export class Publication {
 
 	#abortController = new AbortController();
 	#stopPromise: Promise<void>;
-	#resolveStop!: () => void;
+	#resolveStop: () => void;
 	#supersededPromise: Promise<void>;
-	#resolveSuperseded!: () => void;
+	#resolveSuperseded: () => void;
 	#endedPromise: Promise<void>;
-	#resolveEnded!: () => void;
+	#resolveEnded: () => void;
 	#monitorDone: Promise<void> = Promise.resolve();
 	#opChain: Promise<void> = Promise.resolve();
 
@@ -1545,15 +1564,15 @@ export class Publication {
 		this.broadcastPath = path;
 		this.#handler = handler;
 
-		this.#stopPromise = new Promise<void>((resolve) => {
-			this.#resolveStop = resolve;
-		});
-		this.#supersededPromise = new Promise<void>((resolve) => {
-			this.#resolveSuperseded = resolve;
-		});
-		this.#endedPromise = new Promise<void>((resolve) => {
-			this.#resolveEnded = resolve;
-		});
+		const stop = Promise.withResolvers<void>();
+		this.#stopPromise = stop.promise;
+		this.#resolveStop = stop.resolve;
+		const superseded = Promise.withResolvers<void>();
+		this.#supersededPromise = superseded.promise;
+		this.#resolveSuperseded = superseded.resolve;
+		const ended = Promise.withResolvers<void>();
+		this.#endedPromise = ended.promise;
+		this.#resolveEnded = ended.resolve;
 
 		this.#stopClient = this.#host.onClose(() => {
 			this.#resolveStop();
@@ -1729,6 +1748,10 @@ export class Publication {
 							: new Error("moq: session closed"),
 					);
 					return;
+				default: {
+					const _: never = winner;
+					return _;
+				}
 			}
 		}
 	}

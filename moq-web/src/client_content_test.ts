@@ -1,4 +1,12 @@
-import { assert, assertEquals, assertExists, assertInstanceOf, assertRejects } from "@std/assert";
+import {
+	assertEquals,
+	assertExists,
+	assertGreater,
+	assertGreaterOrEqual,
+	assertInstanceOf,
+	assertNotStrictEquals,
+	assertRejects,
+} from "@std/assert";
 import { FakeTime } from "@std/testing/time";
 import { Buffer } from "@okdaichi/golikejs/bytes";
 import { EOFError } from "@okdaichi/golikejs/io";
@@ -21,12 +29,13 @@ import {
 } from "./internal/message/mod.ts";
 import { MESSAGE_TYPE_SUBSCRIBE_OK, MESSAGE_TYPE_SUBSCRIBE_REDIRECT } from "./subscribe_stream.ts";
 import { BiStreamTypes, UniStreamTypes } from "./stream_type.ts";
-import { DefaultTrackMux } from "./track_mux.ts";
+import { DefaultTrackMux, type TrackHandler } from "./track_mux.ts";
 import type { ConnectInit } from "./options.ts";
 import { FetchRequest } from "./fetch.ts";
 import { Frame } from "./frame.ts";
 import {
 	ClientClosedError,
+	InvalidBroadcastPathError,
 	PublicationClosedError,
 	type Redirect,
 	RedirectError,
@@ -143,7 +152,7 @@ function concat(chunks: Uint8Array[]): Uint8Array {
 	return out;
 }
 
-Deno.test("Client pools sessions across concurrent subscribes and isolates DefaultTrackMux", async () => {
+Deno.test("Client.subscribe pools sessions and isolates DefaultTrackMux", async () => {
 	const defaultMux = DefaultTrackMux;
 	await defaultMux.publishFunc(
 		new Promise<void>(() => {}),
@@ -176,8 +185,8 @@ Deno.test("Client pools sessions across concurrent subscribes and isolates Defau
 	assertExists(t2);
 	assertEquals(connectCount, 1);
 	assertEquals(createdInits.length, 1);
-	assert(createdInits[0]?.mux !== undefined);
-	assert(createdInits[0]?.mux !== defaultMux, "must not expose DefaultTrackMux");
+	assertExists(createdInits[0]?.mux);
+	assertNotStrictEquals(createdInits[0]?.mux, defaultMux, "must not expose DefaultTrackMux");
 	assertEquals(createdInits[0]?.mux?.trackInfo("/local-secret", "video"), undefined);
 
 	await t1.close();
@@ -459,8 +468,8 @@ Deno.test("RemoteBroadcast remembers redirect target for fetchGroup and trackInf
 	await client.close();
 });
 
-Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", async (t) => {
-	class HoldOpenAnnounceMock extends MockWebTransportSession {
+Deno.test("Client.discover", async (t) => {
+	class FakeAnnounceTransport extends MockWebTransportSession {
 		#streamUnblocks: Array<() => void> = [];
 		#goawayReady?: Promise<void>;
 		#releaseGoaway?: () => void;
@@ -545,7 +554,7 @@ Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", 
 	}
 
 	await t.step("ANNOUNCE_END closes RemoteBroadcast", async () => {
-		const mock = new HoldOpenAnnounceMock({
+		const mock = new FakeAnnounceTransport({
 			acceptUniStreamData: [await peerSetupUniStream()],
 			openStreamResponses: [
 				concat([
@@ -562,7 +571,8 @@ Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", 
 		const gen = client.discover("https://relay-a.example/", "/live/" as const, {
 			signal: ac.signal,
 		});
-		const rb = (await gen.next()).value!;
+		const rb = (await gen.next()).value;
+		assertExists(rb);
 		assertEquals(rb.broadcastPath, "/live/cam1");
 		await rb.ended();
 		assertEquals(rb.isActive(), false);
@@ -575,7 +585,7 @@ Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", 
 	await t.step("GOAWAY migrates seamlessly without duplicate yields", async () => {
 		using time = new FakeTime();
 
-		const mockA = new HoldOpenAnnounceMock({
+		const mockA = new FakeAnnounceTransport({
 			acceptUniStreamData: [await peerSetupUniStream()],
 			openStreamResponses: [
 				await announceStreamResponse([
@@ -587,7 +597,7 @@ Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", 
 				await goawayStreamItem("https://relay-b.example/"),
 			],
 		}, true);
-		const mockB = new HoldOpenAnnounceMock({
+		const mockB = new FakeAnnounceTransport({
 			acceptUniStreamData: [await peerSetupUniStream()],
 			openStreamResponses: [
 				await announceStreamResponse([
@@ -612,8 +622,10 @@ Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", 
 		});
 
 		try {
-			const first = (await gen.next()).value!;
-			const second = (await gen.next()).value!;
+			const first = (await gen.next()).value;
+			const second = (await gen.next()).value;
+			assertExists(first);
+			assertExists(second);
 			assertEquals([first.broadcastPath, second.broadcastPath], [
 				"/live/survives",
 				"/live/vanishes-on-migrate",
@@ -622,7 +634,8 @@ Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", 
 			const thirdPromise = gen.next();
 			mockA.triggerGoaway();
 			await time.runMicrotasks();
-			const third = (await thirdPromise).value!;
+			const third = (await thirdPromise).value;
+			assertExists(third);
 			assertEquals(third.broadcastPath, "/live/only-on-b");
 			assertEquals(goaways, [["https://relay-a.example/", "https://relay-b.example/"]]);
 
@@ -649,7 +662,7 @@ Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", 
 	});
 
 	await t.step("client.close ends active discover with ClientClosedError", async () => {
-		const mock = new HoldOpenAnnounceMock({
+		const mock = new FakeAnnounceTransport({
 			acceptUniStreamData: [await peerSetupUniStream()],
 			openStreamResponses: [
 				await announceStreamResponse([await announceStartBytes("cam1")], 1),
@@ -661,7 +674,8 @@ Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", 
 
 		const gen = client.discover("https://relay-a.example/", "/live/" as const);
 		try {
-			const rb = (await gen.next()).value!;
+			const rb = (await gen.next()).value;
+			assertExists(rb);
 			assertEquals(rb.broadcastPath, "/live/cam1");
 			const nextPromise = gen.next();
 			await client.close();
@@ -674,77 +688,141 @@ Deno.test("Client.discover handles ANNOUNCE_END and seamless GOAWAY migration", 
 	});
 });
 
-Deno.test("Client respects idleTimeout, closeIdleSessions, and close", async () => {
-	using time = new FakeTime();
+Deno.test("Client session lifecycle", async (t) => {
+	await t.step("closes idle sessions after idleTimeout", async () => {
+		using time = new FakeTime();
 
-	const mock1 = new MockWebTransportSession({
-		openStreamResponses: [await okResponse(), await fetchGroupResponse("g1")],
+		const mock = new MockWebTransportSession({
+			openStreamResponses: [await okResponse(), await fetchGroupResponse("g1")],
+		});
+		let sessionClosed = false;
+		const client = new Client({
+			idleTimeout: 50,
+			connect: async (_u, init) => {
+				const s = await openMock(mock, init);
+				s.closed.then(() => {
+					sessionClosed = true;
+				});
+				return s;
+			},
+		});
+
+		const [tr] = await client.subscribe("https://relay.example/", "/live/cam", "video");
+		assertExists(tr);
+		const [gr] = await client.fetch(
+			"https://relay.example/",
+			new FetchRequest({
+				broadcastPath: "/live/cam",
+				trackName: "video",
+				priority: 0,
+				groupSequence: 1,
+			}),
+		);
+		assertExists(gr);
+
+		await time.tickAsync(200);
+		assertEquals(sessionClosed, false);
+
+		const f = new Frame(new ArrayBuffer(32));
+		await gr.readFrame(f);
+		await gr.readFrame(f);
+		await tr.close();
+		await time.runMicrotasks();
+
+		await time.tickAsync(30);
+		assertEquals(sessionClosed, false);
+		await time.tickAsync(30);
+		assertEquals(sessionClosed, true);
+		await client.close();
 	});
-	const mock2 = new MockWebTransportSession({
-		openStreamResponses: [await okResponse()],
+
+	await t.step("closes idle sessions immediately on closeIdleSessions", async () => {
+		const mock = new MockWebTransportSession({
+			openStreamResponses: [await okResponse()],
+		});
+		let sessionClosed = false;
+		const client = new Client({
+			connect: async (_u, init) => {
+				const s = await openMock(mock, init);
+				s.closed.then(() => {
+					sessionClosed = true;
+				});
+				return s;
+			},
+		});
+
+		const [tr] = await client.subscribe("https://relay.example/", "/live/cam", "video");
+		assertExists(tr);
+		await client.closeIdleSessions();
+		assertEquals(sessionClosed, false);
+
+		await tr.close();
+		await Promise.resolve();
+		await client.closeIdleSessions();
+		assertEquals(sessionClosed, true);
+		await client.close();
 	});
 
-	const closedFlags = [false, false];
-	let idx = 0;
-	const client = new Client({
-		idleTimeout: 50,
-		connect: async (_u, init) => {
-			const i = idx++;
-			const s = await openMock(i === 0 ? mock1 : mock2, init);
-			s.closed.then(() => {
-				closedFlags[i] = true;
-			});
-			return s;
-		},
+	await t.step("rejects operations after close", async () => {
+		const client = new Client();
+
+		await client.close();
+		const [, errAfterClose] = await client.subscribe(
+			"https://relay.example/",
+			"/live/cam",
+			"video",
+		);
+
+		assertInstanceOf(errAfterClose, ClientClosedError);
 	});
-
-	const [tr] = await client.subscribe("https://relay.example/", "/live/cam", "video");
-	assertExists(tr);
-	const [gr] = await client.fetch(
-		"https://relay.example/",
-		new FetchRequest({
-			broadcastPath: "/live/cam",
-			trackName: "video",
-			priority: 0,
-			groupSequence: 1,
-		}),
-	);
-	assertExists(gr);
-
-	await time.tickAsync(200);
-	assertEquals(closedFlags[0], false);
-
-	const f = new Frame(new ArrayBuffer(32));
-	await gr.readFrame(f);
-	await gr.readFrame(f);
-	await tr.close();
-	await time.runMicrotasks();
-
-	await time.tickAsync(30);
-	assertEquals(closedFlags[0], false);
-	await time.tickAsync(30);
-	assertEquals(closedFlags[0], true);
-
-	// closeIdleSessions immediately closes idle pooled sessions without waiting.
-	const [tr2] = await client.subscribe("https://relay.example/", "/live/cam", "video");
-	assertExists(tr2);
-	await client.closeIdleSessions();
-	assertEquals(closedFlags[1], false);
-	await tr2.close();
-	await time.runMicrotasks();
-	await client.closeIdleSessions();
-	assertEquals(closedFlags[1], true);
-
-	await client.close();
-	const [, errAfterClose] = await client.subscribe(
-		"https://relay.example/",
-		"/live/cam",
-		"video",
-	);
-	assertInstanceOf(errAfterClose, ClientClosedError);
 });
 
-Deno.test("Client.publish shares pooled session with subscribe and isolates redirected relays", async () => {
+Deno.test("Client.publish rejects invalid arguments", async (t) => {
+	const client = new Client();
+	const cases = [
+		{
+			name: "invalid broadcast path",
+			run: () =>
+				client.publishFunc(
+					"https://relay-a.example/",
+					"bad-path" as `/${string}`,
+					async () => {},
+				),
+			wantErr: InvalidBroadcastPathError,
+		},
+		{
+			name: "nil handler",
+			run: () =>
+				client.publish(
+					"https://relay-a.example/",
+					"/room/1/alice",
+					undefined as unknown as TrackHandler,
+				),
+			wantErr: Error,
+		},
+		{
+			name: "nil function",
+			run: () =>
+				client.publishFunc(
+					"https://relay-a.example/",
+					"/room/1/alice",
+					undefined as unknown as () => Promise<void>,
+				),
+			wantErr: Error,
+		},
+	] as const;
+
+	for (const c of cases) {
+		await t.step(c.name, async () => {
+			const [pub, err] = await c.run();
+			assertEquals(pub, undefined);
+			assertInstanceOf(err, c.wantErr);
+		});
+	}
+	await client.close();
+});
+
+Deno.test("Client.publish isolation and pooling", async () => {
 	const defaultMux = DefaultTrackMux;
 	await defaultMux.publishFunc(
 		new Promise<void>(() => {}),
@@ -784,28 +862,6 @@ Deno.test("Client.publish shares pooled session with subscribe and isolates redi
 		},
 	});
 
-	// Input validation checks.
-	const [, badPathErr] = await client.publishFunc(
-		"https://relay-a.example/",
-		"bad-path" as `/${string}`,
-		async () => {},
-	);
-	assert(badPathErr !== undefined);
-	// deno-lint-ignore no-explicit-any
-	const [, nilHandlerErr] = await client.publish(
-		"https://relay-a.example/",
-		"/room/1/alice",
-		null as any,
-	);
-	assert(nilHandlerErr !== undefined);
-	// deno-lint-ignore no-explicit-any
-	const [, nilFnErr] = await client.publishFunc(
-		"https://relay-a.example/",
-		"/room/1/alice",
-		null as any,
-	);
-	assert(nilFnErr !== undefined);
-
 	const [tr, subErr] = await client.subscribe(
 		"https://relay-a.example/",
 		"/server/track",
@@ -828,7 +884,7 @@ Deno.test("Client.publish shares pooled session with subscribe and isolates redi
 	assertEquals(dialsA, 1);
 
 	assertExists(muxA);
-	assert(muxA.trackInfo("/room/1/alice", "audio") !== undefined);
+	assertExists(muxA.trackInfo("/room/1/alice", "audio"));
 	assertEquals(defaultMux.trackInfo("/room/1/alice", "audio"), undefined);
 
 	// Follow cross-session redirect to relay B and verify relay B sees neither relay A's pub nor DefaultTrackMux.
@@ -851,14 +907,14 @@ Deno.test("Client.publish shares pooled session with subscribe and isolates redi
 	await defaultMux.close();
 });
 
-Deno.test("Publication.reannounce, supersession, and idleTimeout", async () => {
+Deno.test("Publication lifecycle", async () => {
 	using time = new FakeTime();
 
 	const mock = new MockWebTransportSession({
 		acceptUniStreamData: [await peerSetupUniStream()],
 		acceptStreamData: [await announceRequestStreamItem("/room/1/")],
 	});
-	const closedFlags = [false];
+	let sessionClosed = false;
 	let sessionMux: ConnectInit["mux"];
 	const client = new Client({
 		idleTimeout: 50,
@@ -866,7 +922,7 @@ Deno.test("Publication.reannounce, supersession, and idleTimeout", async () => {
 			sessionMux = init.mux;
 			const s = await openMock(mock, init);
 			s.closed.then(() => {
-				closedFlags[0] = true;
+				sessionClosed = true;
 			});
 			return s;
 		},
@@ -882,16 +938,18 @@ Deno.test("Publication.reannounce, supersession, and idleTimeout", async () => {
 
 	// Wait until mock peer announce stream writes ANNOUNCE_OK + initial ANNOUNCE_START.
 	await time.runMicrotasks();
-	assert(mock.acceptStreamWrittenData[0]!.length >= 3);
-	const beforeCount = mock.acceptStreamWrittenData[0]!.length;
+	const written0 = mock.acceptStreamWrittenData[0];
+	assertExists(written0);
+	assertGreaterOrEqual(written0.length, 3);
+	const beforeCount = written0.length;
 
 	// reannounce emits ANNOUNCE_END then ANNOUNCE_START without ending Publication.
 	const reannErr = await pub1.reannounce();
 	assertEquals(reannErr, undefined);
 	assertEquals(pub1.isActive(), true);
 	await time.runMicrotasks();
-	assert(mock.acceptStreamWrittenData[0]!.length > beforeCount);
-	assert(sessionMux?.trackInfo("/room/1/alice", "audio") !== undefined);
+	assertGreater(written0.length, beforeCount);
+	assertExists(sessionMux?.trackInfo("/room/1/alice", "audio"));
 
 	// Second publication on the same (url, path) supersedes pub1 cleanly.
 	const [pub2, err2] = await client.publishFunc(
@@ -908,7 +966,7 @@ Deno.test("Publication.reannounce, supersession, and idleTimeout", async () => {
 
 	// Active publication keeps session alive past idleTimeout.
 	await time.tickAsync(200);
-	assertEquals(closedFlags[0], false);
+	assertEquals(sessionClosed, false);
 
 	// Closing pub2 releases the session ref and schedules idleTimeout close.
 	await pub2.close();
@@ -918,12 +976,12 @@ Deno.test("Publication.reannounce, supersession, and idleTimeout", async () => {
 	assertEquals(sessionMux?.trackInfo("/room/1/alice", "audio"), undefined);
 
 	await time.tickAsync(60);
-	assertEquals(closedFlags[0], true);
+	assertEquals(sessionClosed, true);
 	await client.close();
 });
 
-Deno.test("Publication migrates across GOAWAY and ends on session drop or client close", async () => {
-	class GatedGoawayMock extends MockWebTransportSession {
+Deno.test("Publication migrates across GOAWAY and handles termination", async (t) => {
+	class FakeGoawayTransport extends MockWebTransportSession {
 		#goawayReady: Promise<void>;
 		#release?: () => void;
 		constructor(init: ConstructorParameters<typeof MockWebTransportSession>[0]) {
@@ -946,86 +1004,85 @@ Deno.test("Publication migrates across GOAWAY and ends on session drop or client
 		}
 	}
 
-	const mockA = new GatedGoawayMock({
-		acceptStreamData: [await goawayStreamItem("https://relay-b.example/")],
-	});
-	const mockB = new MockWebTransportSession();
-	const mockC = new MockWebTransportSession();
+	await t.step("migrates publication across GOAWAY and ends on drop", async () => {
+		const mockA = new FakeGoawayTransport({
+			acceptStreamData: [await goawayStreamItem("https://relay-b.example/")],
+		});
+		const mockB = new MockWebTransportSession();
 
-	let muxA: ConnectInit["mux"];
-	let muxB: ConnectInit["mux"];
-	const closedA = { done: false };
-	const sessionHooks: string[] = [];
+		let muxA: ConnectInit["mux"];
+		let muxB: ConnectInit["mux"];
+		let sessAClosed: Promise<unknown> | undefined;
+		const sessionHooks: string[] = [];
 
-	const client = new Client({
-		onSession: (url) => {
-			sessionHooks.push(url);
-		},
-		connect: async (url, init) => {
-			if (url === "https://relay-a.example/") {
-				muxA = init.mux;
-				const s = await openMock(mockA, init);
-				s.closed.then(() => {
-					closedA.done = true;
-				});
-				return s;
-			}
-			if (url === "https://relay-b.example/") {
+		const client = new Client({
+			onSession: (url) => {
+				sessionHooks.push(url);
+			},
+			connect: async (url, init) => {
+				if (url === "https://relay-a.example/") {
+					muxA = init.mux;
+					const s = await openMock(mockA, init);
+					sessAClosed = s.closed;
+					return s;
+				}
 				muxB = init.mux;
 				return await openMock(mockB, init);
-			}
-			return await openMock(mockC, init);
-		},
+			},
+		});
+
+		const [pub, err] = await client.publishFunc(
+			"https://relay-a.example/",
+			"/room/1/alice",
+			async () => {},
+		);
+		assertEquals(err, undefined);
+		assertExists(pub);
+
+		mockA.triggerGoaway();
+		await sessAClosed;
+		assertEquals(pub.uri, "https://relay-b.example/");
+		assertEquals(pub.isActive(), true);
+		assertEquals(sessionHooks, ["https://relay-a.example/", "https://relay-b.example/"]);
+		assertExists(muxB?.trackInfo("/room/1/alice", "audio"));
+		assertEquals(muxA?.trackInfo("/room/1/alice", "audio"), undefined);
+
+		mockB.close();
+		await pub.ended();
+		assertEquals(pub.isActive(), false);
+		assertInstanceOf(pub.err(), Error);
+		await client.close();
 	});
 
-	const [pub, err] = await client.publishFunc(
-		"https://relay-a.example/",
-		"/room/1/alice",
-		async () => {},
-	);
-	assertEquals(err, undefined);
-	assertExists(pub);
+	await t.step("client.close ends active publication with ClientClosedError", async () => {
+		const mockC = new MockWebTransportSession();
+		const client = new Client({
+			connect: (_url, init) => openMock(mockC, init),
+		});
 
-	mockA.triggerGoaway();
-	for (let i = 0; i < 20 && pub.uri !== "https://relay-b.example/"; i++) {
-		await new Promise((r) => setTimeout(r, 0));
-	}
-	assertEquals(pub.uri, "https://relay-b.example/");
-	assertEquals(pub.isActive(), true);
-	assertEquals(sessionHooks, ["https://relay-a.example/", "https://relay-b.example/"]);
-	assert(muxB?.trackInfo("/room/1/alice", "audio") !== undefined);
-	assertEquals(muxA?.trackInfo("/room/1/alice", "audio"), undefined);
-	assertEquals(closedA.done, true);
+		const [pubC, errC] = await client.publishFunc(
+			"https://relay-c.example/",
+			"/room/2/bob",
+			async () => {},
+		);
+		assertEquals(errC, undefined);
+		assertExists(pubC);
 
-	// Involuntary session drop without GOAWAY ends publication with an error.
-	mockB.close();
-	await pub.ended();
-	assertEquals(pub.isActive(), false);
-	assert(pub.err() !== undefined);
+		await client.close();
+		await pubC.ended();
+		assertEquals(pubC.isActive(), false);
+		assertInstanceOf(pubC.err(), ClientClosedError);
 
-	// Client.close ends active publications with ClientClosedError.
-	const [pubC, errC] = await client.publishFunc(
-		"https://relay-c.example/",
-		"/room/2/bob",
-		async () => {},
-	);
-	assertEquals(errC, undefined);
-	assertExists(pubC);
-
-	await client.close();
-	await pubC.ended();
-	assertEquals(pubC.isActive(), false);
-	assertInstanceOf(pubC.err(), ClientClosedError);
-
-	const [, afterCloseErr] = await client.publishFunc(
-		"https://relay-c.example/",
-		"/room/2/charlie",
-		async () => {},
-	);
-	assertInstanceOf(afterCloseErr, ClientClosedError);
+		const [, afterCloseErr] = await client.publishFunc(
+			"https://relay-c.example/",
+			"/room/2/charlie",
+			async () => {},
+		);
+		assertInstanceOf(afterCloseErr, ClientClosedError);
+	});
 });
 
-Deno.test("Client skips onSession on pre-ready GOAWAY and retries migration target", async () => {
+Deno.test("Client skips onSession on pre-ready GOAWAY", async () => {
 	const mockA = new MockWebTransportSession();
 	const mockB = new MockWebTransportSession({
 		openStreamResponses: [await okResponse()],

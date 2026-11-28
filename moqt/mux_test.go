@@ -2397,11 +2397,11 @@ func TestTrackMux_ReannounceAfterAllEndedKeepsSubscriber(t *testing.T) {
 
 	writeCh := make(chan struct{}, 8)
 	subCtx, cancelSub := context.WithCancel(ctx)
-	mockStream := &fakeQUICStream{
+	stream := &fakeQUICStream{
 		parentCtx:   subCtx,
 		writeNotify: writeCh,
 	}
-	aw := newAnnouncementWriter(mockStream, "/room/1/", 0, 0, nil, nil)
+	aw := newAnnouncementWriter(stream, "/room/1/", 0, 0, nil, nil)
 
 	var wg sync.WaitGroup
 	wg.Go(func() {

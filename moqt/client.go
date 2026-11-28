@@ -284,7 +284,7 @@ func (c *Client) dialAndInstall(targetKey string) (*pooledSession, error) {
 		wasClosed := c.closed
 		ps.closed = true
 		c.mu.Unlock()
-		_ = sess.CloseWithError(NoError, "")
+		_ = sess.CloseWithError(NoError, "") // not actionable: best-effort cleanup of abandoned dial session
 		if wasClosed {
 			return nil, ErrClientClosed
 		}
@@ -294,7 +294,7 @@ func (c *Client) dialAndInstall(targetKey string) (*pooledSession, error) {
 
 	if c.OnSession != nil {
 		if err := c.OnSession(dialCtx, targetKey, sess); err != nil {
-			_ = sess.CloseWithError(NoError, "")
+			_ = sess.CloseWithError(NoError, "") // not actionable: best-effort cleanup of abandoned dial session
 			return nil, err
 		}
 	}
@@ -304,7 +304,7 @@ func (c *Client) dialAndInstall(targetKey string) (*pooledSession, error) {
 		wasClosed := c.closed
 		ps.closed = true
 		c.mu.Unlock()
-		_ = sess.CloseWithError(NoError, "")
+		_ = sess.CloseWithError(NoError, "") // not actionable: best-effort cleanup of abandoned dial session
 		if wasClosed {
 			return nil, ErrClientClosed
 		}
@@ -325,12 +325,22 @@ func (c *Client) dialAndInstall(targetKey string) (*pooledSession, error) {
 	return ps, nil
 }
 
+func closePooledSession(ps *pooledSession) {
+	if ps == nil || ps.sess == nil {
+		return
+	}
+	if ps.stopEvict != nil {
+		ps.stopEvict()
+	}
+	_ = ps.sess.CloseWithError(NoError, "") // not actionable: best-effort teardown of pooled session
+}
+
 func (c *Client) releaseSession(ps *pooledSession) {
 	if ps == nil {
 		return
 	}
 
-	var toClose *Session
+	var toClose *pooledSession
 
 	c.mu.Lock()
 	if ps.refs > 0 {
@@ -344,7 +354,7 @@ func (c *Client) releaseSession(ps *pooledSession) {
 				ps.idleTimer.Stop()
 				ps.idleTimer = nil
 			}
-			toClose = ps.sess
+			toClose = ps
 		} else if c.IdleTimeout > 0 && c.sessions[ps.key] == ps && !c.closed {
 			idleTimeout := c.IdleTimeout
 			ps.idleTimer = time.AfterFunc(idleTimeout, func() {
@@ -354,16 +364,11 @@ func (c *Client) releaseSession(ps *pooledSession) {
 	}
 	c.mu.Unlock()
 
-	if toClose != nil {
-		if ps.stopEvict != nil {
-			ps.stopEvict()
-		}
-		_ = toClose.CloseWithError(NoError, "")
-	}
+	closePooledSession(toClose)
 }
 
 func (c *Client) closeIfIdle(ps *pooledSession) {
-	var toClose *Session
+	var toClose *pooledSession
 
 	c.mu.Lock()
 	if ps.refs == 0 && !ps.closed {
@@ -373,16 +378,11 @@ func (c *Client) closeIfIdle(ps *pooledSession) {
 		delete(c.draining, ps)
 		ps.closed = true
 		ps.idleTimer = nil
-		toClose = ps.sess
+		toClose = ps
 	}
 	c.mu.Unlock()
 
-	if toClose != nil {
-		if ps.stopEvict != nil {
-			ps.stopEvict()
-		}
-		_ = toClose.CloseWithError(NoError, "")
-	}
+	closePooledSession(toClose)
 }
 
 func (c *Client) evictSession(ps *pooledSession) {
@@ -407,7 +407,7 @@ func (c *Client) handleGoaway(ps *pooledSession, newSessionURI string) {
 		}
 	}
 
-	var toClose *Session
+	var toClose *pooledSession
 
 	c.mu.Lock()
 	if ps.draining {
@@ -428,7 +428,7 @@ func (c *Client) handleGoaway(ps *pooledSession, newSessionURI string) {
 	if !ps.closed && ps.sess != nil {
 		if ps.refs == 0 {
 			ps.closed = true
-			toClose = ps.sess
+			toClose = ps
 		} else {
 			c.draining[ps] = struct{}{}
 		}
@@ -444,12 +444,7 @@ func (c *Client) handleGoaway(ps *pooledSession, newSessionURI string) {
 		c.OnGoaway(ps.key, normURI)
 	}
 
-	if toClose != nil {
-		if ps.stopEvict != nil {
-			ps.stopEvict()
-		}
-		_ = toClose.CloseWithError(NoError, "")
-	}
+	closePooledSession(toClose)
 }
 
 // Session returns a pooled active Session for rawURL, dialing one if needed.
@@ -500,10 +495,7 @@ func (c *Client) CloseIdleSessions() {
 	c.mu.Unlock()
 
 	for _, ps := range toClose {
-		if ps.stopEvict != nil {
-			ps.stopEvict()
-		}
-		_ = ps.sess.CloseWithError(NoError, "")
+		closePooledSession(ps)
 	}
 }
 
@@ -702,6 +694,9 @@ func (c *Client) TrackInfo(ctx context.Context, rawURL string, path BroadcastPat
 	if ctx == nil {
 		return nil, errors.New("nil context")
 	}
+	if !isValidPath(path) {
+		return nil, fmt.Errorf("invalid broadcast path: %q", path)
+	}
 	ps, err := c.acquireSession(ctx, rawURL)
 	if err != nil {
 		return nil, err
@@ -712,7 +707,7 @@ func (c *Client) TrackInfo(ctx context.Context, rawURL string, path BroadcastPat
 }
 
 // Broadcast returns a RemoteBroadcast handle bound to (rawURL, path) without
-// waiting for an announcement.
+// waiting for an announcement. It panics if path is not a valid broadcast path.
 func (c *Client) Broadcast(rawURL string, path BroadcastPath) *RemoteBroadcast {
 	if !isValidPath(path) {
 		panic(fmt.Sprintf("moqt: invalid broadcast path: %q", path))
@@ -814,7 +809,7 @@ func (c *Client) Discover(ctx context.Context, rawURL string, prefix string) ite
 			}()
 			stop := func() {
 				pumpCancel()
-				_ = ar.Close()
+				_ = ar.Close() // not actionable: closing reader to unblock ReceiveAnnouncement on shutdown
 				<-done
 			}
 			return ch, stop

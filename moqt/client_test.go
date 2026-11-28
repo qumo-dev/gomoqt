@@ -75,7 +75,7 @@ func TestClient_PoolSingleflightAndDefaultMuxIsolation(t *testing.T) {
 
 	// Publish a track on DefaultMux and ensure a remote server using the Client
 	// session cannot subscribe to it.
-	defaultCtx, cancelDefault := context.WithCancel(context.Background())
+	defaultCtx, cancelDefault := context.WithCancel(ctx)
 	defer cancelDefault()
 	DefaultMux.PublishFunc(defaultCtx, "/local-secret", publishEcho)
 
@@ -296,7 +296,7 @@ func TestClient_RemoteBroadcast_FetchGroupAndTrackInfo(t *testing.T) {
 	assert.Equal(t, &infoB, gotInfo)
 }
 
-func TestClient_Discover_And_GoawayMigration(t *testing.T) {
+func TestClient_Discover_GoawayMigration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
@@ -406,7 +406,7 @@ func TestClient_Discover_And_GoawayMigration(t *testing.T) {
 	require.NoError(t, <-shutdownDone)
 }
 
-func TestClient_IdleTimeout_And_Close(t *testing.T) {
+func TestClient_IdleTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
@@ -474,13 +474,84 @@ func acceptFirstAnnouncement(ctx context.Context, sess *Session, prefix string, 
 	}
 }
 
-func TestClient_Publish_And_PubSubSameSession(t *testing.T) {
+func TestClient_TrackInfo_InvalidArgs(t *testing.T) {
+	var dials atomic.Int32
+	client := &Client{Dialer: newTestClientDialer(func(string) { dials.Add(1) })}
+	t.Cleanup(func() { _ = client.Close() })
+
+	tests := map[string]struct {
+		ctx  context.Context
+		path BroadcastPath
+	}{
+		"nil context":  {ctx: nil, path: "/room/1/alice"},
+		"invalid path": {ctx: t.Context(), path: "invalid"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			info, err := client.TrackInfo(tt.ctx, "moqt://127.0.0.1:4443/", tt.path, "video")
+			assert.Nil(t, info)
+			assert.Error(t, err)
+			assert.Zero(t, dials.Load())
+		})
+	}
+}
+
+func TestClient_Publish_InvalidArgs(t *testing.T) {
+	var dials atomic.Int32
+	client := &Client{Dialer: newTestClientDialer(func(string) { dials.Add(1) })}
+	t.Cleanup(func() { _ = client.Close() })
+
+	tests := map[string]struct {
+		call    func() (*Publication, error)
+		wantErr error
+	}{
+		"nil context": {
+			call: func() (*Publication, error) {
+				return client.Publish(nil, "moqt://127.0.0.1:4443/", "/room/1/alice", TrackHandlerFunc(publishEcho)) //nolint:staticcheck // testing nil context guard
+			},
+		},
+		"invalid path": {
+			call: func() (*Publication, error) {
+				return client.Publish(t.Context(), "moqt://127.0.0.1:4443/", "invalid", TrackHandlerFunc(publishEcho))
+			},
+		},
+		"nil handler": {
+			call: func() (*Publication, error) {
+				return client.Publish(t.Context(), "moqt://127.0.0.1:4443/", "/room/1/alice", nil)
+			},
+		},
+		"nil PublishFunc": {
+			call: func() (*Publication, error) {
+				return client.PublishFunc(t.Context(), "moqt://127.0.0.1:4443/", "/room/1/alice", nil)
+			},
+		},
+		"invalid scheme": {
+			call: func() (*Publication, error) {
+				return client.PublishFunc(t.Context(), "http://bad.example/", "/room/1/alice", publishEcho)
+			},
+			wantErr: ErrInvalidScheme,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			pub, err := tt.call()
+			assert.Nil(t, pub)
+			assert.Error(t, err)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+			}
+			assert.Zero(t, dials.Load())
+		})
+	}
+}
+
+func TestClient_Publish_PubSubSameSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
 	// Publish something on DefaultMux to verify Client's per-session TrackMux
 	// isolates both DefaultMux and redirected relays.
-	defaultCtx, cancelDefault := context.WithCancel(context.Background())
+	defaultCtx, cancelDefault := context.WithCancel(ctx)
 	defer cancelDefault()
 	DefaultMux.PublishFunc(defaultCtx, "/default-secret", publishEcho)
 
@@ -510,18 +581,6 @@ func TestClient_Publish_And_PubSubSameSession(t *testing.T) {
 		CheckRedirect: func(Redirect, []Redirect) error { return nil },
 	}
 	t.Cleanup(func() { _ = client.Close() })
-
-	// Input validation checks.
-	_, err := client.Publish(nil, urlA, "/room/1/alice", TrackHandlerFunc(publishEcho)) //nolint:staticcheck // testing nil context guard
-	assert.Error(t, err)
-	_, err = client.Publish(ctx, urlA, "invalid", TrackHandlerFunc(publishEcho))
-	assert.Error(t, err)
-	_, err = client.Publish(ctx, urlA, "/room/1/alice", nil)
-	assert.Error(t, err)
-	_, err = client.PublishFunc(ctx, urlA, "/room/1/alice", nil)
-	assert.Error(t, err)
-	_, err = client.PublishFunc(ctx, "http://bad.example/", "/room/1/alice", publishEcho)
-	assert.ErrorIs(t, err, ErrInvalidScheme)
 
 	trSub, err := client.Subscribe(ctx, urlA, "/server/track", "video", nil)
 	require.NoError(t, err)
@@ -569,7 +628,7 @@ func TestClient_Publish_And_PubSubSameSession(t *testing.T) {
 	}
 }
 
-func TestClient_Publish_Reannounce_Supersede_And_IdleTimeout(t *testing.T) {
+func TestClient_Publish_ReannounceAndSupersede(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
@@ -664,7 +723,7 @@ func TestClient_Publish_Reannounce_Supersede_And_IdleTimeout(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond)
 }
 
-func TestClient_Publish_GoawayMigration_And_Lifecycle(t *testing.T) {
+func TestClient_Publish_GoawayMigration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
