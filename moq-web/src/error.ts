@@ -507,3 +507,21 @@ export class InvalidBroadcastPathError extends Error {
 		Object.setPrototypeOf(this, InvalidBroadcastPathError.prototype);
 	}
 }
+
+/** Returned when attempting to use a closed {@link Client}. */
+export class ClientClosedError extends Error {
+	constructor() {
+		super("moq: client closed");
+		this.name = "ClientClosedError";
+		Object.setPrototypeOf(this, ClientClosedError.prototype);
+	}
+}
+
+/** Returned when attempting to operate on an ended {@link Publication}. */
+export class PublicationClosedError extends Error {
+	constructor() {
+		super("moq: publication closed");
+		this.name = "PublicationClosedError";
+		Object.setPrototypeOf(this, PublicationClosedError.prototype);
+	}
+}

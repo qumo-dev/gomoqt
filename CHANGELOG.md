@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`moqt.Client`, `moqt.RemoteBroadcast`, `moqt.Publication`, `moqt.ErrClientClosed`, `moqt.ErrPublicationClosed`, and `moq-web`'s `Client`, `ClientInit`, `RemoteBroadcast`, `Publication`, `ClientClosedError`, `PublicationClosedError`.** High-level content-oriented pub/sub client wrapper that pools and reuses sessions across relays with isolated per-session `TrackMux` instances (never exposing `DefaultMux` / `DefaultTrackMux` or leaking published tracks to redirected relays), unifies same-session and cross-session `Subscribe` redirects under one `CheckRedirect` / `checkRedirect` policy (`via[0]` carries the origin URI, broadcast path, and track name), drains sessions and migrates both `Discover` / `discover` and `Publish` / `publish` seamlessly across `GOAWAY`, provides `Publication.Reannounce` / `reannounce`, and remembers resolved redirect targets on `RemoteBroadcast` so `FetchGroup` / `fetchGroup` and `TrackInfo` / `trackInfo` follow automatically.
 - **`moqt.RedirectHandler` and `moq-web`'s `redirectHandler`.** Like `http.RedirectHandler`, they return a `TrackHandler` that answers every subscription with a redirect to the configured target (keeping the subscriber's track name when omitted or empty) and closes with `NOT_FOUND` (`SubscribeErrorCodeNotFound` / `SubscribeErrorCode.TrackNotFound`) when redirecting fails.
 - **`msf`: the draft-02 `"update"` delta operation, as `CatalogDelta.UpdateTracks` and `TrackUpdate`.** An update names an existing track by `parentName` (and `parentNamespace`) and overrides the fields it declares. `ApplyDelta` rejects an update of an unknown track, one that renames onto another track, and one that sets `isLive` back to `true`. Operations built in code apply in add, remove, clone, update order.
 - **`msf`: draft-02 track fields and values.** `Track.PackagingMetadata` with `PackagingMetadataValue` and `StreamMapping` (`StreamMappingGroup`, the default, and `StreamMappingObject`), `Track.AccessibleWindowTime`, `Track.KeyframeSpacing`, `RoleData`, `RoleMediaTimeline`, `RoleEventTimeline`, `PackagingCatalog`, `EncryptionSchemeMoQSecureObjects`, and the init data types `InitDataTypeInline`, `InitDataTypeTrackProperty` and `InitDataTypeObjectProperty` with `InitDataRef.PropertyType`.
@@ -67,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **moqt: ending the last announcement under a subscribed `TrackMux` prefix no longer orphans active `AnnouncementWriter` subscribers or leaks ended announcements in ancestor nodes.**
 - **moq-web: a truncated SUBSCRIBE, SUBSCRIBE_UPDATE, FETCH or GROUP field is a decode error.** It used to decode as `NaN`, which a Max Age check could turn into a thrown `RangeError` on the publisher. These messages also reject trailing bytes now.
 
 ## [v0.29.1] - 2026-11-17

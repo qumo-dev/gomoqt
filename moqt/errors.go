@@ -18,6 +18,12 @@ var (
 	// ErrServerClosed is returned when the server has been closed.
 	ErrServerClosed = errors.New("moqt: server closed")
 
+	// ErrClientClosed is returned when attempting to use a closed Client.
+	ErrClientClosed = errors.New("moqt: client closed")
+
+	// ErrPublicationClosed is returned when operating on a Publication that has ended.
+	ErrPublicationClosed = errors.New("moqt: publication closed")
+
 	// ErrProbeNotSupported is returned by Session.Probe when the peer did
 	// not advertise the Probe capability in its SETUP message.
 	ErrProbeNotSupported = errors.New("moqt: peer does not support probing")

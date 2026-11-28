@@ -42,6 +42,18 @@ type GroupReader struct {
 	// or CancelRead is called); like any context.AfterFunc stop, it is safe
 	// to call more than once.
 	stop func() bool
+	// onDone, when set by Client.Fetch, releases the pooled session reference
+	// when the group ends (ReadFrame error/EOF or CancelRead).
+	onDone func()
+}
+
+func (s *GroupReader) finish() {
+	if s.stop != nil {
+		s.stop()
+	}
+	if s.onDone != nil {
+		s.onDone()
+	}
 }
 
 // GroupSequence returns the GroupSequence this reader belongs to.
@@ -59,9 +71,7 @@ func (s *GroupReader) ReadFrame(frame *Frame) error {
 	err := frame.decode(s.stream, s.prevTimestamp)
 	if err != nil {
 		// Any decode error ends the group stream for this reader.
-		if s.stop != nil {
-			s.stop()
-		}
+		s.finish()
 		if errors.Is(err, io.EOF) {
 			return err
 		}
@@ -82,9 +92,7 @@ func (s *GroupReader) ReadFrame(frame *Frame) error {
 // CancelRead cancels the group using the provided GroupErrorCode.
 func (s *GroupReader) CancelRead(code GroupErrorCode) {
 	s.stream.CancelRead(transport.StreamErrorCode(code))
-	if s.stop != nil {
-		s.stop()
-	}
+	s.finish()
 
 	if s.groupManager != nil {
 		s.groupManager.removeGroup(s)

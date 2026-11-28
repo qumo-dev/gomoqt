@@ -73,3 +73,26 @@ mux.Publish(ctx, "/broadcast_path", trackHandler)
 // Later, when you want to stop serving:
 cancel() // This ends the announcement and removes the handler
 ```
+
+## Publishing with Client
+
+For client applications that publish to a relay alongside subscribing or discovering tracks, `moqt.Client` manages the pooled session, gives each session its own isolated `TrackMux`, re-announces across `GOAWAY` migrations, and lets you call `Publication.Reannounce` (for example after an authorization grant expands):
+
+```go
+client := &moqt.Client{}
+defer client.Close()
+
+pub, err := client.PublishFunc(ctx, "moqt://relay.example/", "/room/1/alice", func(tw *moqt.TrackWriter) {
+    defer tw.Close()
+    // Serve incoming subscriptions to /room/1/alice
+})
+if err != nil {
+    return err
+}
+defer pub.Close()
+
+// When a session grant expands to allow publishing, re-announce cleanly:
+if err := pub.Reannounce(ctx); err != nil {
+    return err
+}
+```

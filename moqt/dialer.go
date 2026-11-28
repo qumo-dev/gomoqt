@@ -117,6 +117,26 @@ type Dialer struct {
 //
 // The provided TrackMux is used to route incoming service tracks if non-nil.
 func (d *Dialer) Dial(ctx context.Context, rawURL string, mux *TrackMux) (*Session, error) {
+	target, err := normalizeDialURL(rawURL)
+	if err != nil {
+		return nil, err
+	}
+
+	switch target.Scheme {
+	case "https":
+		return d.dialWebTransport(ctx, target, mux)
+	case "wss", "ws":
+		return d.dialWebSocket(ctx, target, mux)
+	case "moqt":
+		return d.dialQUIC(ctx, target.Host, target.RequestURI(), mux)
+	default:
+		return nil, ErrInvalidScheme
+	}
+}
+
+// normalizeDialURL parses rawURL and normalizes its fields for both bindings
+// and Client session pooling, rejecting unsupported schemes.
+func normalizeDialURL(rawURL string) (*url.URL, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
@@ -141,12 +161,8 @@ func (d *Dialer) Dial(ctx context.Context, rawURL string, mux *TrackMux) (*Sessi
 	}
 
 	switch target.Scheme {
-	case "https":
-		return d.dialWebTransport(ctx, &target, mux)
-	case "wss", "ws":
-		return d.dialWebSocket(ctx, &target, mux)
-	case "moqt":
-		return d.dialQUIC(ctx, target.Host, target.RequestURI(), mux)
+	case "https", "wss", "ws", "moqt":
+		return &target, nil
 	default:
 		return nil, ErrInvalidScheme
 	}

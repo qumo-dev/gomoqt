@@ -91,6 +91,39 @@ Call `TrackWriter.Redirect` directly when you need a custom fallback (such as se
     })
 ```
 
+### Content Client (`Discover`, `RemoteBroadcast`, and `Publish`)
+
+To publish broadcasts, follow redirects across sessions, survive `GOAWAY` migrations, and reuse pooled connections across tracks without wiring `Dialer`, `Session`, and `TrackMux` manually, use `moqt.Client` (see [Publish](/moq/publish#publishing-with-client) for `Client.Publish` and `Client.PublishFunc`):
+
+```go
+    client := &moqt.Client{
+        CheckRedirect: func(to moqt.Redirect, via []moqt.Redirect) error {
+            if strings.HasPrefix(string(via[0].BroadcastPath), "/.abr/") &&
+                to.BroadcastPath != moqt.BroadcastPath(strings.TrimPrefix(string(via[0].BroadcastPath), "/.abr")) {
+                return moqt.ErrStopRedirect
+            }
+            return nil
+        },
+    }
+    defer client.Close()
+
+    for b, err := range client.Discover(ctx, "moqt://relay.example/", "/.abr/") {
+        if err != nil {
+            return err
+        }
+        go func() {
+            tr, err := b.Subscribe(ctx, "video", nil)
+            if err != nil {
+                return
+            }
+            defer tr.Close()
+            // FetchGroup automatically targets the resolved relay and path after redirects.
+            gr, err := b.FetchGroup(ctx, "video", tr.ResolvedStart())
+            _ = gr
+        }()
+    }
+```
+
 ## Announced Broadcasts
 
 Before subscribing to a track, you may want to discover available broadcasts.

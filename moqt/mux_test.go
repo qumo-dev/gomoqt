@@ -2390,3 +2390,74 @@ func BenchmarkMux_TrackHandler_LongPeerPath(b *testing.B) {
 		mux.TrackHandler(path)
 	}
 }
+
+func TestTrackMux_ReannounceAfterAllEndedKeepsSubscriber(t *testing.T) {
+	mux := NewTrackMux(0)
+	ctx := t.Context()
+
+	writeCh := make(chan struct{}, 8)
+	subCtx, cancelSub := context.WithCancel(ctx)
+	mockStream := &fakeQUICStream{
+		parentCtx:   subCtx,
+		writeNotify: writeCh,
+	}
+	aw := newAnnouncementWriter(mockStream, "/room/1/", 0, 0, nil, nil)
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		mux.serveAnnouncements(aw)
+	})
+	defer func() {
+		cancelSub()
+		wg.Wait()
+	}()
+
+	// Wait until ANNOUNCE_OK is written.
+	select {
+	case <-writeCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial ANNOUNCE_OK")
+	}
+
+	// Announce and end the only announcement beneath /room/1/.
+	ann1, end1 := NewAnnouncement(ctx, BroadcastPath("/room/1/alice"))
+	mux.Announce(ann1, TrackHandlerFunc(func(*TrackWriter) {}))
+	select {
+	case <-writeCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first ANNOUNCE_START")
+	}
+	end1()
+	<-ann1.Done()
+
+	// Wait for ANNOUNCE_END write.
+	select {
+	case <-writeCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ANNOUNCE_END")
+	}
+
+	// Ended announcement must be removed from root and intermediate ancestors.
+	root := &mux.announcementTree
+	root.mu.RLock()
+	_, inRoot := root.announcements[ann1]
+	roomNode := root.children["room"]
+	root.mu.RUnlock()
+	assert.False(t, inRoot, "ended announcement must be cleared from root")
+	require.NotNil(t, roomNode, "room node must remain attached while leaf has subscriber")
+
+	roomNode.mu.RLock()
+	_, inRoom := roomNode.announcements[ann1]
+	roomNode.mu.RUnlock()
+	assert.False(t, inRoom, "ended announcement must be cleared from ancestor")
+
+	// Re-announcing under /room/1/ must still reach the subscribed AnnouncementWriter.
+	ann2, end2 := NewAnnouncement(ctx, BroadcastPath("/room/1/alice"))
+	defer end2()
+	mux.Announce(ann2, TrackHandlerFunc(func(*TrackWriter) {}))
+	select {
+	case <-writeCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("subscriber node was orphaned; re-announced broadcast not received")
+	}
+}

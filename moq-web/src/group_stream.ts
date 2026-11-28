@@ -177,6 +177,22 @@ export class GroupWriter {
 	}
 }
 
+const groupDoneCallbacks = new WeakMap<GroupReader, Set<() => void>>();
+
+/**
+ * Registers a callback invoked once when `group` ends (on `EOFError`, read
+ * failure, or `cancel`). Used internally by {@link Client.fetch}.
+ * @internal
+ */
+export function onGroupReaderDone(group: GroupReader, fn: () => void): void {
+	let set = groupDoneCallbacks.get(group);
+	if (!set) {
+		set = new Set();
+		groupDoneCallbacks.set(group, set);
+	}
+	set.add(fn);
+}
+
 /**
  * Reads frames from a single group within a track.
  *
@@ -190,6 +206,7 @@ export class GroupReader {
 	readonly context: Context;
 	#cancelFunc: CancelCauseFunc;
 	#onDone?: () => void;
+	#doneCalled: boolean = false;
 	// Previous frame's timestamp on this stream, used to resolve the next
 	// frame's delta-encoded timestamp.
 	#prevTimestamp: number = 0;
@@ -215,6 +232,21 @@ export class GroupReader {
 		});
 	}
 
+	#notifyDone(): void {
+		if (this.#doneCalled) {
+			return;
+		}
+		this.#doneCalled = true;
+		this.#onDone?.();
+		const callbacks = groupDoneCallbacks.get(this);
+		if (callbacks) {
+			groupDoneCallbacks.delete(this);
+			for (const fn of callbacks) {
+				fn();
+			}
+		}
+	}
+
 	/**
 	 * Records that the stream itself ended, at EOF or with a reset or another
 	 * read error, so the reader's owner stops tracking it, and returns err.
@@ -222,7 +254,7 @@ export class GroupReader {
 	 * still owns it and cancels it.
 	 */
 	#streamEnded(err: Error): Error {
-		this.#onDone?.();
+		this.#notifyDone();
 		return err;
 	}
 
@@ -319,7 +351,7 @@ export class GroupReader {
 			false,
 		);
 		this.#cancelFunc(reason);
-		this.#onDone?.();
+		this.#notifyDone();
 		await this.#reader.cancel(code);
 	}
 
