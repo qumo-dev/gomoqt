@@ -2307,3 +2307,177 @@ func TestMux_CoveringAnnouncements(t *testing.T) {
 		assert.Contains(t, got, anns[p], "%s covers /a/b/c/", p)
 	}
 }
+
+func TestTrackMux_Announce_ReannounceAfterAllEndedKeepsSubscriber(t *testing.T) {
+	mux := NewTrackMux(0)
+	ctx := t.Context()
+
+	writeCh := make(chan struct{}, 8)
+	subCtx, cancelSub := context.WithCancel(ctx)
+	stream := &fakeQUICStream{
+		parentCtx:   subCtx,
+		writeNotify: writeCh,
+	}
+	aw := newAnnouncementWriter(stream, "/room/1/", 0, 0, nil, nil)
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		mux.serveAnnouncements(aw)
+	})
+	defer func() {
+		cancelSub()
+		wg.Wait()
+	}()
+
+	// Wait until ANNOUNCE_OK is written.
+	select {
+	case <-writeCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial ANNOUNCE_OK")
+	}
+
+	// Announce and end the only announcement beneath /room/1/.
+	ann1, end1 := NewAnnouncement(ctx, BroadcastPath("/room/1/alice"))
+	mux.Announce(ann1, TrackHandlerFunc(func(*TrackWriter) {}))
+	select {
+	case <-writeCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first ANNOUNCE_START")
+	}
+	end1()
+	<-ann1.Done()
+
+	// Wait for ANNOUNCE_END write.
+	select {
+	case <-writeCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ANNOUNCE_END")
+	}
+
+	// Ended announcement must be removed from root and intermediate ancestors
+	// while keeping the subscribed branch attached.
+	root := &mux.announcementTree
+	require.Eventually(t, func() bool {
+		root.mu.RLock()
+		_, inRoot := root.announcements[ann1]
+		roomNode := root.children["room"]
+		root.mu.RUnlock()
+		if inRoot || roomNode == nil {
+			return false
+		}
+		roomNode.mu.RLock()
+		_, inRoom := roomNode.announcements[ann1]
+		roomNode.mu.RUnlock()
+		return !inRoom
+	}, 2*time.Second, 5*time.Millisecond, "ended announcement must be cleared from ancestors while subscribed node stays attached")
+
+	// Re-announcing under /room/1/ must still reach the subscribed AnnouncementWriter.
+	ann2, end2 := NewAnnouncement(ctx, BroadcastPath("/room/1/alice"))
+	mux.Announce(ann2, TrackHandlerFunc(func(*TrackWriter) {}))
+	select {
+	case <-writeCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("subscriber node was orphaned; re-announced broadcast not received")
+	}
+
+	end2()
+	<-ann2.Done()
+	cancelSub()
+	wg.Wait()
+
+	require.Eventually(t, func() bool {
+		root.mu.RLock()
+		defer root.mu.RUnlock()
+		return root.children["room"] == nil && len(root.announcements) == 0
+	}, 2*time.Second, 5*time.Millisecond, "branch must prune once subscriber and announcements end")
+}
+
+func TestTrackMux_Announce_SiblingEndedClearsAncestors(t *testing.T) {
+	mux := NewTrackMux(0)
+	ctx := t.Context()
+
+	annAlice, endAlice := NewAnnouncement(ctx, BroadcastPath("/room/1/alice"))
+	annBob, endBob := NewAnnouncement(ctx, BroadcastPath("/room/1/bob"))
+	defer endBob()
+
+	mux.Announce(annAlice, TrackHandlerFunc(func(*TrackWriter) {}))
+	mux.Announce(annBob, TrackHandlerFunc(func(*TrackWriter) {}))
+
+	endAlice()
+	<-annAlice.Done()
+
+	root := &mux.announcementTree
+	require.Eventually(t, func() bool {
+		root.mu.RLock()
+		_, aliceInRoot := root.announcements[annAlice]
+		_, bobInRoot := root.announcements[annBob]
+		roomNode := root.children["room"]
+		root.mu.RUnlock()
+		if aliceInRoot || !bobInRoot || roomNode == nil {
+			return false
+		}
+		roomNode.mu.RLock()
+		_, aliceInRoom := roomNode.announcements[annAlice]
+		_, bobInRoom := roomNode.announcements[annBob]
+		oneNode := roomNode.children["1"]
+		roomNode.mu.RUnlock()
+		if aliceInRoom || !bobInRoom || oneNode == nil {
+			return false
+		}
+		oneNode.mu.RLock()
+		_, aliceInOne := oneNode.announcements[annAlice]
+		_, bobInOne := oneNode.announcements[annBob]
+		oneNode.mu.RUnlock()
+		return !aliceInOne && bobInOne
+	}, 2*time.Second, 5*time.Millisecond)
+
+	endBob()
+	<-annBob.Done()
+
+	require.Eventually(t, func() bool {
+		root.mu.RLock()
+		defer root.mu.RUnlock()
+		return root.children["room"] == nil && len(root.announcements) == 0
+	}, 2*time.Second, 5*time.Millisecond)
+}
+
+func TestTrackMux_Announce_ConcurrentAnnounceAndSubscribe(t *testing.T) {
+	mux := NewTrackMux(0)
+	ctx := t.Context()
+
+	var wg sync.WaitGroup
+	for _, path := range []BroadcastPath{"/room/1/a", "/room/1/b"} {
+		wg.Go(func() {
+			for range 20 {
+				ann, end := NewAnnouncement(ctx, path)
+				mux.Announce(ann, TrackHandlerFunc(func(*TrackWriter) {}))
+				end()
+				<-ann.Done()
+			}
+		})
+	}
+	for range 2 {
+		wg.Go(func() {
+			for range 20 {
+				subCtx, cancel := context.WithCancel(ctx)
+				stream := &fakeQUICStream{parentCtx: subCtx}
+				aw := newAnnouncementWriter(stream, "/room/1/", 0, 0, nil, nil)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					mux.serveAnnouncements(aw)
+				}()
+				cancel()
+				<-done
+			}
+		})
+	}
+	wg.Wait()
+
+	root := &mux.announcementTree
+	require.Eventually(t, func() bool {
+		root.mu.RLock()
+		defer root.mu.RUnlock()
+		return len(root.announcements) == 0 && len(root.children) == 0
+	}, 2*time.Second, 5*time.Millisecond)
+}

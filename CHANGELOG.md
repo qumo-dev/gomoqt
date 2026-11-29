@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`TrackMux` keeps announcement subscribers attached and clears ended announcements from ancestor nodes (`moqt`).** Ending the last announcement beneath a subscribed prefix used to detach the node from the announcement tree while subscribers were still active, dropping subsequent announcements; ending an announcement when siblings remained also left ended entries in ancestor nodes. Tree pruning now acquires parent locks before child locks, preserves nodes with active subscribers, and cleans every ancestor on end.
 - **moq-web: a truncated SUBSCRIBE, SUBSCRIBE_UPDATE, FETCH or GROUP field is a decode error.** It used to decode as `NaN`, which a Max Age check could turn into a thrown `RangeError` on the publisher. These messages also reject trailing bytes now.
 
 ## [v0.29.1] - 2026-11-17
