@@ -208,9 +208,19 @@ func (mux *TrackMux) Announce(announcement *Announcement, handler TrackHandler) 
 		nodes = make([]*announcingNode, 0, len(prefixSegments)+1)
 	}
 	nodes = append(nodes, current)
+	_ = current.addAnnouncement(announcement)
 	for _, seg := range prefixSegments {
-		current = current.getChild(seg)
-		nodes = append(nodes, current)
+		for {
+			child := current.getChild(seg)
+			if child == nil {
+				break
+			}
+			if child.addAnnouncement(announcement) {
+				current = child
+				nodes = append(nodes, current)
+				break
+			}
+		}
 	}
 
 	// Reserve a subscription slice to reuse across nodes and avoid allocations
@@ -218,7 +228,6 @@ func (mux *TrackMux) Announce(announcement *Announcement, handler TrackHandler) 
 	subs := subsArray[:0]
 
 	for _, node := range nodes {
-		node.addAnnouncement(announcement)
 		subs = node.notify(announcement, subs)
 	}
 
@@ -349,28 +358,38 @@ func (mux *TrackMux) serveAnnouncements(aw *AnnouncementWriter) {
 	// the caller (e.g. session) decide when to close the stream.
 
 	// Register the handler on the routing tree (protect children with per-leafNode lock)
-	leafNode := mux.announcementTree.createNode(prefixSegments(aw.prefix))
+	var leafNode *announcingNode
+	var actives map[*Announcement]struct{}
+	var ch chan *Announcement
+	for {
+		leafNode = mux.announcementTree.createNode(prefixSegments(aw.prefix))
+		leafNode.mu.Lock()
+		if leafNode.removed {
+			leafNode.mu.Unlock()
+			continue
+		}
 
-	leafNode.mu.Lock()
+		// Snapshot current active announcements
+		actives = make(map[*Announcement]struct{})
+		for ann := range leafNode.announcements {
+			actives[ann] = struct{}{}
+		}
 
-	// Snapshot current active announcements
-	actives := make(map[*Announcement]struct{})
-	for ann := range leafNode.announcements {
-		actives[ann] = struct{}{}
+		// Channel to receive announcements
+		ch = make(chan *Announcement, 8) // TODO: configurable buffer size
+		if leafNode.subscriptions == nil {
+			leafNode.subscriptions = make(map[*AnnouncementWriter](chan *Announcement))
+		}
+		leafNode.subscriptions[aw] = ch
+		leafNode.mu.Unlock()
+		break
 	}
-
-	// Channel to receive announcements
-	ch := make(chan *Announcement, 8) // TODO: configurable buffer size
-	if leafNode.subscriptions == nil {
-		leafNode.subscriptions = make(map[*AnnouncementWriter](chan *Announcement))
-	}
-	leafNode.subscriptions[aw] = ch
-	leafNode.mu.Unlock()
 
 	defer func() {
 		leafNode.mu.Lock()
 		delete(leafNode.subscriptions, aw)
 		leafNode.mu.Unlock()
+		leafNode.prune()
 	}()
 
 	// Routes at or above the prefix cover it too, and present clamped to it
@@ -453,6 +472,7 @@ func (node *announcingNode) notify(announcement *Announcement, buf []awChan) []a
 			node.mu.Lock()
 			delete(node.subscriptions, ac.aw)
 			node.mu.Unlock()
+			node.prune()
 			// Close the AW to signal the writer to cleanup and close its channel.
 			go func(a *AnnouncementWriter) {
 				_ = a.CloseWithError(AnnounceErrorCodeInternal)
@@ -491,11 +511,17 @@ type announcingNode struct {
 	subscriptions map[*AnnouncementWriter](chan *Announcement)
 
 	announcements map[*Announcement]struct{}
+
+	removed bool
 }
 
 func (node *announcingNode) getChild(seg prefixSegment) *announcingNode {
 	// Fast path: check with read lock first
 	node.mu.RLock()
+	if node.removed {
+		node.mu.RUnlock()
+		return nil
+	}
 	child := node.children[seg]
 	node.mu.RUnlock()
 
@@ -505,6 +531,10 @@ func (node *announcingNode) getChild(seg prefixSegment) *announcingNode {
 
 	// Slow path: create new child with write lock
 	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.removed {
+		return nil
+	}
 	// Double-check after acquiring write lock (another goroutine might have created it)
 	if child = node.children[seg]; child == nil {
 		child = &announcingNode{
@@ -516,40 +546,73 @@ func (node *announcingNode) getChild(seg prefixSegment) *announcingNode {
 		}
 		node.children[seg] = child
 	}
-	node.mu.Unlock()
 	return child
 }
 
-// addAnnouncement adds an announcement to the tree by traversing from parent to child nodes.
-func (node *announcingNode) addAnnouncement(announcement *Announcement) {
+// addAnnouncement adds an announcement to node unless node has already been
+// pruned from its parent.
+func (node *announcingNode) addAnnouncement(announcement *Announcement) bool {
 	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.removed {
+		return false
+	}
 	node.announcements[announcement] = struct{}{}
-	node.mu.Unlock()
+	return true
 }
 
-// removeAnnouncement removes an announcement from the tree by traversing from child to parent nodes.
-func (node *announcingNode) removeAnnouncement(announcement *Announcement) {
-	node.mu.Lock()
-	delete(node.announcements, announcement)
-	shouldRemove := len(node.announcements) == 0 && len(node.children) == 0
-	node.mu.Unlock()
-
-	if shouldRemove && node.parent != nil {
-		node.parent.mu.Lock()
-		delete(node.parent.children, node.prefixSegment)
-		node.parent.mu.Unlock()
-		node.parent.removeAnnouncement(announcement)
+// prune walks upward from node, removing empty nodes that have no remaining
+// announcements, children, or subscribers. Parent locks are always acquired
+// before child locks.
+func (node *announcingNode) prune() {
+	for cur := node; cur != nil && cur.parent != nil; {
+		parent := cur.parent
+		parent.mu.Lock()
+		cur.mu.Lock()
+		empty := !cur.removed &&
+			parent.children[cur.prefixSegment] == cur &&
+			len(cur.announcements) == 0 &&
+			len(cur.children) == 0 &&
+			len(cur.subscriptions) == 0
+		if empty {
+			cur.removed = true
+			delete(parent.children, cur.prefixSegment)
+		}
+		cur.mu.Unlock()
+		parent.mu.Unlock()
+		if !empty {
+			return
+		}
+		cur = parent
 	}
+}
+
+// removeAnnouncement removes announcement from node and every ancestor node,
+// then prunes any now-empty nodes that also have no active subscribers.
+func (node *announcingNode) removeAnnouncement(announcement *Announcement) {
+	for cur := node; cur != nil; cur = cur.parent {
+		cur.mu.Lock()
+		delete(cur.announcements, announcement)
+		cur.mu.Unlock()
+	}
+	node.prune()
 }
 
 func (node *announcingNode) createNode(segments []prefixSegment) *announcingNode {
-	if len(segments) == 0 {
-		return node
+	for {
+		cur := node
+		ok := true
+		for _, seg := range segments {
+			cur = cur.getChild(seg)
+			if cur == nil {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return cur
+		}
 	}
-
-	child := node.getChild(segments[0])
-
-	return child.createNode(segments[1:])
 }
 
 func isValidPath(path BroadcastPath) bool {
