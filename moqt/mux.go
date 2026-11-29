@@ -216,17 +216,19 @@ type patternHandler struct {
 }
 
 // findPatternHandler returns the handler of the most specific pattern that
-// matches path, or nil.
-func (mux *TrackMux) findPatternHandler(path BroadcastPath) *patternHandler {
+// matches path, or nil. It returns what the pattern's wildcards matched only
+// when withValues is set: serving a track needs those, and asking which
+// handler serves a path does not.
+func (mux *TrackMux) findPatternHandler(path BroadcastPath, withValues bool) (*patternHandler, map[string]string) {
 	mux.mu.RLock()
 	defer mux.mu.RUnlock()
 
 	for _, ph := range mux.patternHandlers {
-		if ph.pattern.Match(path) {
-			return ph
+		if vals, ok := ph.pattern.match(path, withValues); ok {
+			return ph, vals
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func (mux *TrackMux) registerHandler(ann *Announcement, handler TrackHandler) *announcedTrackHandler {
@@ -368,7 +370,7 @@ func (mux *TrackMux) handler(path BroadcastPath) (*Announcement, TrackHandler, b
 	if ath := mux.findTrackHandler(path); ath != nil {
 		return ath.Announcement, ath.TrackHandler, true
 	}
-	if ph := mux.findPatternHandler(path); ph != nil {
+	if ph, _ := mux.findPatternHandler(path, false); ph != nil {
 		return nil, ph.handler, true
 	}
 	return nil, nil, false
@@ -417,12 +419,12 @@ func (mux *TrackMux) serveTrack(tw *TrackWriter) {
 	// An announced route serves first; a pattern serves what none covers.
 	ath := mux.findTrackHandler(path)
 	if ath == nil {
-		ph := mux.findPatternHandler(path)
+		ph, vals := mux.findPatternHandler(path, true)
 		if ph == nil {
 			tw.CloseWithError(SubscribeErrorCodeNotFound)
 			return
 		}
-		tw.pathValues = ph.pattern.values(path)
+		tw.pathValues = vals
 		// A path whose registration ended is served by nothing: the track
 		// ends as one would be refused now.
 		stop := context.AfterFunc(ph.ctx, func() {

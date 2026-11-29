@@ -178,7 +178,7 @@ func manyPatterns(n int) []string {
 	return patterns
 }
 
-func TestPathPattern_values(t *testing.T) {
+func TestPathPattern_match_Values(t *testing.T) {
 	tests := map[string]struct {
 		pattern string
 		path    BroadcastPath
@@ -195,12 +195,27 @@ func TestPathPattern_values(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			p := mustPathPattern(t, tt.pattern)
-			require.True(t, p.Match(tt.path))
+			got, ok := mustPathPattern(t, tt.pattern).match(tt.path, true)
 
-			got := p.values(tt.path)
-
+			require.True(t, ok)
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// A path the pattern does not match has no values: match says so itself,
+// rather than leaving them for a caller to read after a separate Match.
+func TestPathPattern_match_NoMatch(t *testing.T) {
+	vals, ok := mustPathPattern(t, "/room/{id}/host").match("/room/1/cam", true)
+
+	assert.False(t, ok)
+	assert.Nil(t, vals)
+}
+
+// A caller that does not need the values does not pay for them.
+func TestPathPattern_match_NoValues(t *testing.T) {
+	vals, ok := mustPathPattern(t, "/room/{id}/host").match("/room/1/host", false)
+
+	require.True(t, ok)
+	assert.Nil(t, vals)
 }

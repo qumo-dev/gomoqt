@@ -26,7 +26,8 @@ type PathPattern struct {
 	trailing bool
 }
 
-// patternSeg is a segment of a pattern with a wildcard.
+// patternSeg is a segment of a pattern: a literal segment, a "{name}"
+// wildcard, a "{name...}" rest, or a "{$}" anchor.
 type patternSeg struct {
 	kind segKind
 	// lit is the text of a literal segment, and empty for a wildcard.
@@ -133,75 +134,66 @@ func isWildcardName(s string) bool {
 // passes it as the broadcast path it names, with no "." or ".." segment for
 // anything downstream to resolve. The zero PathPattern matches nothing.
 func (p PathPattern) Match(path BroadcastPath) bool {
-	if p.segs != nil {
-		return p.matchSegments(path)
-	}
-	if isValidPrefix(p.raw) {
-		return path.HasPrefix(p.raw)
-	}
-	return p.raw != "" && string(path) == p.raw
+	_, ok := p.match(path, false)
+	return ok
 }
 
-// matchSegments matches path against a pattern with a wildcard.
-func (p PathPattern) matchSegments(path BroadcastPath) bool {
+// match reports whether path is in the pattern's set and, when withValues is
+// set, what each named wildcard matched: a "{name}" its segment, a
+// "{name...}" the rest of the path, with no leading "/". The values are nil
+// for a pattern without a named wildcard, and for a caller that does not ask
+// for them.
+func (p PathPattern) match(path BroadcastPath, withValues bool) (map[string]string, bool) {
+	if p.segs == nil {
+		if isValidPrefix(p.raw) {
+			return nil, path.HasPrefix(p.raw)
+		}
+		return nil, p.raw != "" && string(path) == p.raw
+	}
 	if !isValidPath(path) {
-		return false
+		return nil, false
 	}
-	rest := string(path[1:])
-	for i, seg := range p.segs {
-		switch seg.kind {
-		case segAnchor:
-			return rest == ""
-		case segRest:
-			return true
-		}
-		got, after, more := strings.Cut(rest, "/")
-		if seg.kind == segWildcard {
-			if got == "" {
-				return false
-			}
-		} else if got != seg.lit {
-			return false
-		}
-		if i == len(p.segs)-1 {
-			// The pattern's segments are used up: an exact pattern needs the
-			// path to end here, and a prefix needs it to go on.
-			return more == p.trailing
-		}
-		if !more {
-			return false
-		}
-		rest = after
-	}
-	return false
-}
-
-// values returns what each named wildcard of p matched in path, which p
-// matches: a "{name}" its segment, a "{name...}" the rest of the path, with
-// no leading "/". It returns nil for a pattern without a named wildcard.
-func (p PathPattern) values(path BroadcastPath) map[string]string {
 	var vals map[string]string
 	rest := string(path[1:])
-	for _, seg := range p.segs {
-		if seg.kind == segAnchor {
-			break
-		}
-		got, after, _ := strings.Cut(rest, "/")
-		if seg.kind == segRest {
+	for i, seg := range p.segs {
+		got, after, more := strings.Cut(rest, "/")
+		switch seg.kind {
+		case segAnchor:
+			if rest != "" {
+				return nil, false
+			}
+			return vals, true
+		case segRest:
 			got = rest
+		case segWildcard:
+			if got == "" {
+				return nil, false
+			}
+		default:
+			if got != seg.lit {
+				return nil, false
+			}
 		}
-		if seg.name != "" {
+		if withValues && seg.name != "" {
 			if vals == nil {
 				vals = make(map[string]string, len(p.segs))
 			}
 			vals[seg.name] = got
 		}
 		if seg.kind == segRest {
-			break
+			return vals, true
+		}
+		if i == len(p.segs)-1 {
+			// The pattern's segments are used up: an exact pattern needs the
+			// path to end here, and a prefix needs it to go on.
+			return vals, more == p.trailing
+		}
+		if !more {
+			return nil, false
 		}
 		rest = after
 	}
-	return vals
+	return nil, false
 }
 
 // String returns the pattern as it was parsed.
@@ -247,7 +239,7 @@ const (
 
 // compare relates the set of paths p matches to the set q matches.
 func (p PathPattern) compare(q PathPattern) patternRelation {
-	a, b := p.elems(), q.elems()
+	a, b := p.segments(), q.segments()
 	rel := relEquivalent
 	for i := 0; ; i++ {
 		if i == len(a) || i == len(b) {
@@ -258,14 +250,14 @@ func (p PathPattern) compare(q PathPattern) patternRelation {
 		}
 		ea, eb := a[i], b[i]
 		switch {
-		case ea.multi && eb.multi:
+		case ea.kind == segRest && eb.kind == segRest:
 			return rel
-		case ea.multi:
+		case ea.kind == segRest:
 			return combineRelations(rel, relMoreGeneral)
-		case eb.multi:
+		case eb.kind == segRest:
 			return combineRelations(rel, relMoreSpecific)
 		}
-		if rel = combineRelations(rel, ea.compare(eb)); rel == relDisjoint {
+		if rel = combineRelations(rel, compareSegs(ea, eb)); rel == relDisjoint {
 			return rel
 		}
 	}
@@ -286,60 +278,51 @@ func combineRelations(r1, r2 patternRelation) patternRelation {
 	}
 }
 
-// patternElem is one segment of a pattern: a literal, a "{name}" wildcard,
-// or the rest of a path ("{name...}" or what a trailing "/" leaves).
-type patternElem struct {
-	literal  string
-	wildcard bool
-	multi    bool
-}
-
-// compare relates the segments e and f match.
-func (e patternElem) compare(f patternElem) patternRelation {
+// compareSegs relates the one segment ea matches to the one eb matches.
+func compareSegs(ea, eb patternSeg) patternRelation {
 	switch {
-	case e.wildcard && f.wildcard:
+	case ea.kind == segWildcard && eb.kind == segWildcard:
 		return relEquivalent
-	case e.wildcard:
+	case ea.kind == segWildcard:
 		// "{name}" matches no empty segment.
-		if f.literal == "" {
+		if eb.lit == "" {
 			return relDisjoint
 		}
 		return relMoreGeneral
-	case f.wildcard:
-		if e.literal == "" {
+	case eb.kind == segWildcard:
+		if ea.lit == "" {
 			return relDisjoint
 		}
 		return relMoreSpecific
-	case e.literal == f.literal:
+	case ea.lit == eb.lit:
 		return relEquivalent
 	default:
 		return relDisjoint
 	}
 }
 
-// elems returns the segments of p. "{$}" is the empty literal segment it
-// matches.
-func (p PathPattern) elems() []patternElem {
+// segments returns the segments of p as compare reads them: a literal segment
+// or a "{name}" wildcard as it is, "{$}" as the empty literal it matches, and
+// a "{name...}" or what a trailing "/" leaves as a segRest.
+func (p PathPattern) segments() []patternSeg {
+	if p.segs != nil {
+		if !p.trailing || p.segs[len(p.segs)-1].kind == segRest {
+			return p.segs
+		}
+		return append(slices.Clip(p.segs), patternSeg{kind: segRest})
+	}
 	if p.raw == "" {
 		return nil
 	}
-	var elems []patternElem
-	if p.raw != "/" {
-		for _, seg := range strings.Split(strings.TrimSuffix(p.raw[1:], "/"), "/") {
-			switch _, kind := parseWildcard(seg); kind {
-			case segAnchor:
-				elems = append(elems, patternElem{})
-			case segRest:
-				return append(elems, patternElem{multi: true})
-			case segWildcard:
-				elems = append(elems, patternElem{wildcard: true})
-			default:
-				elems = append(elems, patternElem{literal: seg})
-			}
-		}
+	if p.raw == "/" {
+		return []patternSeg{{kind: segRest}}
+	}
+	var segs []patternSeg
+	for _, lit := range strings.Split(strings.TrimSuffix(p.raw[1:], "/"), "/") {
+		segs = append(segs, patternSeg{kind: segLiteral, lit: lit})
 	}
 	if strings.HasSuffix(p.raw, "/") {
-		elems = append(elems, patternElem{multi: true})
+		segs = append(segs, patternSeg{kind: segRest})
 	}
-	return elems
+	return segs
 }
