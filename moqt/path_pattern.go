@@ -220,7 +220,9 @@ func (p PathPattern) coversBeneath(route BroadcastPath) bool {
 		}
 		rest = after
 	}
-	return false
+	// base goes deeper than the pattern: a trailing pattern is a prefix of it
+	// and covers everything beneath, an exact one does not.
+	return p.trailing
 }
 
 // String returns the pattern as it was parsed.
