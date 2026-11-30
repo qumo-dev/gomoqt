@@ -3,28 +3,18 @@ package moqt
 import (
 	"fmt"
 	"sync"
-
-	"github.com/qumo-dev/gomoqt/internal/leaf"
 )
 
 // Broadcast is a generic TrackHandler multiplexer for track names within a
 // single broadcast. It routes subscriptions to per-track handlers and closes
 // active TrackWriter values when a handler is removed or replaced.
 //
-// A Broadcast serves only the path it is published at: a TrackMux never
-// resolves a path beneath that path to it, so its tracks do not appear under
-// other broadcast paths.
-//
 // The zero value is ready to use.
 type Broadcast struct {
-	leafMarker
-
 	mu sync.RWMutex
 
 	trackHandlers map[TrackName]*trackHandlerEntry
 }
-
-type leafMarker = leaf.Marker
 
 // NewBroadcast constructs an empty Broadcast.
 func NewBroadcast() *Broadcast {

@@ -266,19 +266,6 @@ func TestBroadcast_ServeTrack_DispatchesToHandler(t *testing.T) {
 	assert.Equal(t, tw, handler.servedTracks()[0])
 }
 
-func TestBroadcast_ServesOnlyItsPath(t *testing.T) {
-	broadcast, err := NewBroadcast(Catalog{Version: CurrentVersion})
-	require.NoError(t, err)
-	mux := moqt.NewTrackMux(0)
-	mux.Publish(t.Context(), "/live", broadcast)
-
-	own, _ := mux.TrackHandler("/live")
-	beneath, _ := mux.TrackHandler("/live/alice")
-
-	require.NotNil(t, own)
-	assert.Nil(t, beneath, "a TrackMux does not resolve a path beneath a Broadcast to it")
-}
-
 func TestBroadcast_NilReceiver(t *testing.T) {
 	var broadcast *Broadcast
 

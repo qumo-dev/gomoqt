@@ -6,11 +6,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/qumo-dev/gomoqt/internal/leaf"
 	"github.com/qumo-dev/gomoqt/moqt"
 )
-
-type leafMarker = leaf.Marker
 
 // DefaultCatalogTrackName is the Track Name the top-level MSF catalog track
 // MUST have (draft-ietf-moq-msf-02 §5). Catalogs referenced from it through
@@ -43,12 +40,7 @@ var ErrTrackNotFound = errors.New("msf: track not found")
 // which Catalog.Validate enforces. Catalogs that contain the same track name
 // in multiple namespaces are rejected rather than being mapped to synthetic
 // routing names, and no catalog track may use the catalog track's own name.
-//
-// A Broadcast serves only the path it is published at: a moqt.TrackMux never
-// resolves a path beneath that path to it.
 type Broadcast struct {
-	leafMarker
-
 	mu sync.RWMutex
 
 	catalogTrackName moqt.TrackName
