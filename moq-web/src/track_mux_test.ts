@@ -330,6 +330,29 @@ Deno.test("TrackMux - serveTrack", async (t) => {
 			);
 		},
 	);
+
+	await t.step("does not hand a handler a path beneath its own", async () => {
+		const trackMux = new TrackMux();
+		const handler = new MockTrackHandler();
+		const [ctx, cancelFunc] = withCancelCause(background());
+		await trackMux.announce(new Announcement("/live", ctx.done()), handler);
+		const closeWithErrorCalls: number[] = [];
+		const trackWriter = {
+			broadcastPath: "/live/alice",
+			trackName: "video",
+			async closeWithError(code: number): Promise<void> {
+				closeWithErrorCalls.push(code);
+			},
+			async close(): Promise<void> {},
+		} as unknown as TrackWriter;
+
+		await trackMux.serveTrack(trackWriter);
+
+		assertEquals(handler.calls.length, 0);
+		assertEquals(closeWithErrorCalls, [SubscribeErrorCode.TrackNotFound]);
+		assertEquals(trackMux.trackInfo("/live/alice", "video"), undefined);
+		cancelFunc(undefined);
+	});
 });
 
 Deno.test("TrackMux - serveAnnouncement", async (t) => {
@@ -833,156 +856,4 @@ Deno.test("TrackMux - Additional Coverage", async (t) => {
 			cancelFunc2(undefined);
 		},
 	);
-});
-
-Deno.test("TrackMux resolves a path to the most specific announced route", async (t) => {
-	const cases: { name: string; published: `/${string}`[]; path: `/${string}`; want?: string }[] =
-		[
-			{
-				name: "exact path",
-				published: ["/live", "/live/alice"],
-				path: "/live/alice",
-				want: "/live/alice",
-			},
-			{
-				name: "route above serves a deeper path",
-				published: ["/live"],
-				path: "/live/alice/cam1",
-				want: "/live",
-			},
-			{
-				name: "the longest route wins",
-				published: ["/live", "/live/alice"],
-				path: "/live/alice/cam1",
-				want: "/live/alice",
-			},
-			{
-				name: "a route ending in /",
-				published: ["/live", "/live/"],
-				path: "/live/alice",
-				want: "/live/",
-			},
-			{
-				name: "the root covers everything",
-				published: ["/"],
-				path: "/live/alice",
-				want: "/",
-			},
-			{
-				name: "a clamped prefix path",
-				published: ["/live"],
-				path: "/live/alice/",
-				want: "/live",
-			},
-			{ name: "half a segment is not covered", published: ["/li"], path: "/live/alice" },
-			{ name: "a sibling is not covered", published: ["/live/bob"], path: "/live/alice" },
-			{
-				name: "a deeper route does not cover",
-				published: ["/live/alice/cam1"],
-				path: "/live/alice",
-			},
-		];
-	for (const c of cases) {
-		await t.step(c.name, async () => {
-			const mux = new TrackMux();
-			const [ctx, cancel] = withCancelCause(background());
-			for (const p of c.published) {
-				// Each route reports its own path as the track's priority marker.
-				const handler = {
-					serveTrack: () => {},
-					trackInfo: () => ({
-						priority: c.published.indexOf(p),
-						maxAge: 0,
-						timescale: 1000,
-					}),
-				};
-				await mux.publish(ctx.done(), p, handler);
-			}
-
-			const info = mux.trackInfo(c.path, "video");
-
-			assertEquals(info === undefined ? undefined : c.published[info.priority], c.want);
-			cancel(undefined);
-		});
-	}
-});
-
-Deno.test("TrackMux resolves a long peer path to its route", async () => {
-	const mux = new TrackMux();
-	const [ctx, cancel] = withCancelCause(background());
-	const handler = {
-		serveTrack: () => {},
-		trackInfo: () => ({ priority: 7, maxAge: 0, timescale: 1000 }),
-	};
-	await mux.publish(ctx.done(), "/live", handler);
-
-	const info = mux.trackInfo(`/live/${"/".repeat(60_000)}`, "video");
-
-	assertEquals(info?.priority, 7);
-	cancel(undefined);
-});
-
-Deno.test("TrackMux.serveTrack resolves routes, handles replacement end, and ignores invalid paths", async (t) => {
-	const makeTrack = (broadcastPath: `/${string}`) => {
-		const closedWith: number[] = [];
-		const tw = {
-			broadcastPath,
-			trackName: "video",
-			async closeWithError(code: number): Promise<void> {
-				closedWith.push(code);
-			},
-			async close(): Promise<void> {},
-		};
-		return { tw: tw as unknown as TrackWriter, closedWith };
-	};
-
-	await t.step("dispatches deeper path to covering route handler", async () => {
-		const mux = new TrackMux();
-		const [ctx, cancel] = withCancelCause(background());
-		const served: string[] = [];
-		await mux.publishFunc(ctx.done(), "/live", (tw) => {
-			served.push(tw.broadcastPath);
-		});
-
-		const { tw } = makeTrack("/live/alice/cam1");
-		await mux.serveTrack(tw);
-
-		assertEquals(served, ["/live/alice/cam1"]);
-		cancel(undefined);
-	});
-
-	await t.step("keeps covering route after a replaced announcement ends", async () => {
-		const mux = new TrackMux();
-		const [ctx1, cancel1] = withCancelCause(background());
-		const [ctx2, cancel2] = withCancelCause(background());
-		const served: string[] = [];
-		await mux.publishFunc(ctx1.done(), "/live", () => {
-			served.push("first");
-		});
-		await mux.publishFunc(ctx2.done(), "/live", (tw) => {
-			served.push(`second:${tw.broadcastPath}`);
-		});
-
-		cancel1(undefined);
-		await Promise.resolve();
-
-		const { tw } = makeTrack("/live/alice");
-		await mux.serveTrack(tw);
-
-		assertEquals(served, ["second:/live/alice"]);
-		cancel2(undefined);
-	});
-
-	await t.step("does not match path missing a leading slash", async () => {
-		const mux = new TrackMux();
-		const [ctx, cancel] = withCancelCause(background());
-		await mux.publishFunc(ctx.done(), "/live", () => {});
-
-		const { tw, closedWith } = makeTrack("xlive/alice" as `/${string}`);
-		await mux.serveTrack(tw);
-
-		assertEquals(mux.trackInfo("xlive/alice" as `/${string}`, "video"), undefined);
-		assertEquals(closedWith, [SubscribeErrorCode.TrackNotFound]);
-		cancel(undefined);
-	});
 });

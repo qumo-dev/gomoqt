@@ -266,10 +266,10 @@ walk:
 }
 
 // TrackHandler returns the Announcement and TrackHandler that serve path: the
-// announcement of path itself, or else of the longest announced route that
-// covers it (moq-lite-06 §5.1.1), so an announcement of "/live" serves
-// "/live/alice/cam1" unless "/live/alice" or "/live/alice/cam1" is announced.
-// If no announcement covers path, it returns nil and NotFoundTrackHandler.
+// handler published at path itself. A handler serves only the path it is
+// published at, never a path beneath it, although the announcement is a route
+// on the wire. If path is not published, it returns nil and
+// NotFoundTrackHandler.
 func (mux *TrackMux) TrackHandler(path BroadcastPath) (*Announcement, TrackHandler) {
 	ath := mux.findTrackHandler(path)
 	if ath == nil {
@@ -278,35 +278,12 @@ func (mux *TrackMux) TrackHandler(path BroadcastPath) (*Announcement, TrackHandl
 	return ath.Announcement, ath.TrackHandler
 }
 
-// findTrackHandler returns the handler of the most specific announced route
-// covering path: path itself, then the longest published route that is a
-// leading run of its segments ("/a/b", "/a/", "/a", "/"). It tries only the
-// lengths a published path has, so it allocates nothing and its cost does
-// not grow with path.
+// findTrackHandler returns the handler published at path, or nil.
 func (mux *TrackMux) findTrackHandler(path BroadcastPath) *announcedTrackHandler {
-	if len(path) == 0 || path[0] != '/' {
-		return nil
-	}
-
 	mux.mu.RLock()
 	defer mux.mu.RUnlock()
 
-	if ath := usableHandler(mux.trackHandlerIndex[path]); ath != nil {
-		return ath
-	}
-	for _, n := range mux.routeLensDesc {
-		// path[:n] covers path when it ends a segment there: it ends in "/"
-		// itself, or path continues with "/".
-		if n >= len(path) || (path[n-1] != '/' && path[n] != '/') {
-			continue
-		}
-		// A route whose publisher may not publish beneath it serves only its
-		// own path.
-		if ath := usableHandler(mux.trackHandlerIndex[path[:n]]); ath != nil && !ath.exactOnly {
-			return ath
-		}
-	}
-	return nil
+	return usableHandler(mux.trackHandlerIndex[path])
 }
 
 // usableHandler returns ath, or nil when it cannot serve: nil, without an

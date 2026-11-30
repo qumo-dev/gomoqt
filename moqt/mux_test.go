@@ -2373,21 +2373,19 @@ func TestMux_CoveringAnnouncements_LongPeerPrefix(t *testing.T) {
 	assert.Len(t, got, 1)
 }
 
-func TestMux_TrackHandler_ResolvesTheMostSpecificRoute(t *testing.T) {
+func TestMux_TrackHandler_ServesOnlyThePublishedPath(t *testing.T) {
 	tests := map[string]struct {
 		published []BroadcastPath
 		path      BroadcastPath
 		want      BroadcastPath // "" for not found
 	}{
-		"exact path":                       {published: []BroadcastPath{"/live", "/live/alice"}, path: "/live/alice", want: "/live/alice"},
-		"route above serves a deeper path": {published: []BroadcastPath{"/live"}, path: "/live/alice/cam1", want: "/live"},
-		"the longest route wins":           {published: []BroadcastPath{"/live", "/live/alice"}, path: "/live/alice/cam1", want: "/live/alice"},
-		"a route ending in /":              {published: []BroadcastPath{"/live", "/live/"}, path: "/live/alice", want: "/live/"},
-		"the root covers everything":       {published: []BroadcastPath{"/"}, path: "/live/alice", want: "/"},
-		"a clamped prefix path":            {published: []BroadcastPath{"/live"}, path: "/live/alice/", want: "/live"},
-		"half a segment is not covered":    {published: []BroadcastPath{"/li"}, path: "/live/alice", want: ""},
-		"a sibling is not covered":         {published: []BroadcastPath{"/live/bob"}, path: "/live/alice", want: ""},
-		"a deeper route does not cover":    {published: []BroadcastPath{"/live/alice/cam1"}, path: "/live/alice", want: ""},
+		"exact path":                      {published: []BroadcastPath{"/live", "/live/alice"}, path: "/live/alice", want: "/live/alice"},
+		"a path beneath a route":          {published: []BroadcastPath{"/live"}, path: "/live/alice/cam1", want: ""},
+		"a path beneath a route ending /": {published: []BroadcastPath{"/live/"}, path: "/live/alice", want: ""},
+		"a path beneath the root":         {published: []BroadcastPath{"/"}, path: "/live/alice", want: ""},
+		"a clamped prefix path":           {published: []BroadcastPath{"/live"}, path: "/live/alice/", want: ""},
+		"a sibling":                       {published: []BroadcastPath{"/live/bob"}, path: "/live/alice", want: ""},
+		"a path above a route":            {published: []BroadcastPath{"/live/alice/cam1"}, path: "/live/alice", want: ""},
 	}
 
 	for name, tt := range tests {
@@ -2409,7 +2407,7 @@ func TestMux_TrackHandler_ResolvesTheMostSpecificRoute(t *testing.T) {
 	}
 }
 
-func TestMux_ServeTrack_RouteServesTheRequestedPath(t *testing.T) {
+func TestMux_ServeTrack_PathBeneathARouteIsNotFound(t *testing.T) {
 	mux := NewTrackMux(0)
 	served := make(chan BroadcastPath, 1)
 	mux.PublishFunc(t.Context(), "/live", func(tw *TrackWriter) { served <- tw.BroadcastPath })
@@ -2417,42 +2415,20 @@ func TestMux_ServeTrack_RouteServesTheRequestedPath(t *testing.T) {
 
 	mux.serveTrack(tw)
 
-	assert.Equal(t, BroadcastPath("/live/alice"), <-served)
+	assert.Empty(t, served, "a handler is not handed a path beneath the one it is published at")
 }
 
-func TestMux_TrackHandler_LongPeerPathResolves(t *testing.T) {
-	mux := NewTrackMux(0)
-	mux.PublishFunc(t.Context(), "/live", func(*TrackWriter) {})
-	// A path within the message size limit, nearly all separators.
-	path := BroadcastPath("/live/" + strings.Repeat("/", 60_000))
-
-	ann, _ := mux.TrackHandler(path)
-
-	require.NotNil(t, ann)
-	assert.Equal(t, BroadcastPath("/live"), ann.BroadcastPath())
-}
-
-func TestMux_TrackHandler_RouteSurvivesReplacementAndEnd(t *testing.T) {
+func TestMux_TrackHandler_ReplacementSurvivesTheReplacedEnd(t *testing.T) {
 	mux := NewTrackMux(0)
 	ctx, cancel := context.WithCancel(t.Context())
 	mux.PublishFunc(ctx, "/live", func(*TrackWriter) {})
 	mux.PublishFunc(t.Context(), "/live", func(*TrackWriter) {}) // replaces the first
 	cancel()                                                     // the replaced one ends
 
-	ann, _ := mux.TrackHandler("/live/alice")
+	ann, _ := mux.TrackHandler("/live")
 
-	require.NotNil(t, ann, "the replacing route still serves beneath it")
+	require.NotNil(t, ann, "the replacing handler still serves the path")
 	assert.Equal(t, BroadcastPath("/live"), ann.BroadcastPath())
-}
-
-func BenchmarkMux_TrackHandler_LongPeerPath(b *testing.B) {
-	mux := NewTrackMux(0)
-	mux.PublishFunc(b.Context(), "/live", func(*TrackWriter) {})
-	path := BroadcastPath("/live/" + strings.Repeat("/", 60_000))
-	b.ReportAllocs()
-	for b.Loop() {
-		mux.TrackHandler(path)
-	}
 }
 
 func TestTrackMux_Announce_ReannounceAfterAllEndedKeepsSubscriber(t *testing.T) {

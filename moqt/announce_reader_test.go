@@ -563,7 +563,7 @@ func TestAnnouncementReader_WiderScopeRestoresHiddenRoute(t *testing.T) {
 	assert.Equal(t, BroadcastPath("/room/2/bob"), receiveN(t, ar, 1)[0].BroadcastPath())
 }
 
-func TestAnnouncementReader_RouteBeyondGrantServesOnlyItsPath(t *testing.T) {
+func TestAnnouncementReader_RouteBeyondGrantIsExactOnly(t *testing.T) {
 	tests := map[string]struct {
 		publish  []string
 		suffix   string
@@ -582,16 +582,8 @@ func TestAnnouncementReader_RouteBeyondGrantServesOnlyItsPath(t *testing.T) {
 			ar := newAnnouncementReader(&fakeQUICStream{reads: []streamResult{{Data: data}, {Block: true}}}, "/room/", scope, announceReaderConfig{})
 			defer func() { _ = ar.Close() }() // not actionable: the test is over
 			ann := receiveN(t, ar, 1)[0]
-			// A relay re-serves the peer's announcement from its own mux.
-			mux := NewTrackMux(0)
-			mux.Announce(ann, TrackHandlerFunc(func(*TrackWriter) {}))
-			path := ann.BroadcastPath()
 
-			exact, _ := mux.TrackHandler(path)
-			deep, _ := mux.TrackHandler(path + "/hd")
-
-			assert.Same(t, ann, exact, "the announced path itself is always served")
-			assert.Equal(t, tt.wantDeep, deep != nil)
+			assert.Equal(t, tt.wantDeep, !ann.exactOnly)
 		})
 	}
 }
@@ -606,10 +598,7 @@ func TestAnnouncementReader_RescopeExactOnlyCyclesAnnouncement(t *testing.T) {
 	defer func() { _ = ar.Close() }() // not actionable: the test is over
 
 	ann1 := receiveN(t, ar, 1)[0]
-	mux := NewTrackMux(0)
-	mux.Announce(ann1, TrackHandlerFunc(func(*TrackWriter) {}))
-	deepInitial, _ := mux.TrackHandler("/room/1/alice/hd")
-	assert.Same(t, ann1, deepInitial)
+	assert.False(t, ann1.exactOnly)
 
 	// Unrelated grant change keeps the active announcement intact.
 	unrelated := &AuthWriter{scope: scope}
@@ -626,11 +615,8 @@ func TestAnnouncementReader_RescopeExactOnlyCyclesAnnouncement(t *testing.T) {
 		t.Fatal("timed out waiting for narrowed announcement to end")
 	}
 	ann2 := receiveN(t, ar, 1)[0]
-	mux.Announce(ann2, TrackHandlerFunc(func(*TrackWriter) {}))
-	exact, _ := mux.TrackHandler("/room/1/alice")
-	deep, _ := mux.TrackHandler("/room/1/alice/hd")
-	assert.Same(t, ann2, exact)
-	assert.Nil(t, deep)
+	assert.Equal(t, BroadcastPath("/room/1/alice"), ann2.BroadcastPath())
+	assert.True(t, ann2.exactOnly)
 
 	// Restoring subtree coverage ends ann2 and re-announces as a covering route.
 	require.NoError(t, writer.Grant(Grant{Root: "/room/1/", Publish: []string{"/"}}))
@@ -641,7 +627,5 @@ func TestAnnouncementReader_RescopeExactOnlyCyclesAnnouncement(t *testing.T) {
 		t.Fatal("timed out waiting for widened announcement to end")
 	}
 	ann3 := receiveN(t, ar, 1)[0]
-	mux.Announce(ann3, TrackHandlerFunc(func(*TrackWriter) {}))
-	deepAfter, _ := mux.TrackHandler("/room/1/alice/hd")
-	assert.Same(t, ann3, deepAfter)
+	assert.False(t, ann3.exactOnly)
 }
