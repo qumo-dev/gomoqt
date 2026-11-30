@@ -110,7 +110,7 @@ function invalidGrant(m: AuthOkMessage): string | undefined {
 		return `root ${JSON.stringify(m.root)}`;
 	}
 	for (const p of patterns) {
-		if (!p.startsWith("/") || !validGrantPattern(m.root.slice(0, -1) + p)) {
+		if (!validGrantPattern(p)) {
 			return `pattern ${JSON.stringify(p)}`;
 		}
 	}

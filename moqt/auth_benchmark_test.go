@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// benchPatterns are grant patterns of each kind, with a path each one matches
+// benchPatterns are path patterns of each kind, with a path each one matches
 // and one it does not.
 var benchPatterns = []struct {
 	name, pattern string

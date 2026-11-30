@@ -43,21 +43,21 @@ func newAnnouncementWriter(stream transport.Stream, prefix prefix, localHopID ui
 // rescope closes the writer with UNAUTHORIZED once its scope no longer lets it
 // list prefix, and otherwise starts or ends routes as Subscribe grants change.
 func (aw *AnnouncementWriter) rescope() {
-	aw.mu.RLock()
-	closed := aw.closed
-	aw.mu.RUnlock()
+	aw.mu.Lock()
 	// A writer already closed ended its stream; a reset would undo a clean
 	// end.
-	if closed || aw.ctx.Err() != nil {
+	if aw.closed || aw.ctx.Err() != nil {
+		aw.mu.Unlock()
 		return
 	}
 	if !aw.scope.canList(aw.prefix) {
-		_ = aw.CloseWithError(AnnounceErrorCodeUnauthorized) // not actionable: it only resets the stream
+		aw.stopAllLocked()
+		aw.mu.Unlock()
+		cancelStreamWithError(aw.stream, transport.StreamErrorCode(AnnounceErrorCodeUnauthorized))
 		return
 	}
-	aw.mu.Lock()
 	defer aw.mu.Unlock()
-	if aw.closed || aw.initErr != nil || aw.ctx.Err() != nil {
+	if aw.initErr != nil {
 		return
 	}
 	if !aw.initialized {
@@ -69,98 +69,50 @@ func (aw *AnnouncementWriter) rescope() {
 	aw.rescopeLocked()
 }
 
-// admits reports whether aw's scope lets the peer subscribe to the route
+// admits reports whether aw's scope lets the peer subscribe beneath the route
 // named by sfx under aw.prefix.
 func (aw *AnnouncementWriter) admits(sfx suffix) bool {
-	return aw.scope == nil || aw.scope.canSubscribe(BroadcastPath(aw.prefix+sfx))
+	return aw.scope == nil || aw.scope.canSubscribeRoute(BroadcastPath(aw.prefix+sfx))
 }
 
-// hideLocked records ann as hidden under sfx while scope forbids subscribing
-// to it, watching ann so ended announcements do not accumulate. Caller MUST hold
-// aw.mu.
-func (aw *AnnouncementWriter) hideLocked(sfx suffix, ann *Announcement) {
-	if aw.closed || !ann.IsActive() {
-		return
-	}
-	if aw.hidden == nil {
-		aw.hidden = make(map[suffix]map[*Announcement]func() bool)
-	}
-	byAnn := aw.hidden[sfx]
-	if byAnn == nil {
-		byAnn = make(map[*Announcement]func() bool)
-		aw.hidden[sfx] = byAnn
-	}
-	if _, ok := byAnn[ann]; ok {
-		return
-	}
-	byAnn[ann] = ann.AfterFunc(func() { aw.unhide(sfx, ann) })
-}
-
-func (aw *AnnouncementWriter) unhide(sfx suffix, ann *Announcement) {
-	aw.mu.Lock()
-	defer aw.mu.Unlock()
-	if byAnn := aw.hidden[sfx]; byAnn != nil {
-		delete(byAnn, ann)
-		if len(byAnn) == 0 {
-			delete(aw.hidden, sfx)
+// promoteStandbyLocked replaces active.announcement with the newest usable
+// standby announcement, if any. Caller MUST hold aw.mu.
+func (aw *AnnouncementWriter) promoteStandbyLocked(active *activeAnnouncement) bool {
+	for len(active.standby) > 0 {
+		next := active.standby[len(active.standby)-1]
+		active.standby = active.standby[:len(active.standby)-1]
+		if !next.IsActive() || aw.shouldExclude(next) {
+			continue
 		}
+		active.announcement = next
+		return true
 	}
+	return false
 }
 
-// rescopeLocked applies scope changes to active and hidden routes. Caller MUST
-// hold aw.mu.
+// rescopeLocked applies scope changes to tracked routes. Caller MUST hold
+// aw.mu.
 func (aw *AnnouncementWriter) rescopeLocked() {
 	for sfx, active := range aw.actives {
-		if aw.admits(sfx) {
-			continue
-		}
-		if active.stop != nil {
-			active.stop()
-		}
-		delete(aw.actives, sfx)
-		aw.sendEndLocked(active.id)
-		aw.hideLocked(sfx, active.announcement)
-		for _, standby := range active.standby {
-			if standby.IsActive() && !aw.shouldExclude(standby) {
-				aw.hideLocked(sfx, standby)
-			}
-		}
-	}
-
-	for sfx, byAnn := range aw.hidden {
-		if !aw.admits(sfx) {
-			continue
-		}
-		delete(aw.hidden, sfx)
-		var live []*Announcement
-		for ann, stop := range byAnn {
-			if stop != nil {
-				stop()
-			}
-			if ann.IsActive() && !aw.shouldExclude(ann) {
-				live = append(live, ann)
-			}
-		}
-		if len(live) == 0 {
-			continue
-		}
-		if active, exists := aw.actives[sfx]; exists {
-			for _, ann := range live {
-				if active.announcement != ann && !slices.Contains(active.standby, ann) {
-					active.standby = append(active.standby, ann)
+		admitted := aw.admits(sfx)
+		switch {
+		case admitted && !active.advertised:
+			if !active.announcement.IsActive() || aw.shouldExclude(active.announcement) {
+				if !aw.promoteStandbyLocked(active) {
+					if active.stop != nil {
+						active.stop()
+					}
+					delete(aw.actives, sfx)
+					continue
 				}
 			}
-			continue
-		}
-		active := &activeAnnouncement{
-			announcement: live[0],
-			standby:      live[1:],
-		}
-		aw.actives[sfx] = active
-		if err := aw.startLocked(sfx, active); err != nil {
-			delete(aw.actives, sfx)
-			aw.logError("failed to send ANNOUNCE_START message", err)
-			return
+			if err := aw.startLocked(sfx, active); err != nil {
+				aw.logError("failed to send ANNOUNCE_START message", err)
+				return
+			}
+		case !admitted && active.advertised:
+			active.advertised = false
+			aw.sendEndLocked(active.id)
 		}
 	}
 }
@@ -187,9 +139,6 @@ type AnnouncementWriter struct {
 
 	mu      sync.RWMutex
 	actives map[suffix]*activeAnnouncement
-	// hidden tracks active announcements suppressed because scope forbids
-	// subscribing to their route, so widening the scope can advertise them.
-	hidden map[suffix]map[*Announcement]func() bool
 	// nextID is the Announce ID the next ANNOUNCE_START assigns. Both ends
 	// count ANNOUNCE_STARTs, so it must advance with every one sent.
 	nextID uint64
@@ -288,6 +237,9 @@ func (aw *AnnouncementWriter) init(announcements map[*Announcement]struct{}) err
 		}
 
 		actives := make(map[suffix]*activeAnnouncement)
+		// initial are the routes the scope admits; the rest stay tracked,
+		// unadvertised, until the scope widens.
+		var initial, hidden []suffix
 
 		aw.mu.Lock()
 		if aw.closed {
@@ -307,10 +259,6 @@ func (aw *AnnouncementWriter) init(announcements map[*Announcement]struct{}) err
 			if aw.shouldExclude(ann) {
 				continue
 			}
-			if !aw.admits(sfx) {
-				aw.hideLocked(sfx, ann)
-				continue
-			}
 			if active, ok := actives[sfx]; ok {
 				// Several routes clamp to the request prefix: advertise one,
 				// keep the rest to fall back on.
@@ -318,21 +266,23 @@ func (aw *AnnouncementWriter) init(announcements map[*Announcement]struct{}) err
 				continue
 			}
 			actives[sfx] = &activeAnnouncement{announcement: ann}
-		}
-		// The starts are sent from this list: once actives is aw.actives, an
-		// announcement ending deletes from it under aw.mu.
-		starts := make([]suffix, 0, len(actives))
-		for sfx := range actives {
-			starts = append(starts, sfx)
+			if aw.admits(sfx) {
+				initial = append(initial, sfx)
+			} else {
+				hidden = append(hidden, sfx)
+			}
 		}
 		aw.actives = actives
+		for _, sfx := range hidden {
+			aw.watchLocked(sfx, actives[sfx])
+		}
 		aw.mu.Unlock()
 
 		// ANNOUNCE_OK is sent exactly once, before any announcement, carrying
 		// this node's Hop ID and the size of the initial set.
 		err = message.AnnounceOkMessage{
 			HopID:       aw.localHopID,
-			ActiveCount: uint64(len(actives)),
+			ActiveCount: uint64(len(initial)),
 		}.Encode(aw.stream)
 		if err != nil {
 			err = announceStreamErr(err)
@@ -342,7 +292,7 @@ func (aw *AnnouncementWriter) init(announcements map[*Announcement]struct{}) err
 			return
 		}
 
-		for _, sfx := range starts {
+		for _, sfx := range initial {
 			aw.mu.Lock()
 			if aw.closed {
 				err = errAnnouncementWriterClosed
@@ -387,6 +337,7 @@ func (aw *AnnouncementWriter) startLocked(sfx suffix, active *activeAnnouncement
 	if err := startMessage(sfx, active.announcement).Encode(aw.stream); err != nil {
 		return announceStreamErr(err)
 	}
+	active.advertised = true
 	aw.watchLocked(sfx, active)
 	return nil
 }
@@ -406,6 +357,9 @@ func (aw *AnnouncementWriter) watchLocked(sfx suffix, active *activeAnnouncement
 		// The writer was closed while the caller had released aw.mu.
 		return
 	}
+	if active.stop != nil {
+		active.stop()
+	}
 	ann := active.announcement
 	active.stop = ann.AfterFunc(func() { aw.ended(sfx, active, ann) })
 }
@@ -421,20 +375,19 @@ func (aw *AnnouncementWriter) ended(sfx suffix, active *activeAnnouncement, ann 
 		return
 	}
 
-	for len(active.standby) > 0 {
-		next := active.standby[len(active.standby)-1]
-		active.standby = active.standby[:len(active.standby)-1]
-		if !next.IsActive() || aw.shouldExclude(next) {
-			continue
+	active.stop = nil
+	if aw.promoteStandbyLocked(active) {
+		if active.advertised {
+			aw.sendUpdateLocked(active)
 		}
-		active.announcement = next
-		aw.sendUpdateLocked(active)
 		aw.watchLocked(sfx, active)
 		return
 	}
 
 	delete(aw.actives, sfx)
-	aw.sendEndLocked(active.id)
+	if active.advertised {
+		aw.sendEndLocked(active.id)
+	}
 }
 
 // sendEndLocked sends ANNOUNCE_END for id. A stream that has already ended,
@@ -507,38 +460,49 @@ func (aw *AnnouncementWriter) SendAnnouncement(announcement *Announcement) error
 	if aw.closed {
 		return nil
 	}
-	if !aw.admits(sfx) {
-		aw.hideLocked(sfx, announcement)
+	admitted := aw.admits(sfx)
+
+	active, exists := aw.actives[sfx]
+	if !exists {
+		active = &activeAnnouncement{announcement: announcement}
+		aw.actives[sfx] = active
+		if !admitted {
+			aw.watchLocked(sfx, active)
+			return nil
+		}
+		if err := aw.startLocked(sfx, active); err != nil {
+			delete(aw.actives, sfx)
+			return err
+		}
 		return nil
 	}
 
-	if active, exists := aw.actives[sfx]; exists {
-		if active.announcement == announcement || slices.Contains(active.standby, announcement) {
-			return nil // Already advertised, no need to re-announce
-		}
-		// The route is advertised already: a second ANNOUNCE_START for it
-		// would be a protocol violation. Move it to the newer announcement
-		// in place, keeping the older one to fall back on while it lasts.
-		if active.stop != nil {
-			active.stop()
-		}
-		// Ended standbys are dropped here, so a long-lived route that is
-		// re-announced over and over does not collect them.
-		active.standby = slices.DeleteFunc(active.standby, func(s *Announcement) bool { return !s.IsActive() })
-		if prev := active.announcement; prev.IsActive() {
-			active.standby = append(active.standby, prev)
-		}
-		active.announcement = announcement
+	if active.announcement == announcement || slices.Contains(active.standby, announcement) {
+		return nil // Already tracked, no need to re-announce
+	}
+	// The route is tracked already: a second ANNOUNCE_START for it would be a
+	// protocol violation. Move it to the newer announcement in place, keeping
+	// the older one to fall back on while it lasts.
+	//
+	// Ended standbys are dropped here, so a long-lived route that is
+	// re-announced over and over does not collect them.
+	active.standby = slices.DeleteFunc(active.standby, func(s *Announcement) bool { return !s.IsActive() })
+	if prev := active.announcement; prev.IsActive() {
+		active.standby = append(active.standby, prev)
+	}
+	active.announcement = announcement
+	switch {
+	case !admitted && active.advertised:
+		active.advertised = false
+		aw.sendEndLocked(active.id)
+		aw.watchLocked(sfx, active)
+	case active.advertised:
 		aw.sendUpdateLocked(active)
 		aw.watchLocked(sfx, active)
-		return nil
-	}
-
-	active := &activeAnnouncement{announcement: announcement}
-	aw.actives[sfx] = active
-	if err := aw.startLocked(sfx, active); err != nil {
-		delete(aw.actives, sfx)
-		return err
+	case admitted:
+		return aw.startLocked(sfx, active)
+	default:
+		aw.watchLocked(sfx, active)
 	}
 	return nil
 }
@@ -563,20 +527,17 @@ func (aw *AnnouncementWriter) CloseWithError(code AnnounceErrorCode) error {
 func (aw *AnnouncementWriter) stopAll() {
 	aw.mu.Lock()
 	defer aw.mu.Unlock()
+	aw.stopAllLocked()
+}
+
+// stopAllLocked is stopAll for a caller holding aw.mu.
+func (aw *AnnouncementWriter) stopAllLocked() {
 	for _, active := range aw.actives {
 		if active.stop != nil {
 			active.stop()
 		}
 	}
-	for _, byAnn := range aw.hidden {
-		for _, stop := range byAnn {
-			if stop != nil {
-				stop()
-			}
-		}
-	}
 	aw.actives = nil
-	aw.hidden = nil
 	aw.closed = true
 }
 
@@ -590,10 +551,14 @@ func (aw *AnnouncementWriter) Context() context.Context {
 	return aw.ctx
 }
 
-// activeAnnouncement is one route advertised on the stream.
+// activeAnnouncement is one route tracked on the stream: advertised to the
+// peer, or held back while the scope does not admit it.
 type activeAnnouncement struct {
-	// id is the Announce ID its ANNOUNCE_START assigned.
+	// id is the Announce ID its ANNOUNCE_START assigned, valid while
+	// advertised.
 	id uint64
+	// advertised is whether the peer holds an ANNOUNCE_START for the route.
+	advertised bool
 	// announcement is the announcement the route currently advertises.
 	announcement *Announcement
 	// standby are other announcements for the same route, newest last: the

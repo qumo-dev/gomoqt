@@ -49,7 +49,7 @@ var (
 // "/room/1/". A grant with an empty Root grants nothing. The presenter may
 // request announcements for a prefix only when the prefix lies within the
 // Root of a grant in force whose Subscribe patterns intersect it, and receives
-// only announcements for routes its Subscribe grants cover.
+// only announcements for routes its Subscribe grants intersect.
 //
 // Publish and Subscribe are route patterns relative to Root: with Root
 // "/room/1/", "/alice" covers "/room/1/alice" and every path beneath it (as a
@@ -186,6 +186,15 @@ func parseGrantPatterns(root prefix, ss []string) ([]GrantPattern, error) {
 func matchAny(patterns []GrantPattern, path BroadcastPath) bool {
 	for _, p := range patterns {
 		if p.Match(path) {
+			return true
+		}
+	}
+	return false
+}
+
+func subscribeIntersects(patterns []GrantPattern, pfx prefix) bool {
+	for _, p := range patterns {
+		if p.intersectsPrefix(pfx) {
 			return true
 		}
 	}
@@ -500,16 +509,19 @@ func (s *authScope) wait(ctx context.Context) bool {
 // for it. A nil scope enforces nothing.
 func (s *authScope) canList(pfx prefix) bool {
 	return s.anyGrant(func(g scopeGrant) bool {
-		if g.root == "" || !strings.HasPrefix(pfx, g.root) {
-			return false
-		}
-		for _, p := range g.subscribe {
-			if p.intersectsPrefix(pfx) {
-				return true
-			}
-		}
-		return false
+		return g.root != "" && strings.HasPrefix(pfx, g.root) && subscribeIntersects(g.subscribe, pfx)
 	})
+}
+
+// canSubscribeRoute reports whether a grant in force lets the peer subscribe
+// to path or to some path beneath it, so the route is worth advertising. A nil
+// scope enforces nothing.
+func (s *authScope) canSubscribeRoute(path BroadcastPath) bool {
+	pfx := string(path)
+	if !strings.HasSuffix(pfx, "/") {
+		pfx += "/"
+	}
+	return s.anyGrant(func(g scopeGrant) bool { return subscribeIntersects(g.subscribe, pfx) })
 }
 
 // canPublish reports whether a grant in force lets the peer publish path. A
@@ -818,10 +830,11 @@ func (sess *Session) rescopeLoop() {
 }
 
 // rescope applies a change of the peer's scope: it cancels each subscription
-// the scope no longer covers, and each announce stream whose prefix no longer
-// lies within a root, with UNAUTHORIZED, and re-filters the announcements the
-// peer publishes. A fetch being served is one group, judged when requested,
-// and runs to its end.
+// the scope no longer covers with UNAUTHORIZED, closes each announce stream
+// that no Subscribe grant within a root lets it list with UNAUTHORIZED, starts
+// or ends the routes advertised on the others, and re-filters the
+// announcements the peer publishes. A fetch being served is one group, judged
+// when requested, and runs to its end.
 func (sess *Session) rescope() {
 	sess.trackWriterMapLocker.RLock()
 	var revoked []*TrackWriter

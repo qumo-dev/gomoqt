@@ -44,13 +44,7 @@ func joinGrantPattern(root, pattern string) (GrantPattern, error) {
 	if !strings.HasPrefix(pattern, "/") {
 		return GrantPattern{}, fmt.Errorf("%w: %q", ErrInvalidGrant, pattern)
 	}
-	return parseGrantPattern(strings.TrimSuffix(root, "/") + pattern)
-}
-
-func parseGrantPattern(s string) (GrantPattern, error) {
-	if !isValidPath(BroadcastPath(s)) {
-		return GrantPattern{}, fmt.Errorf("%w: %q", ErrInvalidGrant, s)
-	}
+	s := strings.TrimSuffix(root, "/") + pattern
 	if !strings.Contains(s, "*") {
 		return GrantPattern{raw: s}, nil
 	}

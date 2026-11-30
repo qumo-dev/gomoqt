@@ -281,10 +281,12 @@ func TestAnnouncementWriter_FilterAndRescope(t *testing.T) {
 	aw.rescope()
 	events = readAnnounceEvents(t, stream.Written())
 	require.Len(t, events, 3)
+	idBySuffix := make(map[string]uint64, len(events))
 	var started []string
-	for _, ev := range events {
+	for i, ev := range events {
 		if ev.typ == message.MessageTypeAnnounceStart {
 			started = append(started, ev.suffix)
+			idBySuffix[ev.suffix] = uint64(i)
 		}
 	}
 	assert.ElementsMatch(t, []string{"alice", "bob", "carol"}, started)
@@ -296,6 +298,7 @@ func TestAnnouncementWriter_FilterAndRescope(t *testing.T) {
 	require.Len(t, events, 5)
 	assert.Equal(t, message.MessageTypeAnnounceEnd, events[3].typ)
 	assert.Equal(t, message.MessageTypeAnnounceEnd, events[4].typ)
+	assert.ElementsMatch(t, []uint64{idBySuffix["alice"], idBySuffix["carol"]}, []uint64{events[3].id, events[4].id})
 
 	// Widening back re-announces alice.
 	require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/alice", "/bob"}}))
@@ -308,4 +311,69 @@ func TestAnnouncementWriter_FilterAndRescope(t *testing.T) {
 	require.NoError(t, writer.Grant(Grant{Root: "/room/", Publish: []string{"/"}}))
 	aw.rescope()
 	assert.Contains(t, stream.CancelWriteCodes(), transport.StreamErrorCode(AnnounceErrorCodeUnauthorized))
+}
+
+func TestAnnouncementWriter_AdmitsCoveringRoutesForNarrowSubscribe(t *testing.T) {
+	t.Run("clamped coarse route admitted and ended hidden route stays silent", func(t *testing.T) {
+		scope := newAuthScope(func() {})
+		writer := &AuthWriter{scope: scope}
+		require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/1/alice"}}))
+
+		stream := &fakeQUICStream{}
+		aw := newAnnouncementWriter(stream, "/room/1/", 0, 0, nil, scope)
+		defer func() { _ = aw.Close() }() // not actionable: the test is over
+
+		annCoarse, endCoarse := NewAnnouncement(t.Context(), "/room")
+		defer endCoarse()
+		annBob, endBob := NewAnnouncement(t.Context(), "/room/1/bob")
+
+		require.NoError(t, aw.init(map[*Announcement]struct{}{
+			annCoarse: {},
+			annBob:    {},
+		}))
+
+		var okMsg message.AnnounceOkMessage
+		require.NoError(t, okMsg.Decode(bytes.NewReader(stream.Written())))
+		assert.Equal(t, uint64(1), okMsg.ActiveCount)
+
+		want := []announceEvent{
+			{typ: message.MessageTypeAnnounceStart, suffix: "", hops: []uint64{}},
+		}
+		assert.Equal(t, want, readAnnounceEvents(t, stream.Written()))
+
+		// Ending a hidden route emits no ANNOUNCE_END and does not surface on widen.
+		endBob()
+		assert.Equal(t, want, readAnnounceEvents(t, stream.Written()))
+
+		require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/"}}))
+		aw.rescope()
+		assert.Equal(t, want, readAnnounceEvents(t, stream.Written()))
+	})
+
+	t.Run("route covering trailing-slash subscribe grant is admitted", func(t *testing.T) {
+		scope := newAuthScope(func() {})
+		require.NoError(t, (&AuthWriter{scope: scope}).Grant(Grant{Root: "/room/", Subscribe: []string{"/alice/"}}))
+
+		stream := &fakeQUICStream{}
+		aw := newAnnouncementWriter(stream, "/room/", 0, 0, nil, scope)
+		defer func() { _ = aw.Close() }() // not actionable: the test is over
+
+		annAlice, endAlice := NewAnnouncement(t.Context(), "/room/alice")
+		defer endAlice()
+		annBob, endBob := NewAnnouncement(t.Context(), "/room/bob")
+		defer endBob()
+
+		require.NoError(t, aw.init(map[*Announcement]struct{}{
+			annAlice: {},
+			annBob:   {},
+		}))
+
+		var okMsg message.AnnounceOkMessage
+		require.NoError(t, okMsg.Decode(bytes.NewReader(stream.Written())))
+		assert.Equal(t, uint64(1), okMsg.ActiveCount)
+
+		assert.Equal(t, []announceEvent{
+			{typ: message.MessageTypeAnnounceStart, suffix: "alice", hops: []uint64{}},
+		}, readAnnounceEvents(t, stream.Written()))
+	})
 }
