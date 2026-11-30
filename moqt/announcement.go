@@ -72,8 +72,8 @@ type Announcement struct {
 	// exactOnly limits the announcement to its own path: it was received
 	// from a peer whose grant lets it publish the path but not every path
 	// beneath it, so a TrackMux re-serving it does not use it as a route for
-	// deeper paths.
-	exactOnly atomic.Bool
+	// deeper paths. It is set once before the announcement is exposed.
+	exactOnly bool
 }
 
 // announceRoute is an advertisement's routing metadata (moq-lite-06 §7.6).

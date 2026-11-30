@@ -178,6 +178,9 @@ func (p PathPattern) matchSegments(path BroadcastPath) bool {
 // the paths an announcement of route claims (moq-lite-06 §5.1.1): those that
 // continue it past a "/", "/live/" and "/live/alice" for route "/live".
 func (p PathPattern) coversBeneath(route BroadcastPath) bool {
+	if !isValidPath(route) {
+		return false
+	}
 	base := string(route)
 	if !strings.HasSuffix(base, "/") {
 		base += "/"

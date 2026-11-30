@@ -162,6 +162,7 @@ export class TrackMux {
 	// path has are tried. A candidate is a leading part of path, so it starts
 	// with "/"; it is spelled as a template so it types as a BroadcastPath.
 	#route(path: BroadcastPath): AnnouncedTrackHandler | undefined {
+		if (!path.startsWith("/")) return undefined;
 		const exact = this.#handlers.get(path);
 		if (exact) return exact;
 		for (const n of this.#routeLensDesc) {

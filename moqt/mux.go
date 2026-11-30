@@ -208,12 +208,14 @@ func (mux *TrackMux) Announce(announcement *Announcement, handler TrackHandler) 
 		nodes = make([]*announcingNode, 0, len(prefixSegments)+1)
 	}
 	nodes = append(nodes, current)
+	// root is never pruned.
 	_ = current.addAnnouncement(announcement)
+walk:
 	for _, seg := range prefixSegments {
 		for {
 			child := current.getChild(seg)
 			if child == nil {
-				break
+				break walk
 			}
 			if child.addAnnouncement(announcement) {
 				current = child
@@ -238,18 +240,20 @@ func (mux *TrackMux) Announce(announcement *Announcement, handler TrackHandler) 
 	// (moq-lite-06 §5.1.1). Those requests sit in the subtree under the
 	// announced path: below the node named by its last segment, or, for a
 	// path ending in "/", below the node the loop above ended at, whose own
-	// requests it has already notified. A broadcast path rarely has a
-	// subtree, so this is usually a single map miss.
-	dir := current
-	if last != "" {
-		current.mu.RLock()
-		dir = current.children[last]
-		current.mu.RUnlock()
-	}
-	if dir != nil {
-		dir.walkDescendants(func(node *announcingNode) {
-			subs = node.notify(announcement, subs)
-		}, last != "")
+	// requests it has already notified. A route whose publisher may not
+	// publish beneath it is not advertised beneath its path.
+	if !announcement.exactOnly {
+		dir := current
+		if last != "" {
+			current.mu.RLock()
+			dir = current.children[last]
+			current.mu.RUnlock()
+		}
+		if dir != nil {
+			dir.walkDescendants(func(node *announcingNode) {
+				subs = node.notify(announcement, subs)
+			}, last != "")
+		}
 	}
 
 	// Ensure the announcement is removed when it ends
@@ -298,17 +302,17 @@ func (mux *TrackMux) findTrackHandler(path BroadcastPath) *announcedTrackHandler
 		}
 		// A route whose publisher may not publish beneath it serves only its
 		// own path.
-		if ath := usableHandler(mux.trackHandlerIndex[path[:n]]); ath != nil && !ath.exactOnly.Load() {
+		if ath := usableHandler(mux.trackHandlerIndex[path[:n]]); ath != nil && !ath.exactOnly {
 			return ath
 		}
 	}
 	return nil
 }
 
-// usableHandler returns ath, or nil when it cannot serve: nil, or without an
-// announcement or a handler, or a typed-nil handler function.
+// usableHandler returns ath, or nil when it cannot serve: nil, without an
+// active announcement, without a handler, or a typed-nil handler function.
 func usableHandler(ath *announcedTrackHandler) *announcedTrackHandler {
-	if ath == nil || ath.Announcement == nil || ath.TrackHandler == nil {
+	if ath == nil || ath.Announcement == nil || !ath.IsActive() || ath.TrackHandler == nil {
 		return nil
 	}
 	if hf, ok := ath.TrackHandler.(TrackHandlerFunc); ok && hf == nil {
@@ -421,22 +425,22 @@ func (mux *TrackMux) serveAnnouncements(aw *AnnouncementWriter) {
 	}
 }
 
-// coveringAnnouncements adds to dst the active announcements whose path is at
-// or above pfx: the root, then each of pfx's leading segments, both without
-// and with its trailing "/" ("/a" and "/a/" for "/a/b/"). pfx ends in "/".
+// coveringAnnouncements adds to dst the active announcements whose path is
+// pfx or a route above it ("/a/b", "/a/", "/a", "/" for "/a/b/"). It tries
+// only lengths a published path has so its cost does not grow with pfx, and
+// skips routes strictly above pfx that are limited to their own path.
 func (mux *TrackMux) coveringAnnouncements(pfx prefix, dst map[*Announcement]struct{}) {
 	mux.mu.RLock()
 	defer mux.mu.RUnlock()
-	add := func(path string) {
-		if ath := mux.trackHandlerIndex[BroadcastPath(path)]; ath != nil && ath.IsActive() {
-			dst[ath.Announcement] = struct{}{}
-		}
+	if ath := mux.trackHandlerIndex[BroadcastPath(pfx)]; ath != nil && ath.IsActive() {
+		dst[ath.Announcement] = struct{}{}
 	}
-	add("/")
-	for i := 1; i < len(pfx); i++ {
-		if pfx[i] == '/' {
-			add(pfx[:i])
-			add(pfx[:i+1])
+	for _, n := range mux.routeLensDesc {
+		if n >= len(pfx) || (pfx[n-1] != '/' && pfx[n] != '/') {
+			continue
+		}
+		if ath := mux.trackHandlerIndex[BroadcastPath(pfx[:n])]; ath != nil && ath.IsActive() && !ath.exactOnly {
+			dst[ath.Announcement] = struct{}{}
 		}
 	}
 }

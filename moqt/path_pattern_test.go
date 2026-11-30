@@ -200,6 +200,8 @@ func TestPathPattern_CoversBeneath(t *testing.T) {
 		"wildcard exact path":                 {pattern: "/room/{id}", route: "/room/1", want: false},
 		"anchor":                              {pattern: "/room/{$}", route: "/room", want: false},
 		"wildcard does not match empty field": {pattern: "/room/{id}/", route: "/room/", want: false},
+		"empty route":                         {pattern: "/", route: "", want: false},
+		"route missing leading slash":         {pattern: "/live/", route: "live", want: false},
 	}
 
 	for name, tt := range tests {

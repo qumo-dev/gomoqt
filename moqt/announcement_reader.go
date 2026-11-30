@@ -391,7 +391,7 @@ func (cr *countingReader) Read(p []byte) (int, error) {
 func (ar *AnnouncementReader) activateLocked(sfx suffix, route announceRoute) *Announcement {
 	ann, _ := NewAnnouncement(ar.ctx, BroadcastPath(ar.prefix+sfx))
 	ann.setRoute(route)
-	ar.limitLocked(ann)
+	ann.exactOnly = ar.isExactOnly(ann.BroadcastPath())
 	ar.pendings = append(ar.pendings, ann)
 	select {
 	case ar.announcedCh <- struct{}{}:
@@ -400,11 +400,10 @@ func (ar *AnnouncementReader) activateLocked(sfx suffix, route announceRoute) *A
 	return ann
 }
 
-// limitLocked makes ann exact-only when the scope lets the peer publish its
-// path but not every path beneath it, which an announcement claims as a
-// route. Caller MUST hold announcementsMu.
-func (ar *AnnouncementReader) limitLocked(ann *Announcement) {
-	ann.exactOnly.Store(ar.scope != nil && !ar.scope.canPublishBeneath(ann.BroadcastPath()))
+// isExactOnly reports whether the scope lets the peer publish path but not
+// every path beneath it, which an announcement claims as a route.
+func (ar *AnnouncementReader) isExactOnly(path BroadcastPath) bool {
+	return ar.scope != nil && !ar.scope.canPublishBeneath(path)
 }
 
 // rescope re-applies the scope after it changed: it ends each active
@@ -430,7 +429,10 @@ func (ar *AnnouncementReader) rescope() {
 			adv.ann.end()
 			adv.ann = nil
 		case admitted:
-			ar.limitLocked(adv.ann)
+			if ar.isExactOnly(adv.ann.BroadcastPath()) != adv.ann.exactOnly {
+				adv.ann.end()
+				adv.ann = ar.activateLocked(sfx, adv.route)
+			}
 		}
 	}
 }

@@ -595,3 +595,53 @@ func TestAnnouncementReader_RouteBeyondGrantServesOnlyItsPath(t *testing.T) {
 		})
 	}
 }
+
+func TestAnnouncementReader_RescopeExactOnlyCyclesAnnouncement(t *testing.T) {
+	scope := newAuthScope(func() {})
+	writer := &AuthWriter{scope: scope}
+	require.NoError(t, writer.Grant(Grant{Root: "/room/1/", Publish: []string{"/"}}))
+
+	data := announceWire(t, 0, message.AnnounceStartMessage{RoutePrefixSuffix: "1/alice"})
+	ar := newAnnouncementReader(&fakeQUICStream{reads: []streamResult{{Data: data}, {Block: true}}}, "/room/", scope, announceReaderConfig{})
+	defer func() { _ = ar.Close() }() // not actionable: the test is over
+
+	ann1 := receiveN(t, ar, 1)[0]
+	mux := NewTrackMux(0)
+	mux.Announce(ann1, TrackHandlerFunc(func(*TrackWriter) {}))
+	deepInitial, _ := mux.TrackHandler("/room/1/alice/hd")
+	assert.Same(t, ann1, deepInitial)
+
+	// Unrelated grant change keeps the active announcement intact.
+	unrelated := &AuthWriter{scope: scope}
+	require.NoError(t, unrelated.Grant(Grant{Root: "/room/2/", Publish: []string{"/bob"}}))
+	ar.rescope()
+	assert.True(t, ann1.IsActive())
+
+	// Revoking subtree coverage ends ann1 and re-announces as exact-only.
+	require.NoError(t, writer.Grant(Grant{Root: "/room/1/", Publish: []string{"/alice"}}))
+	ar.rescope()
+	select {
+	case <-ann1.Done():
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for narrowed announcement to end")
+	}
+	ann2 := receiveN(t, ar, 1)[0]
+	mux.Announce(ann2, TrackHandlerFunc(func(*TrackWriter) {}))
+	exact, _ := mux.TrackHandler("/room/1/alice")
+	deep, _ := mux.TrackHandler("/room/1/alice/hd")
+	assert.Same(t, ann2, exact)
+	assert.Nil(t, deep)
+
+	// Restoring subtree coverage ends ann2 and re-announces as a covering route.
+	require.NoError(t, writer.Grant(Grant{Root: "/room/1/", Publish: []string{"/"}}))
+	ar.rescope()
+	select {
+	case <-ann2.Done():
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for widened announcement to end")
+	}
+	ann3 := receiveN(t, ar, 1)[0]
+	mux.Announce(ann3, TrackHandlerFunc(func(*TrackWriter) {}))
+	deepAfter, _ := mux.TrackHandler("/room/1/alice/hd")
+	assert.Same(t, ann3, deepAfter)
+}
