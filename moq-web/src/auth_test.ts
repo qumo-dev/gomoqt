@@ -31,10 +31,10 @@ async function encoded(m: { encode(w: Buffer): Promise<Error | undefined> }): Pr
 Deno.test("readAuthReply - accepts a valid grant", async (t) => {
 	const cases = {
 		"prefix": ["/"],
-		"one wildcard": ["/{user}/audio"],
-		"rest wildcard": ["/{rest...}"],
-		"anchor": ["/{$}"],
-		"two names": ["/{a}/{b}"],
+		"wildcard": ["/*/audio"],
+		"wildcard only": ["/*"],
+		"braces as literal": ["/{id}/audio"],
+		"empty segment": ["/a//b"],
 	};
 	for (const [name, patterns] of Object.entries(cases)) {
 		await t.step(name, async () => {
@@ -54,19 +54,15 @@ Deno.test("readAuthReply - a malformed answer is a violation", async (t) => {
 	const cases: Record<string, () => Promise<Uint8Array>> = {
 		"patterns without a root": () => encoded(new AuthOkMessage({ subscribePatterns: ["/"] })),
 		"root that is a path": () => encoded(new AuthOkMessage({ root: "/room/1" })),
-		"root with a wildcard": () => encoded(new AuthOkMessage({ root: "/room/{id}/" })),
+		"root with a wildcard": () => encoded(new AuthOkMessage({ root: "/room/*/" })),
 		"pattern without a slash": () =>
 			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["x"] })),
-		"open wildcard": () =>
-			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/{user"] })),
-		"rest not last": () =>
-			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/{a...}/b"] })),
-		"name used twice": () =>
-			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/{a}/{a}"] })),
-		"name starting with a digit": () =>
-			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/{1a}"] })),
-		"wildcard within a segment": () =>
-			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/x{a}"] })),
+		"embedded star": () =>
+			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/a*"] })),
+		"double star": () =>
+			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/**"] })),
+		"prefix star": () =>
+			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/*a"] })),
 		// Type OK, a body of 0 bytes: no root length.
 		"truncated AUTH_OK": () => Promise.resolve(new Uint8Array([0, 0])),
 		// Type OK, root "", then a pattern count far past the body.

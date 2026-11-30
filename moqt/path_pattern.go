@@ -8,26 +8,26 @@ import (
 	"unicode"
 )
 
-// ErrInvalidPathPattern is returned for a path pattern that does not follow
-// the syntax documented on Grant: one that is not a broadcast path or a prefix
-// of them, or whose wildcard is malformed, misplaced or named twice. Received
-// on an Auth Stream, it is a protocol violation.
+// ErrInvalidPathPattern is returned by ParsePathPattern for a pattern that
+// is not an absolute broadcast path pattern or whose wildcard is malformed,
+// misplaced, or named twice.
 var ErrInvalidPathPattern = errors.New("moqt: invalid path pattern")
 
-// PathPattern is a parsed path pattern, a set of broadcast paths; Grant
-// documents the syntax. An application that grants by the same rules as a
-// session enforces, such as for requests outside MoQ, matches with it.
+// PathPattern is a parsed path pattern, as TrackMux.Handle matches broadcast
+// paths against: "/alice" matches that path alone, "/alice/" matches every
+// path beneath it, "{name}" matches one non-empty segment, "{name...}" as the
+// last segment matches the rest of the path, and "{$}" as the last segment
+// matches only the "/" before it.
 type PathPattern struct {
 	raw string
 	// segs holds the segments of a pattern with a wildcard, and is nil for
-	// one without.
+	// one without. A trailing "/" is represented as an unnamed trailing segRest
+	// and "{$}" as an empty trailing segLiteral.
 	segs []patternSeg
-	// trailing is whether a pattern with a wildcard ends in "/".
-	trailing bool
 }
 
 // patternSeg is a segment of a pattern: a literal segment, a "{name}"
-// wildcard, a "{name...}" rest, or a "{$}" anchor.
+// wildcard, or a "{name...}" rest.
 type patternSeg struct {
 	kind segKind
 	// lit is the text of a literal segment, and empty for a wildcard.
@@ -38,8 +38,7 @@ type patternSeg struct {
 
 // ParsePathPattern parses s, an absolute pattern: a path starting with "/"
 // whose wildcards are whole segments. An empty segment, as in "/room//x", is
-// a literal one. ParseGrantPattern reads one relative to a root, as a Grant's
-// are.
+// a literal one.
 func ParsePathPattern(s string) (PathPattern, error) {
 	if !isValidPath(BroadcastPath(s)) {
 		return PathPattern{}, fmt.Errorf("%w: %q", ErrInvalidPathPattern, s)
@@ -48,12 +47,13 @@ func ParsePathPattern(s string) (PathPattern, error) {
 		return PathPattern{raw: s}, nil
 	}
 
-	p := PathPattern{raw: s, trailing: strings.HasSuffix(s, "/")}
+	p := PathPattern{raw: s}
+	trailing := strings.HasSuffix(s, "/")
 	var names []string
 	for segs := strings.TrimSuffix(s[1:], "/"); ; {
 		seg, next, more := strings.Cut(segs, "/")
 		name, kind := parseWildcard(seg)
-		last := !more && !p.trailing
+		last := !more && !trailing
 		switch {
 		case kind == segInvalid,
 			kind == segAnchor && !last,
@@ -65,11 +65,17 @@ func ParsePathPattern(s string) (PathPattern, error) {
 			names = append(names, name)
 		}
 		ps := patternSeg{kind: kind, name: name}
-		if kind == segLiteral {
+		switch kind {
+		case segLiteral:
 			ps.lit = seg
+		case segAnchor:
+			ps.kind = segLiteral
 		}
 		p.segs = append(p.segs, ps)
 		if !more {
+			if trailing {
+				p.segs = append(p.segs, patternSeg{kind: segRest})
+			}
 			return p, nil
 		}
 		segs = next
@@ -156,12 +162,6 @@ func (p PathPattern) match(path BroadcastPath, withValues bool) (map[string]stri
 	var vals map[string]string
 	rest := string(path[1:])
 	for i, seg := range p.segs {
-		if seg.kind == segAnchor {
-			if rest != "" {
-				return nil, false
-			}
-			return vals, true
-		}
 		if seg.kind == segRest {
 			if withValues && seg.name != "" {
 				if vals == nil {
@@ -172,15 +172,11 @@ func (p PathPattern) match(path BroadcastPath, withValues bool) (map[string]stri
 			return vals, true
 		}
 		got, after, more := strings.Cut(rest, "/")
-		if seg.kind == segWildcard {
-			if got == "" {
-				return nil, false
-			}
-		} else if got != seg.lit {
+		if seg.kind == segWildcard && got == "" || seg.kind == segLiteral && got != seg.lit {
 			return nil, false
 		}
 		last := i == len(p.segs)-1
-		if last && more != p.trailing {
+		if last == more {
 			return nil, false
 		}
 		if withValues && seg.name != "" {
@@ -189,44 +185,14 @@ func (p PathPattern) match(path BroadcastPath, withValues bool) (map[string]stri
 			}
 			vals[seg.name] = got
 		}
-		if last {
-			return vals, true
-		}
-		if !more {
-			return nil, false
-		}
 		rest = after
 	}
-	return nil, false
+	return vals, true
 }
 
 // String returns the pattern as it was parsed.
 func (p PathPattern) String() string {
 	return p.raw
-}
-
-// ParseGrantPattern parses pattern relative to root, as a Grant's patterns
-// are read: with root "/room/1/", "/alice" is "/room/1/alice". root must be a
-// prefix, ending in "/", and pattern start with "/".
-func ParseGrantPattern(root, pattern string) (PathPattern, error) {
-	if !isValidGrantRoot(root) {
-		return PathPattern{}, fmt.Errorf("%w: root %q", ErrInvalidPathPattern, root)
-	}
-	return joinPattern(root, pattern)
-}
-
-// isValidGrantRoot reports whether root may be a Grant's root: a prefix with
-// no wildcard.
-func isValidGrantRoot(root string) bool {
-	return isValidPrefix(root) && !strings.ContainsAny(root, "{}")
-}
-
-// joinPattern parses pattern relative to root, which the caller has checked.
-func joinPattern(root, pattern string) (PathPattern, error) {
-	if !strings.HasPrefix(pattern, "/") {
-		return PathPattern{}, fmt.Errorf("%w: %q", ErrInvalidPathPattern, pattern)
-	}
-	return ParsePathPattern(strings.TrimSuffix(root, "/") + pattern)
 }
 
 // patternRelation is how the sets of paths two patterns match relate, as
@@ -305,16 +271,12 @@ func compareSegs(ea, eb patternSeg) patternRelation {
 	}
 }
 
-// segments returns the segments of p as compare reads them: a literal segment,
-// a "{name}" wildcard or a "{$}" anchor as it is, and a "{name...}" or what a
-// trailing "/" leaves as a segRest. compareSegs reads an anchor by its empty
-// lit, as the empty last segment it matches.
+// segments returns the segments of p as compare reads them: a literal segment
+// or a "{name}" wildcard as it is, "{$}" as an empty literal segment, and
+// "{name...}" or a trailing "/" as a segRest.
 func (p PathPattern) segments() []patternSeg {
 	if p.segs != nil {
-		if !p.trailing || p.segs[len(p.segs)-1].kind == segRest {
-			return p.segs
-		}
-		return append(slices.Clip(p.segs), patternSeg{kind: segRest})
+		return p.segs
 	}
 	if p.raw == "" {
 		return nil

@@ -562,3 +562,39 @@ func TestAnnouncementReader_WiderScopeRestoresHiddenRoute(t *testing.T) {
 
 	assert.Equal(t, BroadcastPath("/room/2/bob"), receiveN(t, ar, 1)[0].BroadcastPath())
 }
+
+func TestAnnouncementReader_PublishGrantCoversRouteSubtree(t *testing.T) {
+	tests := map[string]struct {
+		publish   []string
+		suffix    string
+		wantAdmit bool
+	}{
+		"root grant covers route and beneath":     {publish: []string{"/"}, suffix: "1/alice", wantAdmit: true},
+		"route grant covers itself and beneath":   {publish: []string{"/alice"}, suffix: "1/alice", wantAdmit: true},
+		"wildcard grant covers route and beneath": {publish: []string{"/*/cam"}, suffix: "1/a/cam", wantAdmit: true},
+		"trailing prefix requires child segment":  {publish: []string{"/alice/"}, suffix: "1/alice", wantAdmit: false},
+		"trailing prefix covers beneath":          {publish: []string{"/alice/"}, suffix: "1/alice/hd", wantAdmit: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			scope := newAuthScope(func() {})
+			require.NoError(t, (&AuthWriter{scope: scope}).Grant(Grant{Root: "/room/1/", Publish: tt.publish}))
+			data := announceWire(t, 0, message.AnnounceStartMessage{RoutePrefixSuffix: tt.suffix})
+			ar := newAnnouncementReader(&fakeQUICStream{reads: []streamResult{{Data: data}, {Block: true}}}, "/room/", scope, announceReaderConfig{})
+			defer func() { _ = ar.Close() }() // not actionable: the test is over
+
+			if !tt.wantAdmit {
+				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+				defer cancel()
+				_, err := ar.ReceiveAnnouncement(ctx)
+				assert.ErrorIs(t, err, context.DeadlineExceeded)
+				return
+			}
+
+			ann := receiveN(t, ar, 1)[0]
+
+			assert.Equal(t, BroadcastPath("/room/"+tt.suffix), ann.BroadcastPath())
+		})
+	}
+}

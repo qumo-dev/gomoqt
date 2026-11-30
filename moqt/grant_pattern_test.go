@@ -1,0 +1,154 @@
+package moqt
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestParseGrantPattern(t *testing.T) {
+	tests := map[string]struct {
+		root, pattern string
+		want          string
+		wantErr       bool
+	}{
+		"a path beneath the root":  {root: "/room/1/", pattern: "/alice", want: "/room/1/alice"},
+		"everything beneath":       {root: "/room/1/", pattern: "/", want: "/room/1/"},
+		"a wildcard":               {root: "/room/", pattern: "/*/audio", want: "/room/*/audio"},
+		"braces are literal":       {root: "/room/", pattern: "/{id}/audio", want: "/room/{id}/audio"},
+		"the root /":               {root: "/", pattern: "/x", want: "/x"},
+		"a root not ending in /":   {root: "/room/1", pattern: "/alice", wantErr: true},
+		"a root with a wildcard":   {root: "/room/*/", pattern: "/alice", wantErr: true},
+		"a pattern not starting /": {root: "/room/1/", pattern: "alice", wantErr: true},
+		"an empty root":            {root: "", pattern: "/alice", wantErr: true},
+		"embedded star":            {root: "/room/", pattern: "/a*", wantErr: true},
+		"double star":              {root: "/room/", pattern: "/**", wantErr: true},
+		"prefix star":              {root: "/room/", pattern: "/*a", wantErr: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			p, err := ParseGrantPattern(tt.root, tt.pattern)
+
+			if tt.wantErr {
+				assert.ErrorIs(t, err, ErrInvalidGrant)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, p.String())
+		})
+	}
+}
+
+func TestGrantPattern_Match(t *testing.T) {
+	tests := map[string]struct {
+		pattern string
+		path    BroadcastPath
+		want    bool
+	}{
+		"route matches itself":                  {pattern: "/room/1/alice", path: "/room/1/alice", want: true},
+		"route matches trailing slash":          {pattern: "/room/1/alice", path: "/room/1/alice/", want: true},
+		"route matches beneath":                 {pattern: "/room/1/alice", path: "/room/1/alice/hd", want: true},
+		"route does not match shared prefix":    {pattern: "/room/1/alice", path: "/room/1/alice2", want: false},
+		"trailing prefix matches beneath":       {pattern: "/room/1/", path: "/room/1/alice", want: true},
+		"trailing prefix matches trailing":      {pattern: "/room/1/", path: "/room/1/", want: true},
+		"trailing prefix does not match stem":   {pattern: "/room/1/", path: "/room/1", want: false},
+		"root matches any path":                 {pattern: "/", path: "/anything/at/all", want: true},
+		"wildcard matches route and beneath":    {pattern: "/*/audio", path: "/alice/audio/hd", want: true},
+		"wildcard matches exact route":          {pattern: "/*/audio", path: "/alice/audio", want: true},
+		"wildcard requires non-empty segment":   {pattern: "/*/audio", path: "//audio", want: false},
+		"wildcard prefix needs a child segment": {pattern: "/room/*/", path: "/room/1", want: false},
+		"wildcard prefix matches child segment": {pattern: "/room/*/", path: "/room/1/alice", want: true},
+		"braces match literally":                {pattern: "/room/{id}", path: "/room/{id}/hd", want: true},
+		"braces do not match arbitrary text":    {pattern: "/room/{id}", path: "/room/1", want: false},
+		"invalid path matches nothing":          {pattern: "/", path: "", want: false},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			p, err := ParseGrantPattern("/", tt.pattern)
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.want, p.Match(tt.path))
+		})
+	}
+}
+
+func TestGrantPattern_Match_ZeroValue(t *testing.T) {
+	var p GrantPattern
+
+	assert.False(t, p.Match("/"))
+	assert.False(t, p.Match("/room"))
+}
+
+func TestGrantPattern_intersectsPrefix(t *testing.T) {
+	tests := map[string]struct {
+		pattern string
+		pfx     prefix
+		want    bool
+	}{
+		"exact pattern within prefix":            {pattern: "/room/1/alice", pfx: "/room/1/", want: true},
+		"exact pattern equal prefix":             {pattern: "/room/1/alice", pfx: "/room/1/alice/", want: true},
+		"exact pattern above prefix":             {pattern: "/room/1", pfx: "/room/1/alice/", want: true},
+		"disjoint sibling":                       {pattern: "/room/1/alice", pfx: "/room/1/bob/", want: false},
+		"disjoint partial segment":               {pattern: "/room/1", pfx: "/room/10/", want: false},
+		"root intersects any prefix":             {pattern: "/", pfx: "/room/1/", want: true},
+		"wildcard above prefix":                  {pattern: "/room/*", pfx: "/room/1/alice/", want: true},
+		"wildcard beneath prefix":                {pattern: "/room/*/audio", pfx: "/room/", want: true},
+		"wildcard skips empty segment":           {pattern: "/room/*/audio", pfx: "/room//", want: false},
+		"wildcard literal mismatch":              {pattern: "/room/*/audio", pfx: "/room/1/video/", want: false},
+		"wildcard prefix matches deeper request": {pattern: "/room/*/", pfx: "/room/1/alice/", want: true},
+		"wildcard with root /":                   {pattern: "/*/audio", pfx: "/", want: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			p, err := ParseGrantPattern("/", tt.pattern)
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.want, p.intersectsPrefix(tt.pfx))
+		})
+	}
+}
+
+func TestGrant_Validate(t *testing.T) {
+	tests := map[string]struct {
+		grant   Grant
+		wantErr bool
+	}{
+		"a root with patterns":     {grant: Grant{Root: "/room/1/", Publish: []string{"/7"}, Subscribe: []string{"/"}}},
+		"nothing":                  {grant: Grant{}},
+		"patterns without root":    {grant: Grant{Subscribe: []string{"/"}}, wantErr: true},
+		"a root that is no prefix": {grant: Grant{Root: "/room"}, wantErr: true},
+		"a malformed pattern":      {grant: Grant{Root: "/", Publish: []string{"x"}}, wantErr: true},
+		"a negative max age":       {grant: Grant{MaxAge: -1}, wantErr: true},
+		"a max age":                {grant: Grant{Root: "/", Subscribe: []string{"/"}, MaxAge: time.Minute}},
+		"too large for AUTH_OK":    {grant: Grant{Root: "/", Subscribe: manyPatterns(20000)}, wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			err := tt.grant.Validate()
+
+			assert.Equal(t, tt.wantErr, err != nil, "%v", err)
+		})
+	}
+}
+
+func TestGrant_Validate_Errors(t *testing.T) {
+	assert.ErrorIs(t, Grant{Root: "/room"}.Validate(), ErrInvalidGrant, "a root that is no prefix")
+	assert.ErrorIs(t, Grant{Root: "/", Subscribe: []string{"/a*"}}.Validate(), ErrInvalidGrant)
+	assert.ErrorIs(t, Grant{MaxAge: -1}.Validate(), ErrInvalidGrant)
+	assert.ErrorIs(t, Grant{Root: "/", Subscribe: manyPatterns(20000)}.Validate(), ErrInvalidGrant)
+}
+
+// manyPatterns returns n distinct patterns.
+func manyPatterns(n int) []string {
+	patterns := make([]string, n)
+	for i := range patterns {
+		patterns[i] = fmt.Sprintf("/broadcast-%d", i)
+	}
+	return patterns
+}

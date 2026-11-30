@@ -13,15 +13,15 @@ import { WebTransportStreamError } from "./internal/webtransport/mod.ts";
 
 /**
  * What the peer allows for a token: a root, the directory of broadcast paths it
- * applies to, and beneath it the path patterns the presenter may publish and
+ * applies to, and beneath it the route patterns the presenter may publish and
  * subscribe to. Mirrors Go's `moqt.Grant`.
  */
 export interface Grant {
 	/** The directory the grant applies to, such as "/room/1/"; "" grants nothing. */
 	readonly root: string;
-	/** Patterns, relative to the root, of the paths the presenter may publish. */
+	/** Route patterns, relative to the root, that the presenter may publish. */
 	readonly publish: readonly string[];
-	/** Patterns, relative to the root, of the paths the presenter may subscribe to. */
+	/** Route patterns, relative to the root, that the presenter may subscribe to. */
 	readonly subscribe: readonly string[];
 	/** How long the grant lasts, in milliseconds, or 0 for no limit. */
 	readonly maxAge: number;
@@ -97,52 +97,33 @@ export async function readAuthReply(
 
 // invalidGrant describes what makes m's grant invalid, as Go's parseGrant
 // judges it, or returns undefined for a valid one: a root is a prefix of
-// broadcast paths without wildcards, a grant without one has no patterns, and
-// each pattern is a path pattern beneath it.
+// broadcast paths without "*", a grant without one has no patterns, and each
+// pattern is a route pattern beneath it.
 function invalidGrant(m: AuthOkMessage): string | undefined {
 	const patterns = [...m.publishPatterns, ...m.subscribePatterns];
 	if (m.root === "") {
 		return patterns.length === 0 ? undefined : "patterns without a root";
 	}
 	if (
-		!m.root.startsWith("/") || !(m.root === "/" || m.root.endsWith("/")) || /[{}]/.test(m.root)
+		!m.root.startsWith("/") || !(m.root === "/" || m.root.endsWith("/")) || m.root.includes("*")
 	) {
 		return `root ${JSON.stringify(m.root)}`;
 	}
 	for (const p of patterns) {
-		if (!p.startsWith("/") || !validPattern(m.root.slice(0, -1) + p)) {
+		if (!p.startsWith("/") || !validGrantPattern(m.root.slice(0, -1) + p)) {
 			return `pattern ${JSON.stringify(p)}`;
 		}
 	}
 	return undefined;
 }
 
-const wildcardName = /^[\p{L}_][\p{L}\p{Nd}_]*$/u;
-
-// validPattern reports whether s is a path pattern as Go's parsePathPattern
-// reads it: a path whose wildcards are whole segments, "{name}" anywhere,
-// "{name...}" and "{$}" only as the last segment, and each name used once.
-function validPattern(s: string): boolean {
+// validGrantPattern reports whether s is a grant pattern: a path starting with
+// "/" in which any "*" occupies a whole segment.
+function validGrantPattern(s: string): boolean {
 	if (!s.startsWith("/")) return false;
-	if (!/[{}]/.test(s)) return true;
-	const trailing = s.endsWith("/");
-	const segs = (trailing ? s.slice(1, -1) : s.slice(1)).split("/");
-	const names = new Set<string>();
-	for (let i = 0; i < segs.length; i++) {
-		const seg = segs[i] ?? "";
-		if (!/[{}]/.test(seg)) continue;
-		const last = i === segs.length - 1 && !trailing;
-		if (!seg.startsWith("{") || !seg.endsWith("}")) return false;
-		const inner = seg.slice(1, -1);
-		if (inner === "$") {
-			if (!last) return false;
-			continue;
-		}
-		const rest = inner.endsWith("...");
-		const name = rest ? inner.slice(0, -3) : inner;
-		if (rest && !last) return false;
-		if (!wildcardName.test(name) || names.has(name)) return false;
-		names.add(name);
+	if (!s.includes("*")) return true;
+	for (const seg of s.slice(1).split("/")) {
+		if (seg !== "*" && seg.includes("*")) return false;
 	}
 	return true;
 }

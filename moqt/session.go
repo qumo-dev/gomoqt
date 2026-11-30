@@ -1113,8 +1113,8 @@ func (sess *Session) handleAnnounceStream(stream transport.Stream) {
 		return
 	}
 	annstr := newAnnouncementWriter(stream, prefix, sess.mux.hopID, excludeHop, sess.logger, sess.scope)
-	// The peer lists only prefixes within the root of a grant. The writer
-	// watches the scope from its making, so the check follows it.
+	// The peer lists only prefixes within the root of a Subscribe grant. The
+	// writer watches the scope from its making, so the check follows it.
 	if !sess.scope.canList(prefix) {
 		_ = annstr.CloseWithError(AnnounceErrorCodeUnauthorized) // not actionable: it only resets the stream
 		return

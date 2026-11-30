@@ -337,7 +337,8 @@ walk:
 	// (moq-lite-06 §5.1.1). Those requests sit in the subtree under the
 	// announced path: below the node named by its last segment, or, for a
 	// path ending in "/", below the node the loop above ended at, whose own
-	// requests it has already notified.
+	// requests it has already notified. A broadcast path rarely has a
+	// subtree, so this is usually a single map miss.
 	dir := current
 	if last != "" {
 		current.mu.RLock()

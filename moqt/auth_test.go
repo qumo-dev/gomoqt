@@ -82,10 +82,16 @@ const authProbePath = "/probe"
 func startAuthServer(t *testing.T, ctx context.Context, handler AuthHandler, sessions chan<- *Session) string {
 	t.Helper()
 
-	addr := freePort(t)
 	mux := NewTrackMux(0)
 	mux.PublishFunc(ctx, authRoom1Path, authGroupHandler)
 	mux.PublishFunc(ctx, authRoom2Path, authGroupHandler)
+	return startAuthMuxServer(t, ctx, mux, handler, sessions)
+}
+
+func startAuthMuxServer(t *testing.T, ctx context.Context, mux *TrackMux, handler AuthHandler, sessions chan<- *Session) string {
+	t.Helper()
+
+	addr := freePort(t)
 
 	srv := &Server{
 		Addr: addr,
@@ -487,6 +493,78 @@ func TestSession_AcceptAnnounce_PrefixOutsideRoots(t *testing.T) {
 	var annErr *AnnounceError
 	require.ErrorAs(t, err, &annErr)
 	assert.Equal(t, AnnounceErrorCodeUnauthorized, annErr.AnnounceErrorCode())
+}
+
+func TestSession_AcceptAnnounce_PublishOnlyRefusedAndFilteredBySubscribe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	handler := AuthHandlerFunc(func(w *AuthWriter, r *AuthRequest) {
+		switch string(r.Token) {
+		case "pub":
+			_ = w.Grant(Grant{Root: "/room/", Publish: []string{"/"}})
+		case "alice-sub":
+			_ = w.Grant(Grant{Root: "/room/", Subscribe: []string{"/1/alice"}})
+		case "bob-sub":
+			_ = w.Grant(Grant{Root: "/room/", Subscribe: []string{"/1/bob"}})
+		default:
+			_ = w.Grant(Grant{})
+		}
+		<-r.Context().Done()
+	})
+	mux := NewTrackMux(0)
+	mux.PublishFunc(ctx, authRoom1Path, authGroupHandler)
+	mux.PublishFunc(ctx, "/room/1/bob", authGroupHandler)
+	addr := startAuthMuxServer(t, ctx, mux, handler, nil)
+
+	sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
+
+	pubCred, err := sess.Auth(ctx, []byte("pub"))
+	require.NoError(t, err)
+	ar, err := sess.AcceptAnnounce("/room/")
+	if err == nil {
+		actx, acancel := context.WithTimeout(ctx, 5*time.Second)
+		defer acancel()
+		_, err = ar.ReceiveAnnouncement(actx)
+	}
+	var annErr *AnnounceError
+	require.ErrorAs(t, err, &annErr)
+	assert.Equal(t, AnnounceErrorCodeUnauthorized, annErr.AnnounceErrorCode())
+	require.NoError(t, pubCred.Close())
+
+	subCred, err := sess.Auth(ctx, []byte("alice-sub"))
+	require.NoError(t, err)
+	defer func() { _ = subCred.Close() }() // not actionable: the test is over
+	ar2, err := sess.AcceptAnnounce("/room/")
+	require.NoError(t, err)
+	defer func() { _ = ar2.Close() }() // not actionable: the test is over
+
+	actx, acancel := context.WithTimeout(ctx, 5*time.Second)
+	defer acancel()
+	ann, err := ar2.ReceiveAnnouncement(actx)
+	require.NoError(t, err)
+	assert.Equal(t, authRoom1Path, ann.BroadcastPath())
+
+	short, scancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer scancel()
+	_, err = ar2.ReceiveAnnouncement(short)
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "bob's announcement must be filtered out")
+
+	// Adding a grant for bob reveals bob on the already-open stream, and
+	// withdrawing it ends bob's announcement while keeping alice active.
+	bobCred, err := sess.Auth(ctx, []byte("bob-sub"))
+	require.NoError(t, err)
+	bobAnn, err := ar2.ReceiveAnnouncement(actx)
+	require.NoError(t, err)
+	assert.Equal(t, BroadcastPath("/room/1/bob"), bobAnn.BroadcastPath())
+
+	require.NoError(t, bobCred.Close())
+	select {
+	case <-bobAnn.Done():
+	case <-ctx.Done():
+		t.Fatal("bob's announcement did not end")
+	}
+	assert.True(t, ann.IsActive())
 }
 
 func TestSession_Announcements_PeerPublishesOnlyItsScope(t *testing.T) {

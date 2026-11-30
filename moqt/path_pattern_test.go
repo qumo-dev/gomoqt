@@ -1,9 +1,7 @@
 package moqt
 
 import (
-	"fmt"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -108,74 +106,6 @@ func TestPathPattern_Match_ZeroValue(t *testing.T) {
 
 	assert.False(t, p.Match("/"))
 	assert.False(t, p.Match("/room"))
-}
-
-func TestParseGrantPattern(t *testing.T) {
-	tests := map[string]struct {
-		root, pattern string
-		want          string
-		wantErr       bool
-	}{
-		"a path beneath the root":  {root: "/room/1/", pattern: "/alice", want: "/room/1/alice"},
-		"everything beneath":       {root: "/room/1/", pattern: "/", want: "/room/1/"},
-		"a wildcard":               {root: "/room/", pattern: "/{id}/audio", want: "/room/{id}/audio"},
-		"the root /":               {root: "/", pattern: "/x", want: "/x"},
-		"a root not ending in /":   {root: "/room/1", pattern: "/alice", wantErr: true},
-		"a root with a wildcard":   {root: "/{room}/", pattern: "/alice", wantErr: true},
-		"a pattern not starting /": {root: "/room/1/", pattern: "alice", wantErr: true},
-		"an empty root":            {root: "", pattern: "/alice", wantErr: true},
-		"a malformed wildcard":     {root: "/room/", pattern: "/{id", wantErr: true},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			p, err := ParseGrantPattern(tt.root, tt.pattern)
-
-			if tt.wantErr {
-				assert.ErrorIs(t, err, ErrInvalidPathPattern)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, p.String())
-		})
-	}
-}
-
-func TestGrant_Validate(t *testing.T) {
-	tests := map[string]struct {
-		grant   Grant
-		wantErr bool
-	}{
-		"a root with patterns":     {grant: Grant{Root: "/room/1/", Publish: []string{"/7"}, Subscribe: []string{"/"}}},
-		"nothing":                  {grant: Grant{}},
-		"patterns without root":    {grant: Grant{Subscribe: []string{"/"}}, wantErr: true},
-		"a root that is no prefix": {grant: Grant{Root: "/room"}, wantErr: true},
-		"a malformed pattern":      {grant: Grant{Root: "/", Publish: []string{"x"}}, wantErr: true},
-		"a negative max age":       {grant: Grant{MaxAge: -1}, wantErr: true},
-		"a max age":                {grant: Grant{Root: "/", Subscribe: []string{"/"}, MaxAge: time.Minute}},
-		"too large for AUTH_OK":    {grant: Grant{Root: "/", Subscribe: manyPatterns(20000)}, wantErr: true},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			err := tt.grant.Validate()
-
-			assert.Equal(t, tt.wantErr, err != nil, "%v", err)
-		})
-	}
-}
-
-func TestGrant_Validate_Errors(t *testing.T) {
-	assert.ErrorIs(t, Grant{Root: "/room"}.Validate(), ErrInvalidPathPattern, "a root that is no prefix")
-	assert.ErrorIs(t, Grant{MaxAge: -1}.Validate(), ErrInvalidGrant)
-	assert.ErrorIs(t, Grant{Root: "/", Subscribe: manyPatterns(20000)}.Validate(), ErrInvalidGrant)
-}
-
-// manyPatterns returns n distinct patterns.
-func manyPatterns(n int) []string {
-	patterns := make([]string, n)
-	for i := range patterns {
-		patterns[i] = fmt.Sprintf("/broadcast-%d", i)
-	}
-	return patterns
 }
 
 func TestPathPattern_match_Values(t *testing.T) {
