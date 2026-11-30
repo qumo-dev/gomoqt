@@ -172,6 +172,9 @@ func (mux *TrackMux) Handle(ctx context.Context, pattern string, handler TrackHa
 	mux.mu.Lock()
 	var replaced *patternHandler
 	for _, h := range mux.patternHandlers {
+		if h.ctx.Err() != nil {
+			continue
+		}
 		if h.pattern.raw == p.raw {
 			replaced = h
 			continue
@@ -182,7 +185,9 @@ func (mux *TrackMux) Handle(ctx context.Context, pattern string, handler TrackHa
 			panic(fmt.Sprintf("[TrackMux] pattern %q conflicts with pattern %q", pattern, h.pattern.raw))
 		}
 	}
-	handlers := slices.DeleteFunc(mux.patternHandlers, func(h *patternHandler) bool { return h == replaced })
+	handlers := slices.DeleteFunc(mux.patternHandlers, func(h *patternHandler) bool {
+		return h == replaced || h.ctx.Err() != nil
+	})
 	// Kept with each pattern before every pattern more general than it, so the
 	// first that matches a path is the most specific.
 	at := slices.IndexFunc(handlers, func(h *patternHandler) bool {
@@ -224,6 +229,9 @@ func (mux *TrackMux) findPatternHandler(path BroadcastPath, withValues bool) (*p
 	defer mux.mu.RUnlock()
 
 	for _, ph := range mux.patternHandlers {
+		if ph.ctx.Err() != nil {
+			continue
+		}
 		if vals, ok := ph.pattern.match(path, withValues); ok {
 			return ph, vals
 		}
@@ -378,7 +386,7 @@ func (mux *TrackMux) handler(path BroadcastPath) (*Announcement, TrackHandler, b
 
 // findTrackHandler returns the handler published at path, or nil when it
 // cannot serve: without an active announcement, without a handler, or a
-// typed-nil handler function.
+// typed-nil handler function or mux.
 func (mux *TrackMux) findTrackHandler(path BroadcastPath) *announcedTrackHandler {
 	mux.mu.RLock()
 	ath := mux.trackHandlerIndex[path]
@@ -388,6 +396,9 @@ func (mux *TrackMux) findTrackHandler(path BroadcastPath) *announcedTrackHandler
 		return nil
 	}
 	if hf, ok := ath.TrackHandler.(TrackHandlerFunc); ok && hf == nil {
+		return nil
+	}
+	if m, ok := ath.TrackHandler.(*TrackMux); ok && m == nil {
 		return nil
 	}
 	return ath
@@ -444,8 +455,8 @@ func (mux *TrackMux) serveTrack(tw *TrackWriter) {
 	ath.TrackHandler.ServeTrack(tw)
 }
 
-// serveAnnouncements serves announcements for tracks matching the given pattern.
-// It registers the AnnouncementWriter and sends announcements for matching tracks.
+// serveAnnouncements serves the announcements under the writer's prefix.
+// It registers the AnnouncementWriter and sends the matching announcements.
 func (mux *TrackMux) serveAnnouncements(aw *AnnouncementWriter) {
 	if aw == nil {
 		return

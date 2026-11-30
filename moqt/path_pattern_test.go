@@ -206,10 +206,23 @@ func TestPathPattern_match_Values(t *testing.T) {
 // A path the pattern does not match has no values: match says so itself,
 // rather than leaving them for a caller to read after a separate Match.
 func TestPathPattern_match_NoMatch(t *testing.T) {
-	vals, ok := mustPathPattern(t, "/room/{id}/host").match("/room/1/cam", true)
+	tests := map[string]struct {
+		pattern string
+		path    BroadcastPath
+	}{
+		"segment mismatch":       {pattern: "/room/{id}/host", path: "/room/1/cam"},
+		"extra trailing segment": {pattern: "/room/{id}", path: "/room/1/extra"},
+		"missing trailing slash": {pattern: "/room/{id}/", path: "/room/1"},
+	}
 
-	assert.False(t, ok)
-	assert.Nil(t, vals)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			vals, ok := mustPathPattern(t, tt.pattern).match(tt.path, true)
+
+			assert.False(t, ok)
+			assert.Nil(t, vals)
+		})
+	}
 }
 
 // A caller that does not need the values does not pay for them.

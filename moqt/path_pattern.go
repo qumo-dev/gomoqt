@@ -156,23 +156,32 @@ func (p PathPattern) match(path BroadcastPath, withValues bool) (map[string]stri
 	var vals map[string]string
 	rest := string(path[1:])
 	for i, seg := range p.segs {
-		got, after, more := strings.Cut(rest, "/")
-		switch seg.kind {
-		case segAnchor:
+		if seg.kind == segAnchor {
 			if rest != "" {
 				return nil, false
 			}
 			return vals, true
-		case segRest:
-			got = rest
-		case segWildcard:
+		}
+		if seg.kind == segRest {
+			if withValues && seg.name != "" {
+				if vals == nil {
+					vals = make(map[string]string, len(p.segs))
+				}
+				vals[seg.name] = rest
+			}
+			return vals, true
+		}
+		got, after, more := strings.Cut(rest, "/")
+		if seg.kind == segWildcard {
 			if got == "" {
 				return nil, false
 			}
-		default:
-			if got != seg.lit {
-				return nil, false
-			}
+		} else if got != seg.lit {
+			return nil, false
+		}
+		last := i == len(p.segs)-1
+		if last && more != p.trailing {
+			return nil, false
 		}
 		if withValues && seg.name != "" {
 			if vals == nil {
@@ -180,13 +189,8 @@ func (p PathPattern) match(path BroadcastPath, withValues bool) (map[string]stri
 			}
 			vals[seg.name] = got
 		}
-		if seg.kind == segRest {
+		if last {
 			return vals, true
-		}
-		if i == len(p.segs)-1 {
-			// The pattern's segments are used up: an exact pattern needs the
-			// path to end here, and a prefix needs it to go on.
-			return vals, more == p.trailing
 		}
 		if !more {
 			return nil, false

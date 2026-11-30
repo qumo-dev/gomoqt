@@ -1,11 +1,14 @@
 package moqt
 
 import (
+	"bytes"
 	"context"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/qumo-dev/gomoqt/moqt/internal/message"
 	"github.com/qumo-dev/gomoqt/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -330,4 +333,115 @@ func TestTrackMux_Handle_EndedContext(t *testing.T) {
 	mux.HandleFunc(ctx, "/room/{id}", func(*TrackWriter) {})
 
 	assert.Empty(t, patternHandlersOf(t, mux))
+}
+
+func TestTrackMux_Handle_CanceledPatternAllowsImmediateConflictAndFallback(t *testing.T) {
+	mux := NewTrackMux(0)
+	served := ""
+	mux.HandleFunc(t.Context(), "/room/", func(*TrackWriter) { served = "prefix" })
+	ctx, cancel := context.WithCancel(t.Context())
+	mux.HandleFunc(ctx, "/room/{id}", func(*TrackWriter) { served = "wildcard" })
+
+	cancel()
+
+	// Fallback must be immediate even before AfterFunc removes the canceled entry.
+	mux.serveTrack(&TrackWriter{BroadcastPath: "/room/1"})
+	assert.Equal(t, "prefix", served)
+
+	// An overlapping pattern must register immediately without panicking.
+	assert.NotPanics(t, func() {
+		mux.HandleFunc(t.Context(), "/room/{name}", func(*TrackWriter) { served = "replacement" })
+	})
+	mux.serveTrack(&TrackWriter{BroadcastPath: "/room/1"})
+	assert.Equal(t, "replacement", served)
+}
+
+func TestSession_HandleTrackStream_Pattern(t *testing.T) {
+	tests := map[string]struct {
+		handler   TrackHandler
+		track     string
+		wantReset bool
+		wantInfo  message.TrackInfoMessage
+	}{
+		"non-TrackInfoProvider resets stream": {
+			handler:   TrackHandlerFunc(func(*TrackWriter) {}),
+			track:     "video",
+			wantReset: true,
+		},
+		"TrackInfoProvider returns known track": {
+			handler: func() TrackHandler {
+				b := NewBroadcast()
+				require.NoError(t, b.Register("video", TrackHandlerFunc(func(*TrackWriter) {})))
+				return b
+			}(),
+			track: "video",
+			wantInfo: message.TrackInfoMessage{
+				Timescale: DefaultTimescale,
+			},
+		},
+		"TrackInfoProvider reports unknown track": {
+			handler: func() TrackHandler {
+				b := NewBroadcast()
+				require.NoError(t, b.Register("video", TrackHandlerFunc(func(*TrackWriter) {})))
+				return b
+			}(),
+			track:     "audio",
+			wantReset: true,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			mux := NewTrackMux(0)
+			mux.Handle(t.Context(), "/room/{id}", tt.handler)
+
+			var request bytes.Buffer
+			require.NoError(t, message.TrackMessage{
+				BroadcastPath: "/room/1",
+				TrackName:     tt.track,
+			}.Encode(&request))
+
+			stream := &fakeQUICStream{
+				reads: []streamResult{{Data: request.Bytes()}},
+			}
+			conn := &fakeStreamConn{}
+			sess := newSession(conn, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+			defer sess.CloseWithError(NoError, "")
+
+			sess.handleTrackStream(stream)
+
+			if tt.wantReset {
+				assert.Equal(t,
+					[]transport.StreamErrorCode{transport.StreamErrorCode(SubscribeErrorCodeNotFound)},
+					stream.CancelWriteCodes(),
+				)
+				return
+			}
+
+			var got message.TrackInfoMessage
+			require.NoError(t, got.Decode(bytes.NewReader(stream.Written())))
+			assert.Equal(t, tt.wantInfo, got)
+		})
+	}
+}
+
+func TestTrackMux_Publish_TypedNilMuxTreatedAsNotFound(t *testing.T) {
+	mux := NewTrackMux(0)
+	var nilMux *TrackMux
+	mux.Publish(t.Context(), "/live", nilMux)
+
+	ann, handler := mux.TrackHandler("/live")
+	assert.Nil(t, ann)
+	assert.Equal(t, reflect.ValueOf(NotFoundTrackHandler).Pointer(), reflect.ValueOf(handler).Pointer())
+
+	stream := &fakeQUICStream{}
+	tw := newTrackWriter("/live", "video", newReceiveSubscribeStream(SubscribeID(1), stream, &SubscribeConfig{}),
+		func(context.Context) (transport.SendStream, error) { return &fakeQUICSendStream{}, nil }, func() {})
+	assert.NotPanics(t, func() {
+		mux.ServeTrack(tw)
+	})
+	assert.Equal(t,
+		[]transport.StreamErrorCode{transport.StreamErrorCode(SubscribeErrorCodeNotFound)},
+		stream.CancelWriteCodes(),
+	)
 }
