@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/qumo-dev/gomoqt/internal/leaf"
 )
 
 // DefaultMux is the package-level TrackMux used by convenience top-level functions such as
@@ -126,9 +128,11 @@ func (mux *TrackMux) registerHandler(ann *Announcement, handler TrackHandler) *a
 	path := ann.BroadcastPath()
 
 	// Allocate new handler outside lock to reduce lock hold time
+	_, ownPath := handler.(leaf.Handler)
 	newHandler := &announcedTrackHandler{
 		Announcement: ann,
 		TrackHandler: handler,
+		ownPath:      ownPath,
 	}
 
 	mux.mu.Lock()
@@ -241,8 +245,9 @@ walk:
 	// announced path: below the node named by its last segment, or, for a
 	// path ending in "/", below the node the loop above ended at, whose own
 	// requests it has already notified. A route whose publisher may not
-	// publish beneath it is not advertised beneath its path.
-	if !announcement.exactOnly {
+	// publish beneath it, or whose handler serves only its own path, is not
+	// advertised beneath its path.
+	if !announcement.exactOnly && !announced.ownPath {
 		dir := current
 		if last != "" {
 			current.mu.RLock()
@@ -300,9 +305,9 @@ func (mux *TrackMux) findTrackHandler(path BroadcastPath) *announcedTrackHandler
 		if n >= len(path) || (path[n-1] != '/' && path[n] != '/') {
 			continue
 		}
-		// A route whose publisher may not publish beneath it serves only its
-		// own path.
-		if ath := usableHandler(mux.trackHandlerIndex[path[:n]]); ath != nil && !ath.exactOnly {
+		// A route whose publisher may not publish beneath it, or whose handler
+		// serves only its own path, serves only that path.
+		if ath := usableHandler(mux.trackHandlerIndex[path[:n]]); ath != nil && !ath.exactOnly && !ath.ownPath {
 			return ath
 		}
 	}
@@ -439,7 +444,7 @@ func (mux *TrackMux) coveringAnnouncements(pfx prefix, dst map[*Announcement]str
 		if n >= len(pfx) || (pfx[n-1] != '/' && pfx[n] != '/') {
 			continue
 		}
-		if ath := mux.trackHandlerIndex[BroadcastPath(pfx[:n])]; ath != nil && ath.IsActive() && !ath.exactOnly {
+		if ath := mux.trackHandlerIndex[BroadcastPath(pfx[:n])]; ath != nil && ath.IsActive() && !ath.exactOnly && !ath.ownPath {
 			dst[ath.Announcement] = struct{}{}
 		}
 	}
@@ -676,6 +681,9 @@ var _ TrackHandler = (*announcedTrackHandler)(nil)
 type announcedTrackHandler struct {
 	TrackHandler
 	*Announcement
+	// ownPath is set for a leaf.Handler: it serves only the announced path,
+	// never a path beneath it.
+	ownPath bool
 }
 
 func prefixSegments(prefix string) []prefixSegment {
