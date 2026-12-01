@@ -53,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `applyCatalogDelta` throws `CatalogCompleteError` for any delta to an `isComplete` catalog.
   - `Broadcast.removeTrack` throws the `ValidationError` and changes nothing when another track still depends on the track.
   - `validateTrack`, `asRecord`, `decodeText` and `zodSchemaError` are no longer exported; `mod.ts` lists its exports explicitly.
-- **`PublishInfo.Timescale` and `DefaultTimescale` are a `moqt.Timescale` (breaking)**, were `uint64`. Convert a `uint64` variable with `moqt.Timescale(v)`; untyped constants need no change.
+- **`PublishInfo.Timescale` and `DefaultTimescale` are a `moqt.Timescale` (breaking)**, were `uint64`. Convert a `uint64` variable with `moqt.Timescale(v)`; untyped constants need no change. A test that compares it with a `uint64` through `assert.Equal` compiles but fails.
 
 ### Added
 

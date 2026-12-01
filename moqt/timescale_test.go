@@ -1,11 +1,13 @@
 package moqt
 
 import (
+	"bytes"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTimescale_OrDefault(t *testing.T) {
@@ -73,8 +75,11 @@ func TestTimescale_Add(t *testing.T) {
 		"default scale":           {scale: 0, ts: 5, d: time.Second, want: 1005},
 		"stops at zero":           {scale: 1000, ts: 10, d: -time.Second, want: 0},
 		"stops at zero, smallest": {scale: 1_000_000_000, ts: 10, d: math.MinInt64, want: 0},
-		"past an int64":           {scale: 1000, ts: 1 << 63, d: time.Second, want: 1<<63 + 1000},
-		"stops at the largest":    {scale: 1000, ts: math.MaxUint64 - 1, d: time.Second, want: math.MaxUint64},
+		"stops at the largest":    {scale: 1000, ts: maxTimestamp - 1, d: time.Second, want: maxTimestamp},
+		"sum past 64 bits":        {scale: 1000, ts: math.MaxUint64 - 1, d: time.Second, want: maxTimestamp},
+		"shift past an int64":     {scale: math.MaxUint64, ts: 0, d: time.Second, want: maxTimestamp},
+		"back past an int64":      {scale: math.MaxUint64, ts: math.MaxUint64, d: -time.Second, want: 0},
+		"back to a large one":     {scale: 1000, ts: math.MaxUint64, d: -time.Second, want: maxTimestamp},
 		// An hour at 30 fps from a fixed start does not drift.
 		"frame 108000 of 30 fps": {scale: 1000, ts: 500, d: 108_000 * time.Second / 30, want: 3_600_500},
 	}
@@ -83,6 +88,19 @@ func TestTimescale_Add(t *testing.T) {
 			assert.Equal(t, tt.want, tt.scale.Add(tt.ts, tt.d))
 		})
 	}
+}
+
+// What Add returns at its limit reaches the receiver as it is.
+func TestTimescale_Add_LimitCanBeSent(t *testing.T) {
+	frame := NewFrame(0)
+	frame.Timestamp = Timescale(0).Add(math.MaxUint64, time.Second)
+	var stream bytes.Buffer
+
+	require.NoError(t, frame.encode(&stream, 0))
+
+	got := NewFrame(0)
+	require.NoError(t, got.decode(&stream, 0))
+	assert.Equal(t, frame.Timestamp, got.Timestamp)
 }
 
 func TestTimescale_Sub(t *testing.T) {

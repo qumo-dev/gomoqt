@@ -24,6 +24,10 @@ type Timescale uint64
 // one: 1000 units per second (millisecond timestamps).
 const DefaultTimescale Timescale = 1000
 
+// maxTimestamp is the largest timestamp every frame can carry: a group's first
+// frame sends it as a zigzag delta from 0 in a 62-bit varint.
+const maxTimestamp = 1<<61 - 1
+
 // orDefault returns s, substituting DefaultTimescale for zero so the value is
 // always valid on the wire.
 func (s Timescale) orDefault() Timescale {
@@ -43,18 +47,18 @@ func (s Timescale) Duration(units int64) time.Duration {
 	return time.Duration(withSign(units < 0, mulDiv(magnitude(units), uint64(time.Second), uint64(s.orDefault()))))
 }
 
-// Add returns the timestamp d after ts, or before it when d is negative.
-// It stops at 0 and at the largest uint64.
+// Add returns the timestamp d after ts, or before it when d is negative. It
+// stops at 0 and at 1<<61 - 1, the largest timestamp every frame can carry.
 func (s Timescale) Add(ts uint64, d time.Duration) uint64 {
-	units := s.Units(d)
-	if units < 0 {
-		return ts - min(ts, magnitude(units))
+	units := mulDiv(magnitude(int64(d)), uint64(s.orDefault()), uint64(time.Second))
+	if d < 0 {
+		return min(ts-min(ts, units), maxTimestamp)
 	}
-	sum, carry := bits.Add64(ts, uint64(units), 0)
+	sum, carry := bits.Add64(ts, units, 0)
 	if carry != 0 {
-		return math.MaxUint64
+		return maxTimestamp
 	}
-	return sum
+	return min(sum, maxTimestamp)
 }
 
 // Sub returns the duration from timestamp b to timestamp a, negative when a is
