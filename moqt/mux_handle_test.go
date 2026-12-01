@@ -5,6 +5,7 @@ import (
 	"context"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -477,6 +478,170 @@ func TestSession_HandleTrackStream_Pattern(t *testing.T) {
 			assert.Equal(t, tt.wantInfo, got)
 		})
 	}
+}
+
+// pathInfoProvider is a TrackInfoProvider for many broadcasts: it reports
+// the info stored for each path and records the paths it was asked about.
+type pathInfoProvider struct {
+	mu    sync.Mutex
+	info  map[BroadcastPath]PublishInfo
+	asked []BroadcastPath
+}
+
+func (p *pathInfoProvider) ServeTrack(*TrackWriter) {}
+
+func (p *pathInfoProvider) TrackInfo(path BroadcastPath, _ TrackName) (PublishInfo, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.asked = append(p.asked, path)
+	info, ok := p.info[path]
+	return info, ok
+}
+
+func TestSession_handleTrackStream_PatternProviderGetsThePath(t *testing.T) {
+	provider := &pathInfoProvider{info: map[BroadcastPath]PublishInfo{
+		"/live/alice": {Priority: 1, Timescale: 90_000},
+		"/live/bob":   {Priority: 2, Timescale: 48_000},
+	}}
+	mux := NewTrackMux(0)
+	mux.Handle(t.Context(), "/live/{user}", provider)
+	tests := map[string]struct {
+		path      BroadcastPath
+		want      message.TrackInfoMessage
+		wantReset bool
+	}{
+		"alice":                  {path: "/live/alice", want: message.TrackInfoMessage{PublisherPriority: 1, Timescale: 90_000}},
+		"bob":                    {path: "/live/bob", want: message.TrackInfoMessage{PublisherPriority: 2, Timescale: 48_000}},
+		"a broadcast not served": {path: "/live/carol", wantReset: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var request bytes.Buffer
+			require.NoError(t, message.TrackMessage{BroadcastPath: string(tt.path), TrackName: "video"}.Encode(&request))
+			stream := &fakeQUICStream{reads: []streamResult{{Data: request.Bytes()}}}
+			sess := newSession(&fakeStreamConn{}, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+			defer sess.CloseWithError(NoError, "")
+
+			sess.handleTrackStream(stream)
+
+			if tt.wantReset {
+				assert.Equal(t,
+					[]transport.StreamErrorCode{transport.StreamErrorCode(SubscribeErrorCodeNotFound)},
+					stream.CancelWriteCodes(),
+				)
+				return
+			}
+			var got message.TrackInfoMessage
+			require.NoError(t, got.Decode(bytes.NewReader(stream.Written())))
+			assert.Equal(t, tt.want, got)
+		})
+	}
+	assert.ElementsMatch(t, []BroadcastPath{"/live/alice", "/live/bob", "/live/carol"}, provider.asked)
+}
+
+func TestHandlerTrackInfo_UsesTheResolvedHandler(t *testing.T) {
+	// SUBSCRIBE takes its Max Age timescale from the handler it resolved for
+	// the Hop ID check, which for a pattern comes with no Announcement.
+	provider := &pathInfoProvider{info: map[BroadcastPath]PublishInfo{"/live/alice": {Timescale: 90_000}}}
+	mux := NewTrackMux(0)
+	mux.Handle(t.Context(), "/live/{user}", provider)
+
+	ann, handler := mux.TrackHandler("/live/alice")
+	info, found := handlerTrackInfo(ann, handler, "/live/alice", "video")
+	require.True(t, found)
+	assert.Equal(t, uint64(90_000), defaultedTimescale(info.Timescale))
+
+	ann, handler = mux.TrackHandler("/elsewhere")
+	_, found = handlerTrackInfo(ann, handler, "/elsewhere", "video")
+	assert.False(t, found, "NotFoundTrackHandler describes no track")
+}
+
+// muxChain returns the first of n TrackMuxes, each handing every one-segment
+// path to the next, the last to last.
+func muxChain(t *testing.T, n int, last TrackHandler) *TrackMux {
+	t.Helper()
+	next := last
+	var first *TrackMux
+	for range n {
+		m := NewTrackMux(0)
+		m.Handle(t.Context(), "/{p}", next)
+		next, first = m, m
+	}
+	return first
+}
+
+func TestTrackMux_RouteDepthBoundary(t *testing.T) {
+	tests := map[string]struct {
+		muxes     int
+		wantServe bool
+	}{
+		"as many muxes as the bound": {muxes: maxRouteDepth, wantServe: true},
+		"one mux past the bound":     {muxes: maxRouteDepth + 1, wantServe: false},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			provider := &pathInfoProvider{info: map[BroadcastPath]PublishInfo{"/a": {Priority: 7}}}
+			served := false
+			last := trackInfoHandler{serve: func(*TrackWriter) { served = true }, info: provider}
+			first := muxChain(t, tt.muxes, last)
+			stream := &fakeQUICStream{}
+			tw := newTrackWriter("/a", "video", newReceiveSubscribeStream(SubscribeID(1), stream, &SubscribeConfig{}),
+				func(context.Context) (transport.SendStream, error) { return &fakeQUICSendStream{}, nil }, func() {})
+
+			first.serveTrack(tw)
+			_, found := first.trackInfo("/a", "video")
+
+			assert.Equal(t, tt.wantServe, served)
+			assert.Equal(t, tt.wantServe, found, "TRACK_INFO reaches as far as serving does")
+			assert.Zero(t, tw.routeDepth, "the depth is restored once routing returns")
+			if !tt.wantServe {
+				var streamErr *transport.StreamError
+				require.ErrorAs(t, context.Cause(stream.Context()), &streamErr)
+				assert.Equal(t, transport.StreamErrorCode(SubscribeErrorCodeInternal), streamErr.ErrorCode)
+			}
+		})
+	}
+}
+
+// trackInfoHandler serves with serve and describes tracks with info.
+type trackInfoHandler struct {
+	serve TrackHandlerFunc
+	info  TrackInfoProvider
+}
+
+func (h trackInfoHandler) ServeTrack(tw *TrackWriter) { h.serve(tw) }
+
+func (h trackInfoHandler) TrackInfo(path BroadcastPath, name TrackName) (PublishInfo, bool) {
+	return h.info.TrackInfo(path, name)
+}
+
+func TestTrackMux_ServeTrack_RoutesTheSameTrackAgainAfterReturning(t *testing.T) {
+	// A proxy may route one TrackWriter through a mux more than once in turn;
+	// the depth of the first routing does not count against the next.
+	inner := muxChain(t, maxRouteDepth-1, TrackHandlerFunc(func(*TrackWriter) {}))
+	routed := 0
+	outer := NewTrackMux(0)
+	outer.HandleFunc(t.Context(), "/{p}", func(tw *TrackWriter) {
+		for range 3 {
+			inner.ServeTrack(tw)
+			routed++
+		}
+	})
+	stream := &fakeQUICStream{}
+	tw := newTrackWriter("/a", "video", newReceiveSubscribeStream(SubscribeID(1), stream, &SubscribeConfig{}),
+		func(context.Context) (transport.SendStream, error) { return &fakeQUICSendStream{}, nil }, func() {})
+
+	outer.serveTrack(tw)
+
+	assert.Equal(t, 3, routed)
+	assert.Empty(t, stream.CancelWriteCodes(), "no routing hit the bound")
+}
+
+func TestBroadcast_Register_RejectsANilTrackMux(t *testing.T) {
+	var nilMux *TrackMux
+	assert.Error(t, NewBroadcast().Register("video", nilMux))
 }
 
 func TestTrackMux_Publish_TypedNilMuxTreatedAsNotFound(t *testing.T) {
