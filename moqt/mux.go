@@ -427,7 +427,7 @@ func (mux *TrackMux) serveTrack(tw *TrackWriter) {
 	// Routing sets the path values anew, whichever way it goes.
 	tw.pathValues = nil
 
-	// An announced route serves first; a pattern serves what none covers.
+	// A published path serves first; a pattern serves what none is published at.
 	ath := mux.findTrackHandler(path)
 	if ath == nil {
 		ph, vals := mux.findPatternHandler(path, true)

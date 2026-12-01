@@ -150,7 +150,7 @@ func TestTrackMux_Handle_AnnouncedPathWins(t *testing.T) {
 	assert.Equal(t, "announced", served)
 }
 
-func TestTrackMux_Handle_AnnouncedRouteAboveWins(t *testing.T) {
+func TestTrackMux_Handle_ServesBeneathAPublishedPath(t *testing.T) {
 	mux := NewTrackMux(0)
 	served := ""
 	mux.HandleFunc(t.Context(), "/room/{id}/", func(*TrackWriter) { served = "pattern" })
@@ -158,7 +158,7 @@ func TestTrackMux_Handle_AnnouncedRouteAboveWins(t *testing.T) {
 
 	mux.serveTrack(&TrackWriter{BroadcastPath: "/room/1/alice"})
 
-	assert.Equal(t, "route", served)
+	assert.Equal(t, "pattern", served, "a published path serves only itself")
 }
 
 func TestTrackMux_Handle_ServesBesideAnotherRoute(t *testing.T) {
