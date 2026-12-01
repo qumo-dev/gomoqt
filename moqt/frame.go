@@ -199,16 +199,14 @@ func (f *Frame) Clone() *Frame {
 }
 
 // WriteTo implements io.WriterTo for the payload, returning the number of bytes
-// written. It does not carry the Timestamp: written to another Frame, it
-// leaves that frame's Timestamp as it was.
+// written. The Timestamp is not part of it.
 func (f *Frame) WriteTo(w io.Writer) (int64, error) {
 	n, err := w.Write(f.body)
 	return int64(n), err
 }
 
 // Write implements io.Writer interface for frame payloads.
-// It appends the provided bytes to the payload, leaving the Timestamp as it is,
-// and returns the number of bytes written.
+// It appends the provided bytes to the payload and returns the number of bytes written.
 func (f *Frame) Write(p []byte) (int, error) {
 	f.append(p)
 	return len(p), nil
