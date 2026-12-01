@@ -2511,6 +2511,32 @@ func TestTrackMux_Announce_SiblingEndedClearsAncestors(t *testing.T) {
 	}, 2*time.Second, 5*time.Millisecond)
 }
 
+func TestTrackMux_Announce_SameAnnouncementConcurrently(t *testing.T) {
+	// Announcing an announcement again ends it and runs the cleanup of its
+	// earlier registration, which strips it from the nodes another Announce
+	// of it may still be walking.
+	mux := NewTrackMux(0)
+	for range 500 {
+		ann, end := NewAnnouncement(t.Context(), "/a/b/c/d/e/f/g/h")
+		mux.Announce(ann, TrackHandlerFunc(func(*TrackWriter) {}))
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() {
+				assert.NotPanics(t, func() { mux.Announce(ann, TrackHandlerFunc(func(*TrackWriter) {})) })
+			})
+		}
+		wg.Wait()
+		end()
+	}
+
+	root := &mux.announcementTree
+	require.Eventually(t, func() bool {
+		root.mu.RLock()
+		defer root.mu.RUnlock()
+		return len(root.announcements) == 0 && len(root.children) == 0
+	}, 2*time.Second, 5*time.Millisecond)
+}
+
 func TestTrackMux_Announce_ConcurrentAnnounceAndSubscribe(t *testing.T) {
 	mux := NewTrackMux(0)
 	ctx := t.Context()

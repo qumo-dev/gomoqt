@@ -326,7 +326,12 @@ func (mux *TrackMux) serveAnnouncements(aw *AnnouncementWriter) {
 	var actives map[*Announcement]struct{}
 	var ch chan *Announcement
 	for {
+		// A node pruned on the way, or the leaf pruned before it is locked, is
+		// created again.
 		leafNode = mux.announcementTree.createNode(prefixSegments(aw.prefix))
+		if leafNode == nil {
+			continue
+		}
 		leafNode.mu.Lock()
 		if leafNode.removed {
 			leafNode.mu.Unlock()
@@ -358,7 +363,7 @@ func (mux *TrackMux) serveAnnouncements(aw *AnnouncementWriter) {
 
 	// Routes at or above the prefix cover it too, and present clamped to it
 	// (moq-lite-06 §5.1.1). They are found by exact path, one lookup per
-	// level of the prefix. Taken after subscribing, so one announced in
+	// published path length. Taken after subscribing, so one announced in
 	// between arrives on ch as well, which the writer ignores as a repeat.
 	mux.coveringAnnouncements(aw.prefix, actives)
 
@@ -391,11 +396,10 @@ func (mux *TrackMux) serveAnnouncements(aw *AnnouncementWriter) {
 func (mux *TrackMux) coveringAnnouncements(pfx prefix, dst map[*Announcement]struct{}) {
 	mux.mu.RLock()
 	defer mux.mu.RUnlock()
-	if ath := mux.trackHandlerIndex[BroadcastPath(pfx)]; ath != nil && ath.IsActive() {
-		dst[ath.Announcement] = struct{}{}
-	}
 	for n := range mux.routeLens {
-		if n >= len(pfx) || (pfx[n-1] != '/' && pfx[n] != '/') {
+		// pfx[:n] is pfx itself, which ends in "/", or a route above it when
+		// it ends a segment there.
+		if n > len(pfx) || (pfx[n-1] != '/' && pfx[n] != '/') {
 			continue
 		}
 		if ath := mux.trackHandlerIndex[BroadcastPath(pfx[:n])]; ath != nil && ath.IsActive() {
@@ -481,10 +485,6 @@ type announcingNode struct {
 func (node *announcingNode) getChild(seg prefixSegment) *announcingNode {
 	// Fast path: check with read lock first
 	node.mu.RLock()
-	if node.removed {
-		node.mu.RUnlock()
-		return nil
-	}
 	child := node.children[seg]
 	node.mu.RUnlock()
 
@@ -532,8 +532,7 @@ func (node *announcingNode) prune() {
 		parent := cur.parent
 		parent.mu.Lock()
 		cur.mu.Lock()
-		empty := !cur.removed &&
-			parent.children[cur.prefixSegment] == cur &&
+		empty := parent.children[cur.prefixSegment] == cur &&
 			len(cur.announcements) == 0 &&
 			len(cur.children) == 0 &&
 			len(cur.subscriptions) == 0
@@ -561,21 +560,16 @@ func (node *announcingNode) removeAnnouncement(announcement *Announcement) {
 	node.prune()
 }
 
+// createNode returns the node at segments beneath node, creating the missing
+// ones, or nil if one on the way was pruned meanwhile.
 func (node *announcingNode) createNode(segments []prefixSegment) *announcingNode {
-	for {
-		cur := node
-		ok := true
-		for _, seg := range segments {
-			cur = cur.getChild(seg)
-			if cur == nil {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			return cur
+	cur := node
+	for _, seg := range segments {
+		if cur = cur.getChild(seg); cur == nil {
+			return nil
 		}
 	}
+	return cur
 }
 
 func isValidPath(path BroadcastPath) bool {
