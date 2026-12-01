@@ -229,6 +229,15 @@ func (h *trackHandler) TrackInfo(name moqt.TrackName) (moqt.PublishInfo, bool) {
 }
 ```
 
+`Timescale` converts between a track's timestamp units and `time.Duration`. Stamp frames from the time elapsed since a fixed start: adding an interval to the previous timestamp accumulates the truncation.
+
+```go
+	var info moqt.PublishInfo
+	var start uint64
+	frame.Timestamp = info.Timescale.Add(start, 20*time.Second)
+	elapsed := info.Timescale.Sub(frame.Timestamp, start) // 20s
+```
+
 TRACK_INFO is intentionally out-of-band from the catalog: catalog fields (`msf.Track`) describe *content*, while `PublishInfo` carries *transport scheduling* hints, and the two live in different layers by design — `msf.Track` has no `Priority` field to source it from.
 
 The `TrackInfoProvider` type assertion runs against the handler registered with `mux.Publish` for the broadcast path — not against the per-track handler passed to `RegisterTrack`. `msf.Broadcast` does not implement `TrackInfoProvider` itself, so publishing one directly means every track reports the default zero-valued properties. To supply real ones, embed `*msf.Broadcast` in your own type and implement `TrackInfo` on it, then publish that type instead of the `*msf.Broadcast` value:

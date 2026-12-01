@@ -53,9 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `applyCatalogDelta` throws `CatalogCompleteError` for any delta to an `isComplete` catalog.
   - `Broadcast.removeTrack` throws the `ValidationError` and changes nothing when another track still depends on the track.
   - `validateTrack`, `asRecord`, `decodeText` and `zodSchemaError` are no longer exported; `mod.ts` lists its exports explicitly.
+- **`PublishInfo.Timescale` and `DefaultTimescale` are a `moqt.Timescale` (breaking)**, were `uint64`. Convert a `uint64` variable with `moqt.Timescale(v)`; untyped constants need no change.
 
 ### Added
 
+- **`moqt.Timescale` converts frame timestamps to and from `time.Duration`.** `Units`, `Duration`, `Add` and `Sub` treat zero as `DefaultTimescale`, truncate toward zero and saturate instead of overflowing.
 - **`msf`: the draft-02 `"update"` delta operation, as `CatalogDelta.UpdateTracks` and `TrackUpdate`.** An update names an existing track by `parentName` (and `parentNamespace`) and overrides the fields it declares. `ApplyDelta` rejects an update of an unknown track, one that renames onto another track, and one that sets `isLive` back to `true`. Operations built in code apply in add, remove, clone, update order.
 - **`msf`: draft-02 track fields and values.** `Track.PackagingMetadata` with `PackagingMetadataValue` and `StreamMapping` (`StreamMappingGroup`, the default, and `StreamMappingObject`), `Track.AccessibleWindowTime`, `Track.KeyframeSpacing`, `RoleData`, `RoleMediaTimeline`, `RoleEventTimeline`, `PackagingCatalog`, `EncryptionSchemeMoQSecureObjects`, and the init data types `InitDataTypeInline`, `InitDataTypeTrackProperty` and `InitDataTypeObjectProperty` with `InitDataRef.PropertyType`.
 - **`msf`: catalog references.** `Catalog.CatalogRefs` lists the packaging `catalog` tracks, and `WalkCatalogRefs` loads and visits a catalog and every catalog it references, each once, stopping with `ErrCatalogCycle` on a cycle and with `ErrCatalogDepth`, `ErrTooManyCatalogs` or `ErrTooManyCatalogRefs` past the `CatalogWalkLimits` (8 levels, 64 catalogs, 32 references per catalog by default).

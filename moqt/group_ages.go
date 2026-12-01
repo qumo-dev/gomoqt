@@ -24,7 +24,7 @@ type groupAges struct {
 	// budget in milliseconds.
 	config func() *SubscribeConfig
 	// timescale converts the budget to timestamp units.
-	timescale uint64
+	timescale Timescale
 
 	mu sync.Mutex
 	// groups holds, in ascending sequence, the groups still open and the
@@ -140,7 +140,7 @@ func (a *groupAges) expired(reach, maxAge uint64) bool {
 	// age / timescale >= maxAge / 1000, compared in 128 bits so neither
 	// product overflows.
 	ahi, alo := bits.Mul64(age, 1000)
-	bhi, blo := bits.Mul64(maxAge, a.timescale)
+	bhi, blo := bits.Mul64(maxAge, uint64(a.timescale))
 	return ahi > bhi || (ahi == bhi && alo >= blo)
 }
 
