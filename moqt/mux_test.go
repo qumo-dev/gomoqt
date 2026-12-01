@@ -2309,6 +2309,54 @@ func TestMux_CoveringAnnouncements(t *testing.T) {
 	}
 }
 
+func TestMux_CoveringAnnouncements_Boundaries(t *testing.T) {
+	tests := map[string]struct {
+		published BroadcastPath
+		pfx       prefix
+		want      bool
+	}{
+		"the prefix itself":                {published: "/a/b/", pfx: "/a/b/", want: true},
+		"the prefix without its slash":     {published: "/a/b", pfx: "/a/b/", want: true},
+		"the root":                         {published: "/", pfx: "/a/b/", want: true},
+		"a route ending in / above":        {published: "/a/", pfx: "/a/b/", want: true},
+		"half a segment":                   {published: "/a/b", pfx: "/a/bc/", want: false},
+		"a route a segment deeper":         {published: "/a/b/c", pfx: "/a/b/", want: false},
+		"a sibling of the same length":     {published: "/a/x/", pfx: "/a/b/", want: false},
+		"a route longer than the prefix":   {published: "/a/b/c/d", pfx: "/a/", want: false},
+		"the root prefix sees only itself": {published: "/a", pfx: "/", want: false},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			mux := NewTrackMux(0)
+			ann, end := NewAnnouncement(t.Context(), tt.published)
+			defer end()
+			mux.Announce(ann, TrackHandlerFunc(func(*TrackWriter) {}))
+
+			got := make(map[*Announcement]struct{})
+			mux.coveringAnnouncements(tt.pfx, got)
+
+			_, found := got[ann]
+			assert.Equal(t, tt.want, found)
+		})
+	}
+}
+
+func TestMux_CoveringAnnouncements_EndedRouteIsNotListed(t *testing.T) {
+	mux := NewTrackMux(0)
+	ann, end := NewAnnouncement(t.Context(), "/live")
+	mux.Announce(ann, TrackHandlerFunc(func(*TrackWriter) {}))
+	end()
+
+	got := make(map[*Announcement]struct{})
+	mux.coveringAnnouncements("/live/alice/", got)
+
+	assert.Empty(t, got)
+	mux.mu.RLock()
+	defer mux.mu.RUnlock()
+	assert.Empty(t, mux.routeLens, "an ended route no longer counts its length")
+}
+
 func TestMux_CoveringAnnouncements_LongPeerPrefix(t *testing.T) {
 	mux := NewTrackMux(0)
 	mux.PublishFunc(t.Context(), "/live", func(*TrackWriter) {})
