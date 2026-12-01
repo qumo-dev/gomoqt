@@ -163,6 +163,9 @@ func validateTrackHandler(handler TrackHandler) error {
 	if f, ok := handler.(TrackHandlerFunc); ok && f == nil {
 		return fmt.Errorf("moqt: track handler function cannot be nil")
 	}
+	if m, ok := handler.(*TrackMux); ok && m == nil {
+		return fmt.Errorf("moqt: track handler TrackMux cannot be nil")
+	}
 	return nil
 }
 

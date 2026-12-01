@@ -731,7 +731,7 @@ func (sess *Session) followRedirect(ctx context.Context, to Redirect, config *Su
 // via starts with the initial subscription, followed by each redirect already
 // followed.
 func (sess *Session) allowRedirect(to Redirect, via []Redirect) error {
-	followed := max(len(via)-1, 0)
+	followed := len(via) - 1
 	if followed >= maxRedirects {
 		return ErrTooManyRedirects
 	}
@@ -1178,7 +1178,7 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 	// announcements (moq-lite-06 §5.1.1.1): a broadcast whose path runs
 	// through the subscriber is unroutable to it. The check uses the peer's
 	// SETUP only if it has arrived, so it never delays a subscription.
-	ann, _ := sess.mux.TrackHandler(BroadcastPath(sm.BroadcastPath))
+	ann, handler := sess.mux.TrackHandler(BroadcastPath(sm.BroadcastPath))
 	if peerHop, ok := sess.peerHop(); ok && ann != nil && pathThroughHop(ann, sess.mux.hopID, peerHop) {
 		cancelStreamWithError(stream, transport.StreamErrorCode(SubscribeErrorCodeUnroutable))
 		return
@@ -1201,7 +1201,7 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 	)
 	track.redirectAllowed = sess.redirectAllowed
 	// Max Age is measured in the track's own timestamps.
-	if info, found := sess.mux.trackInfo(track.BroadcastPath, track.TrackName); found {
+	if info, found := handlerTrackInfo(ann, handler, track.BroadcastPath, track.TrackName); found {
 		track.ages.timescale = defaultedTimescale(info.Timescale)
 	}
 	trackCtx, cancelTrack := sess.streamContext(stream)

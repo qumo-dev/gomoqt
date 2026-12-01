@@ -718,7 +718,7 @@ export class Session {
 		if (to.uri !== "") {
 			return Promise.resolve([undefined, new RedirectError(to)]);
 		}
-		const followed = Math.max(via.length - 1, 0);
+		const followed = via.length - 1;
 		let refusal: Error | undefined;
 		if (followed >= maxRedirects) {
 			refusal = new TooManyRedirectsError();

@@ -305,9 +305,10 @@ func compareSegs(ea, eb patternSeg) patternRelation {
 	}
 }
 
-// segments returns the segments of p as compare reads them: a literal segment
-// or a "{name}" wildcard as it is, "{$}" as the empty literal it matches, and
-// a "{name...}" or what a trailing "/" leaves as a segRest.
+// segments returns the segments of p as compare reads them: a literal segment,
+// a "{name}" wildcard or a "{$}" anchor as it is, and a "{name...}" or what a
+// trailing "/" leaves as a segRest. compareSegs reads an anchor by its empty
+// lit, as the empty last segment it matches.
 func (p PathPattern) segments() []patternSeg {
 	if p.segs != nil {
 		if !p.trailing || p.segs[len(p.segs)-1].kind == segRest {

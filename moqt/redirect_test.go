@@ -349,7 +349,6 @@ func TestSession_allowRedirect(t *testing.T) {
 		via     int
 		wantErr error
 	}{
-		"empty via safety":         {via: 0},
 		"default, first":           {via: 1},
 		"default, second":          {via: 2},
 		"default, third":           {via: 3, wantErr: ErrTooManyRedirects},

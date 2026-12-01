@@ -135,8 +135,11 @@ func (mux *TrackMux) HandleFunc(ctx context.Context, pattern string, f func(tw *
 // A pattern announces nothing: it serves subscriptions to paths no handler is
 // published at, such as broadcasts made on demand, including paths beneath a
 // published one. A path published through Publish or Announce is served by
-// its own handler (see TrackHandler). Among the patterns that match a path,
-// the most specific serves it, as in
+// its own handler (see TrackHandler). Since a pattern announces nothing, the
+// Hop ID check that keeps an announced route from serving a subscriber on its
+// own path does not apply: a handler that pulls from other relays guards
+// against loops itself. Among the patterns that match a path, the most
+// specific serves it, as in
 // http.ServeMux: the one matching a strict subset of the paths the others
 // match, so the order of registration never decides. Handle panics if pattern
 // conflicts with a registered one, matching the same paths or sharing some
@@ -154,9 +157,6 @@ func (mux *TrackMux) Handle(ctx context.Context, pattern string, handler TrackHa
 	}
 	if err := validateTrackHandler(handler); err != nil {
 		panic("[TrackMux] " + err.Error())
-	}
-	if m, ok := handler.(*TrackMux); ok && m == nil {
-		panic("[TrackMux] nil TrackMux")
 	}
 	p, err := ParsePathPattern(pattern)
 	if err != nil {
@@ -411,7 +411,9 @@ var _ TrackHandler = (*TrackMux)(nil)
 // to proxy it hands tw to a TrackMux to route it again. Routing sets what
 // TrackWriter.PathValue returns anew, empty when an announced path serves tw.
 // What the TrackMux announces reaches a peer only when it is the session's
-// own TrackMux.
+// own TrackMux. As with an http.Request, a handler hands tw on within its own
+// call: the track ends when the outermost handler returns, and two goroutines
+// must not route the same TrackWriter at once.
 func (mux *TrackMux) ServeTrack(tw *TrackWriter) {
 	mux.serveTrack(tw)
 }
@@ -427,14 +429,23 @@ const maxRouteDepth = 8
 // default properties. A path a pattern serves is described only by a handler
 // that implements it.
 func (mux *TrackMux) trackInfo(path BroadcastPath, name TrackName) (PublishInfo, bool) {
+	ann, handler, ok := mux.handler(path)
+	if !ok {
+		return PublishInfo{}, false
+	}
+	return handlerTrackInfo(ann, handler, path, name)
+}
+
+// handlerTrackInfo is trackInfo for the Announcement and handler a TrackMux
+// resolved path to, so a caller that already resolved it does not again.
+func handlerTrackInfo(ann *Announcement, handler TrackHandler, path BroadcastPath, name TrackName) (PublishInfo, bool) {
 	for range maxRouteDepth {
-		ann, handler, ok := mux.handler(path)
-		if !ok {
-			return PublishInfo{}, false
-		}
 		switch h := handler.(type) {
 		case *TrackMux:
-			mux = h
+			var ok bool
+			if ann, handler, ok = h.handler(path); !ok {
+				return PublishInfo{}, false
+			}
 			continue
 		case TrackInfoProvider:
 			return h.TrackInfo(path, name)
