@@ -28,8 +28,7 @@ sends neutral defaults and leaves route selection to the relay.
 - A TrackMux serves exact broadcast paths. It advertises each published path
   as a route, presents a route above a requested prefix clamped to it, and
   refuses a request for a covered path it does not publish (NOT_FOUND), which
-  section 3.2 allows. A route received from a peer whose Auth grant does not
-  cover every path beneath it is not advertised beneath its path.
+  section 3.2 allows.
 
 Frame positions (Section 3.6) are handled internally, with no public API.
 gomoqt always requests whole groups: it sends Frame Start and Frame End as 0

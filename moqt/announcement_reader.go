@@ -391,19 +391,12 @@ func (cr *countingReader) Read(p []byte) (int, error) {
 func (ar *AnnouncementReader) activateLocked(sfx suffix, route announceRoute) *Announcement {
 	ann, _ := NewAnnouncement(ar.ctx, BroadcastPath(ar.prefix+sfx))
 	ann.setRoute(route)
-	ann.exactOnly = ar.isExactOnly(ann.BroadcastPath())
 	ar.pendings = append(ar.pendings, ann)
 	select {
 	case ar.announcedCh <- struct{}{}:
 	default:
 	}
 	return ann
-}
-
-// isExactOnly reports whether the scope lets the peer publish path but not
-// every path beneath it, which an announcement claims as a route.
-func (ar *AnnouncementReader) isExactOnly(path BroadcastPath) bool {
-	return ar.scope != nil && !ar.scope.canPublishBeneath(path)
 }
 
 // rescope re-applies the scope after it changed: it ends each active
@@ -428,11 +421,6 @@ func (ar *AnnouncementReader) rescope() {
 		case !admitted && adv.ann != nil:
 			adv.ann.end()
 			adv.ann = nil
-		case admitted:
-			if ar.isExactOnly(adv.ann.BroadcastPath()) != adv.ann.exactOnly {
-				adv.ann.end()
-				adv.ann = ar.activateLocked(sfx, adv.route)
-			}
 		}
 	}
 }

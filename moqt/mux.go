@@ -240,20 +240,17 @@ walk:
 	// (moq-lite-06 §5.1.1). Those requests sit in the subtree under the
 	// announced path: below the node named by its last segment, or, for a
 	// path ending in "/", below the node the loop above ended at, whose own
-	// requests it has already notified. A route whose publisher may not
-	// publish beneath it is not advertised beneath its path.
-	if !announcement.exactOnly {
-		dir := current
-		if last != "" {
-			current.mu.RLock()
-			dir = current.children[last]
-			current.mu.RUnlock()
-		}
-		if dir != nil {
-			dir.walkDescendants(func(node *announcingNode) {
-				subs = node.notify(announcement, subs)
-			}, last != "")
-		}
+	// requests it has already notified.
+	dir := current
+	if last != "" {
+		current.mu.RLock()
+		dir = current.children[last]
+		current.mu.RUnlock()
+	}
+	if dir != nil {
+		dir.walkDescendants(func(node *announcingNode) {
+			subs = node.notify(announcement, subs)
+		}, last != "")
 	}
 
 	// Ensure the announcement is removed when it ends
@@ -404,8 +401,7 @@ func (mux *TrackMux) serveAnnouncements(aw *AnnouncementWriter) {
 
 // coveringAnnouncements adds to dst the active announcements whose path is
 // pfx or a route above it ("/a/b", "/a/", "/a", "/" for "/a/b/"). It tries
-// only lengths a published path has so its cost does not grow with pfx, and
-// skips routes strictly above pfx that are limited to their own path.
+// only lengths a published path has so its cost does not grow with pfx.
 func (mux *TrackMux) coveringAnnouncements(pfx prefix, dst map[*Announcement]struct{}) {
 	mux.mu.RLock()
 	defer mux.mu.RUnlock()
@@ -416,7 +412,7 @@ func (mux *TrackMux) coveringAnnouncements(pfx prefix, dst map[*Announcement]str
 		if n >= len(pfx) || (pfx[n-1] != '/' && pfx[n] != '/') {
 			continue
 		}
-		if ath := mux.trackHandlerIndex[BroadcastPath(pfx[:n])]; ath != nil && ath.IsActive() && !ath.exactOnly {
+		if ath := mux.trackHandlerIndex[BroadcastPath(pfx[:n])]; ath != nil && ath.IsActive() {
 			dst[ath.Announcement] = struct{}{}
 		}
 	}

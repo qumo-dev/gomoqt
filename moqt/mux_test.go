@@ -2309,59 +2309,6 @@ func TestMux_CoveringAnnouncements(t *testing.T) {
 	}
 }
 
-func TestMux_CoveringAnnouncements_ExcludesExactOnly(t *testing.T) {
-	mux := NewTrackMux(0)
-	exactAnn, endExact := NewAnnouncement(t.Context(), "/room/1")
-	defer endExact()
-	exactAnn.exactOnly = true
-	mux.Announce(exactAnn, TrackHandlerFunc(func(*TrackWriter) {}))
-
-	exactPfxAnn, endExactPfx := NewAnnouncement(t.Context(), "/room/1/")
-	defer endExactPfx()
-	exactPfxAnn.exactOnly = true
-	mux.Announce(exactPfxAnn, TrackHandlerFunc(func(*TrackWriter) {}))
-
-	coveringAnn, endCovering := NewAnnouncement(t.Context(), "/room")
-	defer endCovering()
-	mux.Announce(coveringAnn, TrackHandlerFunc(func(*TrackWriter) {}))
-
-	gotDeep := make(map[*Announcement]struct{})
-	mux.coveringAnnouncements("/room/1/alice/", gotDeep)
-	assert.Contains(t, gotDeep, coveringAnn)
-	assert.NotContains(t, gotDeep, exactAnn)
-	assert.NotContains(t, gotDeep, exactPfxAnn)
-
-	gotExactPfx := make(map[*Announcement]struct{})
-	mux.coveringAnnouncements("/room/1/", gotExactPfx)
-	assert.Contains(t, gotExactPfx, exactPfxAnn, "exact-only route at the prefix itself still matches")
-	assert.NotContains(t, gotExactPfx, exactAnn, "exact-only route strictly above the prefix does not clamp into it")
-
-	// Live Announce of an exact-only route must not notify descendant prefix subscribers.
-	synctest.Test(t, func(t *testing.T) {
-		liveMux := NewTrackMux(0)
-		streamCtx, cancel := context.WithCancel(t.Context())
-		stream := &fakeQUICStream{parentCtx: streamCtx}
-		aw := newAnnouncementWriter(stream, "/live/alice/", 0, 0, nil, nil)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			liveMux.serveAnnouncements(aw)
-		}()
-		synctest.Wait()
-
-		ann, end := NewAnnouncement(t.Context(), "/live")
-		defer end()
-		ann.exactOnly = true
-		liveMux.Announce(ann, TrackHandlerFunc(func(*TrackWriter) {}))
-		synctest.Wait()
-
-		assert.Empty(t, readAnnounceEvents(t, stream.Written()))
-
-		cancel()
-		<-done
-	})
-}
-
 func TestMux_CoveringAnnouncements_LongPeerPrefix(t *testing.T) {
 	mux := NewTrackMux(0)
 	mux.PublishFunc(t.Context(), "/live", func(*TrackWriter) {})
