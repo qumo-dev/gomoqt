@@ -197,21 +197,17 @@ func (mux *TrackMux) Announce(announcement *Announcement, handler TrackHandler) 
 		nodes = make([]*announcingNode, 0, len(prefixSegments)+1)
 	}
 	nodes = append(nodes, current)
-	// root is never pruned.
+	// root is never pruned, and a node holding the announcement is not
+	// either, so getChild never returns nil here. A child pruned between
+	// getChild and addAnnouncement is created again.
 	_ = current.addAnnouncement(announcement)
-walk:
 	for _, seg := range prefixSegments {
-		for {
-			child := current.getChild(seg)
-			if child == nil {
-				break walk
-			}
-			if child.addAnnouncement(announcement) {
-				current = child
-				nodes = append(nodes, current)
-				break
-			}
+		child := current.getChild(seg)
+		for !child.addAnnouncement(announcement) {
+			child = current.getChild(seg)
 		}
+		current = child
+		nodes = append(nodes, current)
 	}
 
 	// Reserve a subscription slice to reuse across nodes and avoid allocations
