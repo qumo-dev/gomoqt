@@ -2,6 +2,7 @@ package moqt
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -80,6 +81,59 @@ func TestFrame_PayloadOperations_LeaveTimestamp(t *testing.T) {
 	assert.Equal(t, []byte("abc"), dst.Body())
 }
 
+// low-level utility: an io.Writer that blocks with its argument in hand, as a
+// QUIC stream does until the data is sent.
+type fakeBlockedWriter struct {
+	entered chan struct{}
+	release chan struct{}
+	got     bytes.Buffer
+}
+
+var _ io.Writer = (*fakeBlockedWriter)(nil)
+
+func (w *fakeBlockedWriter) Write(p []byte) (int, error) {
+	w.entered <- struct{}{}
+	<-w.release
+	return w.got.Write(p)
+}
+
+// One frame may be written to several groups at once, whose timestamp deltas
+// differ: a subscriber that starts partway through a group has no earlier frame
+// to take the delta from.
+func TestFrame_Encode_SharedByBlockedStream(t *testing.T) {
+	for name, size := range map[string]int{"empty": 0, "one write": 7, "two writes": 3 * frameWriteChunk} {
+		t.Run(name, func(t *testing.T) {
+			frame := NewFrame(size)
+			frame.Timestamp = 5033
+			payload := bytes.Repeat([]byte{7}, size)
+			_, err := frame.Write(payload)
+			require.NoError(t, err)
+			blocked := &fakeBlockedWriter{entered: make(chan struct{}), release: make(chan struct{})}
+			done := make(chan error, 1)
+			go func() {
+				done <- frame.encode(blocked, 5000)
+				close(blocked.entered)
+			}()
+
+			var other bytes.Buffer
+			for range blocked.entered {
+				other.Reset()
+				require.NoError(t, frame.encode(&other, 0))
+				blocked.release <- struct{}{}
+			}
+			require.NoError(t, <-done)
+
+			for prev, stream := range map[uint64]*bytes.Buffer{5000: &blocked.got, 0: &other} {
+				got := NewFrame(0)
+				require.NoError(t, got.decode(stream, prev))
+				assert.Equal(t, uint64(5033), got.Timestamp, "delta from %d", prev)
+				assert.True(t, bytes.Equal(payload, got.Body()), "payload, delta from %d", prev)
+				assert.Zero(t, stream.Len(), "nothing after the frame, delta from %d", prev)
+			}
+		})
+	}
+}
+
 func TestFrame_Encode_RejectsOutOfRangeTimestamp(t *testing.T) {
 	// A timestamp whose delta from prevTimestamp exceeds the 62-bit varint
 	// range (reachable on a relay via uint64->int64 wraparound) must return
@@ -88,7 +142,8 @@ func TestFrame_Encode_RejectsOutOfRangeTimestamp(t *testing.T) {
 		ts uint64
 	}{
 		"large positive delta": {ts: uint64(1<<63 - 1)},
-		"wraparound negative":  {ts: 1}, // prev=1<<63-1 makes delta hugely negative
+		"wraparound negative":  {ts: 1},         // prev=1<<63-1 makes delta hugely negative
+		"past an int64":        {ts: 1<<64 - 1}, // would wrap to -1
 	}
 
 	for name, tt := range tests {
