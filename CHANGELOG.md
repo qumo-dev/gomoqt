@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `applyCatalogDelta` throws `CatalogCompleteError` for any delta to an `isComplete` catalog.
   - `Broadcast.removeTrack` throws the `ValidationError` and changes nothing when another track still depends on the track.
   - `validateTrack`, `asRecord`, `decodeText` and `zodSchemaError` are no longer exported; `mod.ts` lists its exports explicitly.
+- **`Frame.Reset` also clears `Timestamp` (breaking).** It returns the frame to the state `NewFrame` made it in; set `Timestamp` after `Reset`. `Clone` copies it; `Write` and `WriteTo` concern the payload alone, now documented.
 
 ### Added
 
@@ -64,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`Frame.WriteTo` reports the bytes written by a write that failed partway**, as `io.WriterTo` asks, instead of 0.
 - **moq-web: a truncated SUBSCRIBE, SUBSCRIBE_UPDATE, FETCH or GROUP field is a decode error.** It used to decode as `NaN`, which a Max Age check could turn into a thrown `RangeError` on the publisher. These messages also reject trailing bytes now.
 
 ## [v0.29.1] - 2026-11-17

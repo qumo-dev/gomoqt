@@ -60,8 +60,9 @@ func (sgs *GroupWriter) GroupSequence() GroupSequence {
 	return sgs.sequence
 }
 
-// WriteFrame writes a Frame to the group stream. A frame outside the range
-// the subscriber asked for is skipped and nil is returned.
+// WriteFrame writes a Frame to the group stream with the Timestamp it holds,
+// 0 unless it was set. A frame outside the range the subscriber asked for is
+// skipped and nil is returned.
 func (sgs *GroupWriter) WriteFrame(frame *Frame) error {
 	if frame == nil {
 		return nil

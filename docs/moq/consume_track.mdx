@@ -103,7 +103,7 @@ Instead of a loop with `ReadFrame`, you can use `GroupReader.Frames` to get a la
 
 ### Clone Frame
 
-To clone a frame, use `Frame.Clone` method. This creates a deep copy of the frame, including its data, allowing you to retain the frame data even after reading the next frame.
+To clone a frame, use `Frame.Clone` method. This creates a deep copy of the frame, its data and its `Timestamp`, allowing you to retain the frame data even after reading the next frame.
 
 ```go
     frame := moqt.NewFrame(0)
@@ -113,13 +113,22 @@ To clone a frame, use `Frame.Clone` method. This creates a deep copy of the fram
 
 ### Copy and Cache Frame Data
 
-To copy the frame data into a provided buffer, use `Frame.WriteTo` method, implementing the `io.WriterTo` interface. It is useful for efficiently caching the frame data.
+To copy the frame data into a provided buffer, use `Frame.WriteTo` method, implementing the `io.WriterTo` interface. It writes the payload alone, without the frame's `Timestamp`.
 
 ```go
     frame := moqt.NewFrame(0)
     _ = group.ReadFrame(frame)
     buf := bytes.NewBuffer(nil)
     io.Copy(buf, frame) // or frame.WriteTo(buf)
+```
+
+To cache whole frames without allocating one each time, copy into a reused frame and set its `Timestamp` as well.
+
+```go
+    var cached *moqt.Frame // from a pool
+    cached.Reset()
+    cached.Timestamp = frame.Timestamp
+    cached.Write(frame.Body())
 ```
 
 ## Cancel Group Reading

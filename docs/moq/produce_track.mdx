@@ -142,7 +142,7 @@ To add media data to a group, use `GroupWriter.WriteFrame` method. Each frame re
 
 ### Frame Creation
 
-Create frames with `moqt.NewFrame(capacity)`, reuse the buffer with `Reset`, and append payload via `Write` or by manipulating `Body()` when needed.
+Create frames with `moqt.NewFrame(capacity)`, reuse the buffer with `Reset` (which also clears `Timestamp`, so set it afterwards), and append payload via `Write` or by manipulating `Body()` when needed.
 
 ```go
     frame := moqt.NewFrame(1024)

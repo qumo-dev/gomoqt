@@ -49,7 +49,8 @@ func (s *GroupReader) GroupSequence() GroupSequence {
 	return s.sequence
 }
 
-// ReadFrame decodes the next Frame from the group stream into the provided frame buffer.
+// ReadFrame decodes the next Frame from the group stream into the provided frame buffer,
+// replacing its payload and its Timestamp. On an error, what the frame holds is unspecified.
 // If io.EOF is returned, the group stream has been closed. A reset is a
 // *GroupError.
 func (s *GroupReader) ReadFrame(frame *Frame) error {
