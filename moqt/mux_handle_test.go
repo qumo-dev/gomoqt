@@ -246,6 +246,61 @@ func TestTrackMux_ServeTrack_RoutesARewrittenPathAgain(t *testing.T) {
 	assert.Equal(t, "", tenant, "routing again replaces the outer values")
 }
 
+func TestTrackMux_ServeTrack_EndsARoutingLoop(t *testing.T) {
+	tests := map[string]func(t *testing.T) *TrackMux{
+		"a mux published as its own handler": func(t *testing.T) *TrackMux {
+			mux := NewTrackMux(0)
+			mux.Publish(t.Context(), "/a", mux)
+			return mux
+		},
+		"two muxes handling each other": func(t *testing.T) *TrackMux {
+			a, b := NewTrackMux(0), NewTrackMux(0)
+			a.Handle(t.Context(), "/{p}", b)
+			b.Handle(t.Context(), "/{p}", a)
+			return a
+		},
+	}
+
+	for name, newMux := range tests {
+		t.Run(name, func(t *testing.T) {
+			mux := newMux(t)
+			stream := &fakeQUICStream{}
+			tw := newTrackWriter("/a", "video", newReceiveSubscribeStream(SubscribeID(1), stream, &SubscribeConfig{}),
+				func(context.Context) (transport.SendStream, error) { return &fakeQUICSendStream{}, nil }, func() {})
+
+			mux.serveTrack(tw)
+
+			var streamErr *transport.StreamError
+			require.ErrorAs(t, context.Cause(stream.Context()), &streamErr)
+			assert.Equal(t, transport.StreamErrorCode(SubscribeErrorCodeInternal), streamErr.ErrorCode)
+			_, found := mux.trackInfo("/a", "video")
+			assert.False(t, found, "TRACK_INFO for the loop ends too")
+		})
+	}
+}
+
+func TestTrackMux_trackInfo_ThroughANestedMux(t *testing.T) {
+	info := PublishInfo{Priority: 3, Timescale: 90_000}
+	b := NewBroadcast()
+	require.NoError(t, b.RegisterWithInfo("video", info, TrackHandlerFunc(func(*TrackWriter) {})))
+	inner := NewTrackMux(0)
+	inner.Publish(t.Context(), "/live/alice", b)
+	inner.PublishFunc(t.Context(), "/live/plain", func(*TrackWriter) {})
+	outer := NewTrackMux(0)
+	outer.Handle(t.Context(), "/live/{user}", inner)
+
+	got, found := outer.trackInfo("/live/alice", "video")
+	require.True(t, found)
+	assert.Equal(t, info, got)
+	_, found = outer.trackInfo("/live/alice", "audio")
+	assert.False(t, found, "a track the broadcast does not have")
+	got, found = outer.trackInfo("/live/plain", "anything")
+	require.True(t, found, "a published handler without TrackInfo gets the defaults")
+	assert.Equal(t, PublishInfo{}, got)
+	_, found = outer.trackInfo("/live/bob", "video")
+	assert.False(t, found, "a path the inner mux does not serve")
+}
+
 func TestTrackMux_ServeTrack_AnnouncedPathClearsValues(t *testing.T) {
 	inner := NewTrackMux(0)
 	value := "unset"
@@ -277,7 +332,6 @@ func TestTrackMux_Handle_RejectsUnusableHandlers(t *testing.T) {
 	tests := map[string]TrackHandler{
 		"nil func":    TrackHandlerFunc(nil),
 		"nil mux":     nilMux,
-		"itself":      mux,
 		"nil handler": nil,
 	}
 

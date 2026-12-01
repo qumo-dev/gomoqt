@@ -95,8 +95,12 @@ func (to Redirect) validate() error {
 // empty TrackName in to keeps the subscriber's track name. When
 // TrackWriter.Redirect returns an error (for example ErrRedirectNotSupported
 // or ErrClientRedirectURI), the subscription is closed with
-// SubscribeErrorCodeNotFound.
+// SubscribeErrorCodeNotFound. RedirectHandler panics if to.BroadcastPath is
+// not a valid broadcast path, as TrackMux.Handle does for an invalid pattern.
 func RedirectHandler(to Redirect) TrackHandler {
+	if err := to.validate(); err != nil {
+		panic(err.Error())
+	}
 	return &redirectHandler{to: to}
 }
 

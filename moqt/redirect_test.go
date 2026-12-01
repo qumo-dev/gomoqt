@@ -384,6 +384,10 @@ func TestSession_followRedirect_InvalidPath(t *testing.T) {
 	assert.Equal(t, BroadcastPath("live/x"), redirect.Redirect.BroadcastPath)
 }
 
+func TestRedirectHandler_PanicsOnAnInvalidPath(t *testing.T) {
+	assert.Panics(t, func() { RedirectHandler(Redirect{BroadcastPath: "acme/cam"}) })
+}
+
 func TestRedirectHandler(t *testing.T) {
 	follows := func(context.Context, string) error { return nil }
 
@@ -428,10 +432,6 @@ func TestRedirectHandler(t *testing.T) {
 			"peer does not follow redirects": {
 				allowed: func(context.Context, string) error { return ErrRedirectNotSupported },
 				to:      Redirect{BroadcastPath: "/real"},
-			},
-			"invalid broadcast path": {
-				allowed: follows,
-				to:      Redirect{BroadcastPath: "live/x"},
 			},
 			"client sets URI": {
 				allowed: func(context.Context, string) error { return ErrClientRedirectURI },

@@ -59,13 +59,13 @@ Deno.test("Broadcast.registerWithInfo/trackInfo", async () => {
 	await b.registerWithInfo("audio", info, nopHandler);
 	await b.register("video", nopHandler);
 
-	assertEquals(b.trackInfo("audio"), info);
-	assertEquals(b.trackInfo("video"), {
+	assertEquals(b.trackInfo("/b", "audio"), info);
+	assertEquals(b.trackInfo("/b", "video"), {
 		priority: 0,
 		maxAge: 0,
 		timescale: 0,
 	});
-	assertEquals(b.trackInfo("missing"), undefined);
+	assertEquals(b.trackInfo("/b", "missing"), undefined);
 });
 
 Deno.test("TrackMux.trackInfo delegates to a Broadcast provider", async () => {

@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertExists, assertInstanceOf } from "@std/assert";
+import { assert, assertEquals, assertExists, assertInstanceOf, assertThrows } from "@std/assert";
 import { Buffer } from "@okdaichi/golikejs/bytes";
 import { Session } from "./session.ts";
 import { MockWebTransportSession } from "./session_test.ts";
@@ -670,10 +670,6 @@ Deno.test("redirectHandler", async (t) => {
 				follows: false,
 				to: { broadcastPath: "/acme/cam" },
 			},
-			"invalid target path": {
-				follows: true,
-				to: { broadcastPath: "acme/cam" as BroadcastPath },
-			},
 		};
 		for (const [name, tt] of Object.entries(cases)) {
 			await st.step(name, async () => {
@@ -689,6 +685,13 @@ Deno.test("redirectHandler", async (t) => {
 				assertEquals(closeErr.code, SubscribeErrorCode.TrackNotFound);
 			});
 		}
+	});
+
+	await t.step("throws on an invalid target path", () => {
+		assertThrows(
+			() => redirectHandler({ broadcastPath: "acme/cam" as BroadcastPath }),
+			InvalidBroadcastPathError,
+		);
 	});
 
 	await t.step("works with TrackMux.publish", async () => {

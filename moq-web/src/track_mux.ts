@@ -1,8 +1,8 @@
 import type { AnnouncementWriter } from "./announce_stream.ts";
 import { Announcement, routeSuffix } from "./announce_stream.ts";
-import type { BroadcastPath } from "./broadcast_path.ts";
+import { type BroadcastPath, isValidBroadcastPath } from "./broadcast_path.ts";
 import { NotFoundTrackHandler } from "./broadcast.ts";
-import { SubscribeErrorCode } from "./error.ts";
+import { InvalidBroadcastPathError, SubscribeErrorCode } from "./error.ts";
 
 import type { RedirectTarget, TrackWriter } from "./track_writer.ts";
 import type { TrackPrefix } from "./track_prefix.ts";
@@ -141,7 +141,7 @@ export class TrackMux {
 		}
 		const provider = announced.handler as Partial<TrackInfoProvider>;
 		if (typeof provider.trackInfo === "function") {
-			return provider.trackInfo(name);
+			return provider.trackInfo(path, name);
 		}
 		// Handler exists but declares no explicit properties: serve defaults.
 		return { priority: 0, maxAge: 0, timescale: DEFAULT_TIMESCALE };
@@ -246,10 +246,10 @@ export interface TrackHandler {
  */
 export interface TrackInfoProvider {
 	/**
-	 * Returns the publisher properties for the named track, or `undefined`
-	 * when the track does not exist.
+	 * Returns the publisher properties for the named track of the broadcast at
+	 * `path`, or `undefined` when the track does not exist.
 	 */
-	trackInfo(name: string): Info | undefined;
+	trackInfo(path: BroadcastPath, name: string): Info | undefined;
 }
 
 /**
@@ -258,9 +258,14 @@ export interface TrackInfoProvider {
  * `http.RedirectHandler` do. An omitted or empty `trackName` keeps the
  * subscriber's track name. When {@link TrackWriter.redirect} returns an error
  * (for example, {@link RedirectNotSupportedError}), the subscription is closed
- * with {@link SubscribeErrorCode.TrackNotFound}.
+ * with {@link SubscribeErrorCode.TrackNotFound}. Throws an
+ * {@link InvalidBroadcastPathError} if `to.broadcastPath` is not a valid
+ * broadcast path, as Go's `moqt.RedirectHandler` panics.
  */
 export function redirectHandler(to: RedirectTarget): TrackHandler {
+	if (!isValidBroadcastPath(to.broadcastPath)) {
+		throw new InvalidBroadcastPathError(to.broadcastPath);
+	}
 	const target: RedirectTarget = {
 		broadcastPath: to.broadcastPath,
 		...(to.trackName !== undefined ? { trackName: to.trackName } : {}),

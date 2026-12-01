@@ -91,6 +91,8 @@ type TrackWriter struct {
 	// pathValues holds what the wildcards of the TrackMux pattern serving
 	// the track matched.
 	pathValues map[string]string
+	// routeDepth counts the TrackMuxes routing the track in turn.
+	routeDepth int
 
 	subscribeStream *receiveSubscribeStream
 

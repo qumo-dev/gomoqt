@@ -132,11 +132,11 @@ func (mux *TrackMux) HandleFunc(ctx context.Context, pattern string, f func(tw *
 // PathPattern, and Handle panics if it is invalid, the way
 // http.ServeMux.Handle does.
 //
-// A pattern announces nothing: it serves subscriptions to paths no announced
-// route covers, such as broadcasts made on demand. A path announced through
-// Publish or Announce, or beneath such a route, is served by that route's
-// handler (see TrackHandler). Among the
-// patterns that match a path, the most specific serves it, as in
+// A pattern announces nothing: it serves subscriptions to paths no handler is
+// published at, such as broadcasts made on demand, including paths beneath a
+// published one. A path published through Publish or Announce is served by
+// its own handler (see TrackHandler). Among the patterns that match a path,
+// the most specific serves it, as in
 // http.ServeMux: the one matching a strict subset of the paths the others
 // match, so the order of registration never decides. Handle panics if pattern
 // conflicts with a registered one, matching the same paths or sharing some
@@ -155,8 +155,8 @@ func (mux *TrackMux) Handle(ctx context.Context, pattern string, handler TrackHa
 	if err := validateTrackHandler(handler); err != nil {
 		panic("[TrackMux] " + err.Error())
 	}
-	if m, ok := handler.(*TrackMux); ok && (m == nil || m == mux) {
-		panic("[TrackMux] a TrackMux cannot handle its own paths, or be nil")
+	if m, ok := handler.(*TrackMux); ok && m == nil {
+		panic("[TrackMux] nil TrackMux")
 	}
 	p, err := ParsePathPattern(pattern)
 	if err != nil {
@@ -416,11 +416,48 @@ func (mux *TrackMux) ServeTrack(tw *TrackWriter) {
 	mux.serveTrack(tw)
 }
 
+// maxRouteDepth bounds how many TrackMuxes may route one track in turn, so a
+// TrackMux that reaches itself through its handlers ends the track instead
+// of routing it forever.
+const maxRouteDepth = 8
+
+// trackInfo answers TRACK_INFO for path by routing it as serveTrack does: it
+// asks the handler serving path, through any TrackMux nested as a handler, and
+// gives a published handler that does not implement TrackInfoProvider the
+// default properties. A path a pattern serves is described only by a handler
+// that implements it.
+func (mux *TrackMux) trackInfo(path BroadcastPath, name TrackName) (PublishInfo, bool) {
+	for range maxRouteDepth {
+		ann, handler, ok := mux.handler(path)
+		if !ok {
+			return PublishInfo{}, false
+		}
+		switch h := handler.(type) {
+		case *TrackMux:
+			mux = h
+			continue
+		case TrackInfoProvider:
+			return h.TrackInfo(path, name)
+		}
+		return PublishInfo{}, ann != nil
+	}
+	return PublishInfo{}, false
+}
+
 // serveTrack serves the track at the specified path using the registered handler.
 func (mux *TrackMux) serveTrack(tw *TrackWriter) {
 	if tw == nil {
 		return
 	}
+
+	// A TrackMux reached again through its own handlers, directly or through
+	// other TrackMuxes, would route the track forever.
+	if tw.routeDepth >= maxRouteDepth {
+		tw.CloseWithError(SubscribeErrorCodeInternal)
+		return
+	}
+	tw.routeDepth++
+	defer func() { tw.routeDepth-- }()
 
 	path := tw.BroadcastPath
 
@@ -750,11 +787,11 @@ type TrackHandler interface {
 // TrackInfoProvider is optionally implemented by TrackHandlers that can
 // answer TRACK_INFO requests with a track's immutable publisher properties.
 // Handlers that do not implement it are served with default properties
-// (zero priority, unordered, no retention, DefaultTimescale).
+// (zero priority, a zero Max Age, DefaultTimescale).
 type TrackInfoProvider interface {
-	// TrackInfo returns the publisher properties for the named track and
-	// whether the track exists.
-	TrackInfo(name TrackName) (PublishInfo, bool)
+	// TrackInfo returns the publisher properties for the named track of the
+	// broadcast at path and whether the track exists.
+	TrackInfo(path BroadcastPath, name TrackName) (PublishInfo, bool)
 }
 
 // NotFound is a default convenience handler function which responds to

@@ -141,7 +141,7 @@ func (b *Broadcast) ServeTrack(tw *TrackWriter) {
 
 // TrackInfo implements TrackInfoProvider by returning the publisher
 // properties registered for the named track.
-func (b *Broadcast) TrackInfo(name TrackName) (PublishInfo, bool) {
+func (b *Broadcast) TrackInfo(_ BroadcastPath, name TrackName) (PublishInfo, bool) {
 	if b == nil || name == "" {
 		return PublishInfo{}, false
 	}

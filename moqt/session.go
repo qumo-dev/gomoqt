@@ -1178,7 +1178,7 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 	// announcements (moq-lite-06 §5.1.1.1): a broadcast whose path runs
 	// through the subscriber is unroutable to it. The check uses the peer's
 	// SETUP only if it has arrived, so it never delays a subscription.
-	ann, handler := sess.mux.TrackHandler(BroadcastPath(sm.BroadcastPath))
+	ann, _ := sess.mux.TrackHandler(BroadcastPath(sm.BroadcastPath))
 	if peerHop, ok := sess.peerHop(); ok && ann != nil && pathThroughHop(ann, sess.mux.hopID, peerHop) {
 		cancelStreamWithError(stream, transport.StreamErrorCode(SubscribeErrorCodeUnroutable))
 		return
@@ -1201,10 +1201,8 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 	)
 	track.redirectAllowed = sess.redirectAllowed
 	// Max Age is measured in the track's own timestamps.
-	if provider, ok := handler.(TrackInfoProvider); ok {
-		if info, found := provider.TrackInfo(TrackName(sm.TrackName)); found {
-			track.ages.timescale = defaultedTimescale(info.Timescale)
-		}
+	if info, found := sess.mux.trackInfo(track.BroadcastPath, track.TrackName); found {
+		track.ages.timescale = defaultedTimescale(info.Timescale)
 	}
 	trackCtx, cancelTrack := sess.streamContext(stream)
 	track.ctx = context.WithValue(trackCtx, biStreamTypeCtxKey, message.StreamTypeSubscribe)
@@ -1245,23 +1243,10 @@ func (sess *Session) handleTrackStream(stream transport.Stream) {
 		return
 	}
 
-	ann, handler, ok := sess.mux.handler(BroadcastPath(tm.BroadcastPath))
-	provider, isProvider := handler.(TrackInfoProvider)
-	// A pattern says nothing of which tracks exist: a path it serves is
-	// described only by a handler that knows its tracks.
-	if !ok || ann == nil && !isProvider {
+	info, found := sess.mux.trackInfo(BroadcastPath(tm.BroadcastPath), TrackName(tm.TrackName))
+	if !found {
 		cancelStreamWithError(stream, transport.StreamErrorCode(SubscribeErrorCodeNotFound))
 		return
-	}
-
-	var info PublishInfo
-	if isProvider {
-		i, found := provider.TrackInfo(TrackName(tm.TrackName))
-		if !found {
-			cancelStreamWithError(stream, transport.StreamErrorCode(SubscribeErrorCodeNotFound))
-			return
-		}
-		info = i
 	}
 
 	if err := info.validate(); err != nil {
