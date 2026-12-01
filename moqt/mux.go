@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 )
@@ -86,12 +85,11 @@ type TrackMux struct {
 
 	mu                sync.RWMutex
 	trackHandlerIndex map[BroadcastPath]*announcedTrackHandler
-	// routeLens counts the paths in trackHandlerIndex by length, and
-	// routeLensDesc lists those lengths, longest first. findTrackHandler
-	// tries only prefixes of those lengths, so its cost does not grow with
-	// the path, which is peer input and may hold thousands of segments.
-	routeLens     map[int]int
-	routeLensDesc []int
+	// routeLens counts the paths in trackHandlerIndex by length.
+	// coveringAnnouncements tries only prefixes of those lengths, so its cost
+	// does not grow with the prefix, which is peer input and may hold
+	// thousands of segments.
+	routeLens map[int]int
 
 	announcementTree announcingNode
 }
@@ -105,11 +103,9 @@ func (mux *TrackMux) PublishFunc(ctx context.Context, path BroadcastPath, f func
 // Publish registers the handler for the given track path on the TrackMux.
 // The handler remains active until the provided context is canceled.
 //
-// The path is announced as a route (moq-lite-06 §5.1.1): the handler also
-// serves subscriptions to paths beneath it that no more specific published
-// path covers, and reads the requested path from TrackWriter.BroadcastPath.
-// An Announcement received from a peer whose Auth grant does not cover the
-// paths beneath it, passed to Announce, serves only its own path.
+// The path is announced as a route (moq-lite-06 §5.1.1), but the handler
+// serves only that path: a subscription to a path beneath it is refused with
+// SubscribeErrorCodeNotFound.
 func (mux *TrackMux) Publish(ctx context.Context, path BroadcastPath, handler TrackHandler) {
 	if ctx == nil {
 		panic("[TrackMux] nil context")
@@ -153,21 +149,14 @@ func (mux *TrackMux) addRouteLenLocked(n int) {
 	if mux.routeLens == nil {
 		mux.routeLens = make(map[int]int)
 	}
-	if mux.routeLens[n]++; mux.routeLens[n] == 1 {
-		i, _ := slices.BinarySearchFunc(mux.routeLensDesc, n, func(e, t int) int { return t - e })
-		mux.routeLensDesc = slices.Insert(mux.routeLensDesc, i, n)
-	}
+	mux.routeLens[n]++
 }
 
 // removeRouteLenLocked uncounts a removed path of length n. Caller MUST hold
 // mux.mu.
 func (mux *TrackMux) removeRouteLenLocked(n int) {
-	if mux.routeLens[n]--; mux.routeLens[n] > 0 {
-		return
-	}
-	delete(mux.routeLens, n)
-	if i, found := slices.BinarySearchFunc(mux.routeLensDesc, n, func(e, t int) int { return t - e }); found {
-		mux.routeLensDesc = slices.Delete(mux.routeLensDesc, i, i+1)
+	if mux.routeLens[n]--; mux.routeLens[n] == 0 {
+		delete(mux.routeLens, n)
 	}
 }
 
@@ -275,17 +264,14 @@ func (mux *TrackMux) TrackHandler(path BroadcastPath) (*Announcement, TrackHandl
 	return ath.Announcement, ath.TrackHandler
 }
 
-// findTrackHandler returns the handler published at path, or nil.
+// findTrackHandler returns the handler published at path, or nil when it
+// cannot serve: without an active announcement, without a handler, or a
+// typed-nil handler function.
 func (mux *TrackMux) findTrackHandler(path BroadcastPath) *announcedTrackHandler {
 	mux.mu.RLock()
-	defer mux.mu.RUnlock()
+	ath := mux.trackHandlerIndex[path]
+	mux.mu.RUnlock()
 
-	return usableHandler(mux.trackHandlerIndex[path])
-}
-
-// usableHandler returns ath, or nil when it cannot serve: nil, without an
-// active announcement, without a handler, or a typed-nil handler function.
-func usableHandler(ath *announcedTrackHandler) *announcedTrackHandler {
 	if ath == nil || ath.Announcement == nil || !ath.IsActive() || ath.TrackHandler == nil {
 		return nil
 	}
@@ -408,7 +394,7 @@ func (mux *TrackMux) coveringAnnouncements(pfx prefix, dst map[*Announcement]str
 	if ath := mux.trackHandlerIndex[BroadcastPath(pfx)]; ath != nil && ath.IsActive() {
 		dst[ath.Announcement] = struct{}{}
 	}
-	for _, n := range mux.routeLensDesc {
+	for n := range mux.routeLens {
 		if n >= len(pfx) || (pfx[n-1] != '/' && pfx[n] != '/') {
 			continue
 		}
