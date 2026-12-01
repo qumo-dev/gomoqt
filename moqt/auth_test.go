@@ -79,16 +79,16 @@ const authProbePath = "/probe"
 
 // startAuthServer serves authRoom1Path and authRoom2Path behind handler. The
 // handler on the server side receives every session it accepts.
-func startAuthServer(t *testing.T, ctx context.Context, handler AuthHandler, sessions chan<- *Session) string {
+func startAuthServer(ctx context.Context, t *testing.T, handler AuthHandler, sessions chan<- *Session) string {
 	t.Helper()
 
 	mux := NewTrackMux(0)
 	mux.PublishFunc(ctx, authRoom1Path, authGroupHandler)
 	mux.PublishFunc(ctx, authRoom2Path, authGroupHandler)
-	return startAuthMuxServer(t, ctx, mux, handler, sessions)
+	return startAuthMuxServer(ctx, t, mux, handler, sessions)
 }
 
-func startAuthMuxServer(t *testing.T, ctx context.Context, mux *TrackMux, handler AuthHandler, sessions chan<- *Session) string {
+func startAuthMuxServer(ctx context.Context, t *testing.T, mux *TrackMux, handler AuthHandler, sessions chan<- *Session) string {
 	t.Helper()
 
 	addr := freePort(t)
@@ -164,7 +164,7 @@ func subscribeCode(t *testing.T, ctx context.Context, sess *Session, path Broadc
 func TestSession_Auth(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	addr := startAuthServer(t, ctx, roomTicketHandler, nil)
+	addr := startAuthServer(ctx, t, roomTicketHandler, nil)
 	sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
 
 	t.Run("a ticket returns its grant", func(t *testing.T) {
@@ -219,7 +219,7 @@ func TestCredential_Grant_Regrant(t *testing.T) {
 		}
 		<-r.Context().Done()
 	})
-	addr := startAuthServer(t, ctx, handler, nil)
+	addr := startAuthServer(ctx, t, handler, nil)
 	sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
 	cred, err := sess.Auth(ctx, []byte("room"))
 	require.NoError(t, err)
@@ -236,7 +236,7 @@ func TestCredential_Grant_Regrant(t *testing.T) {
 func TestCredential_Context(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	addr := startAuthServer(t, ctx, roomTicketHandler, nil)
+	addr := startAuthServer(ctx, t, roomTicketHandler, nil)
 
 	t.Run("Close withdrawing the token ends it", func(t *testing.T) {
 		sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
@@ -274,7 +274,7 @@ func TestCredential_Context(t *testing.T) {
 func TestSession_Auth_NotSupported(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	addr := startAuthServer(t, ctx, nil, nil)
+	addr := startAuthServer(ctx, t, nil, nil)
 	sess := dialAuth(t, ctx, "moqt://"+addr, nil)
 
 	_, err := sess.Auth(ctx, []byte("room1"))
@@ -287,7 +287,7 @@ func TestSession_Auth_NotSupported(t *testing.T) {
 func TestSession_Auth_NoHandlerEnforcesNothing(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	addr := startAuthServer(t, ctx, nil, nil)
+	addr := startAuthServer(ctx, t, nil, nil)
 	sess := dialAuth(t, ctx, "moqt://"+addr, nil)
 
 	assert.Equal(t, -1, subscribeCode(t, ctx, sess, authRoom1Path))
@@ -312,7 +312,7 @@ func TestSession_Subscribe_Scope(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			addr := startAuthServer(t, ctx, roomTicketHandler, nil)
+			addr := startAuthServer(ctx, t, roomTicketHandler, nil)
 			sess := dialAuth(t, ctx, "moqt://"+addr+tt.url, nil)
 			for _, ticket := range tt.tickets {
 				cred, err := sess.Auth(ctx, []byte(ticket))
@@ -340,7 +340,7 @@ func TestSession_Fetch_Scope(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			addr := startAuthServer(t, ctx, roomTicketHandler, nil)
+			addr := startAuthServer(ctx, t, roomTicketHandler, nil)
 			sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
 			cred, err := sess.Auth(ctx, []byte("room1"))
 			require.NoError(t, err)
@@ -366,7 +366,7 @@ func TestSession_Fetch_Scope(t *testing.T) {
 func TestSession_Auth_WithdrawCancelsOnlyItsSubscriptions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	addr := startAuthServer(t, ctx, roomTicketHandler, nil)
+	addr := startAuthServer(ctx, t, roomTicketHandler, nil)
 	sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
 	room1, err := sess.Auth(ctx, []byte("room1"))
 	require.NoError(t, err)
@@ -421,7 +421,7 @@ func TestSession_Auth_RefusalAfterGrantRevokes(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
-	addr := startAuthServer(t, ctx, handler, nil)
+	addr := startAuthServer(ctx, t, handler, nil)
 	sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
 	cred, err := sess.Auth(ctx, []byte("room1"))
 	require.NoError(t, err)
@@ -446,7 +446,7 @@ func TestSession_Auth_RefusalAfterGrantRevokes(t *testing.T) {
 func TestSession_AcceptAnnounce_PrefixWithinRoot(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	addr := startAuthServer(t, ctx, roomTicketHandler, nil)
+	addr := startAuthServer(ctx, t, roomTicketHandler, nil)
 	sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
 	cred, err := sess.Auth(ctx, []byte("room1"))
 	require.NoError(t, err)
@@ -476,7 +476,7 @@ func TestSession_AcceptAnnounce_PrefixWithinRoot(t *testing.T) {
 func TestSession_AcceptAnnounce_PrefixOutsideRoots(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	addr := startAuthServer(t, ctx, roomTicketHandler, nil)
+	addr := startAuthServer(ctx, t, roomTicketHandler, nil)
 	sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
 	cred, err := sess.Auth(ctx, []byte("room1"))
 	require.NoError(t, err)
@@ -515,7 +515,7 @@ func TestSession_AcceptAnnounce_PublishOnlyRefusedAndFilteredBySubscribe(t *test
 	mux := NewTrackMux(0)
 	mux.PublishFunc(ctx, authRoom1Path, authGroupHandler)
 	mux.PublishFunc(ctx, "/room/1/bob", authGroupHandler)
-	addr := startAuthMuxServer(t, ctx, mux, handler, nil)
+	addr := startAuthMuxServer(ctx, t, mux, handler, nil)
 
 	sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
 
@@ -571,7 +571,7 @@ func TestSession_Announcements_PeerPublishesOnlyItsScope(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	sessions := make(chan *Session, 1)
-	addr := startAuthServer(t, ctx, roomTicketHandler, sessions)
+	addr := startAuthServer(ctx, t, roomTicketHandler, sessions)
 	clientMux := NewTrackMux(0)
 	// Announced before any grant allows it: hidden until one does.
 	clientMux.PublishFunc(ctx, "/room/1/dave", authGroupHandler)
@@ -635,7 +635,7 @@ func TestCredential_Context_HandlerReturns(t *testing.T) {
 		// The grant ends as the handler returns.
 		_ = w.Grant(Grant{Root: "/room/1/", Subscribe: []string{"/"}})
 	})
-	addr := startAuthServer(t, ctx, handler, nil)
+	addr := startAuthServer(ctx, t, handler, nil)
 	sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
 	cred, err := sess.Auth(ctx, []byte("room1"))
 	require.NoError(t, err)
