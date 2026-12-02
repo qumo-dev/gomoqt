@@ -2,6 +2,7 @@ package moqt
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,10 @@ func TestParseGrantPattern(t *testing.T) {
 		"a wildcard in a segment":  {root: "/room/", pattern: "/a{id}", wantErr: true},
 		"an unclosed brace":        {root: "/room/", pattern: "/{id", wantErr: true},
 		"an invalid name":          {root: "/room/", pattern: "/{1d}", wantErr: true},
+		"an empty name":            {root: "/room/", pattern: "/{}", wantErr: true},
+		"a name with a dash":       {root: "/room/", pattern: "/{a-b}", wantErr: true},
+		"a non-ASCII name":         {root: "/room/", pattern: "/{ユーザー}", want: "/room/{ユーザー}"},
+		"a name with a digit":      {root: "/room/", pattern: "/{_id2}", want: "/room/{_id2}"},
 		"a rest wildcard":          {root: "/room/", pattern: "/live/{rest...}", wantErr: true},
 		"an anchor":                {root: "/room/", pattern: "/live/{$}", wantErr: true},
 	}
@@ -152,4 +157,64 @@ func manyPatterns(n int) []string {
 		patterns[i] = fmt.Sprintf("/broadcast-%d", i)
 	}
 	return patterns
+}
+
+// FuzzGrantPattern_Match checks GrantPattern against PathPattern, which reads
+// the same "{name}" segments: a grant pattern p covers what PathPattern p and
+// p + "/" match together, a route and every path beneath it, and one ending in
+// "/" what PathPattern p matches. A path it matches also intersects every
+// prefix leading to it, so a listing never hides a route it grants.
+func FuzzGrantPattern_Match(f *testing.F) {
+	for _, seed := range [][2]string{
+		{"/alice", "/alice"}, {"/alice", "/alice/hd"}, {"/alice", "/alicex"},
+		{"/alice/", "/alice"}, {"/alice/", "/alice/hd"},
+		{"/{user}/audio", "/a/audio"}, {"/{user}/audio", "/a/audio/hd"}, {"/{user}/audio", "//audio"},
+		{"/room/{id}/", "/room/1"}, {"/room/{id}/", "/room/1/x"}, {"/", "/x/y"},
+		{"/a//b", "/a//b/c"}, {"/a*", "/a*"}, {"/{x}", "/"},
+	} {
+		f.Add(seed[0], seed[1])
+	}
+
+	f.Fuzz(func(t *testing.T, pattern, path string) {
+		g, err := ParseGrantPattern("/", pattern)
+		if err != nil {
+			return
+		}
+		route, err := ParsePathPattern(pattern)
+		if err != nil {
+			return
+		}
+		want := route.Match(BroadcastPath(path))
+		if !strings.HasSuffix(pattern, "/") {
+			beneath, err := ParsePathPattern(pattern + "/")
+			if err != nil {
+				return
+			}
+			want = want || beneath.Match(BroadcastPath(path))
+		}
+
+		got := g.Match(BroadcastPath(path))
+
+		if got != want {
+			t.Fatalf("GrantPattern %q Match(%q) = %v, PathPattern says %v", pattern, path, got, want)
+		}
+		if !got {
+			return
+		}
+		for i := range len(path) {
+			if path[i] == '/' && !g.intersectsPrefix(path[:i+1]) {
+				t.Fatalf("GrantPattern %q matches %q but not prefix %q", pattern, path, path[:i+1])
+			}
+		}
+		if !g.intersectsPrefix(path + "/") {
+			t.Fatalf("GrantPattern %q matches %q but not prefix %q", pattern, path, path+"/")
+		}
+	})
+}
+
+func TestGrantPattern_intersectsPrefix_ZeroValue(t *testing.T) {
+	var p GrantPattern
+
+	assert.False(t, p.intersectsPrefix("/"))
+	assert.False(t, p.intersectsPrefix("/room/"))
 }

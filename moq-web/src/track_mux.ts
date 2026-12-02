@@ -144,26 +144,24 @@ export class TrackMux {
 	 * not implement {@link TrackInfoProvider} are served with defaults.
 	 */
 	trackInfo(path: BroadcastPath, name: string): Info | undefined {
-		// Route through TrackMuxes nested as handlers, as serveTrack does.
-		// deno-lint-ignore no-this-alias
-		let mux: TrackMux = this;
-		for (let depth = 0; depth < MAX_ROUTE_DEPTH; depth++) {
-			const announced = mux.#handlers.get(path);
-			if (!announced) {
-				return undefined;
-			}
-			if (announced.handler instanceof TrackMux) {
-				mux = announced.handler;
-				continue;
-			}
-			const provider = announced.handler as Partial<TrackInfoProvider>;
-			if (typeof provider.trackInfo === "function") {
-				return provider.trackInfo(path, name);
-			}
-			// Handler exists but declares no explicit properties: serve defaults.
-			return { priority: 0, maxAge: 0, timescale: DEFAULT_TIMESCALE };
+		return this.#trackInfo(path, name, 0);
+	}
+
+	/** trackInfo at `depth` TrackMuxes in, bounded as serveTrack is. */
+	#trackInfo(path: BroadcastPath, name: string, depth: number): Info | undefined {
+		const announced = depth < MAX_ROUTE_DEPTH ? this.#handlers.get(path) : undefined;
+		if (!announced) {
+			return undefined;
 		}
-		return undefined;
+		const handler = announced.handler;
+		if (handler instanceof TrackMux) {
+			return handler.#trackInfo(path, name, depth + 1);
+		}
+		if (isTrackInfoProvider(handler)) {
+			return handler.trackInfo(path, name);
+		}
+		// Handler exists but declares no explicit properties: serve defaults.
+		return { priority: 0, maxAge: 0, timescale: DEFAULT_TIMESCALE };
 	}
 
 	/**
@@ -285,6 +283,11 @@ export interface TrackInfoProvider {
 	 * `path`, or `undefined` when the track does not exist.
 	 */
 	trackInfo(path: BroadcastPath, name: string): Info | undefined;
+}
+
+/** Reports whether `handler` also answers TRACK_INFO. */
+function isTrackInfoProvider(handler: TrackHandler): handler is TrackHandler & TrackInfoProvider {
+	return "trackInfo" in handler && typeof handler.trackInfo === "function";
 }
 
 /**

@@ -455,3 +455,22 @@ func (f *fakeQUICStream) LastPriority() (urgency int8, incremental bool, ok bool
 	defer f.mu.Unlock()
 	return f.priorityUrgency, f.priorityIncremental, f.prioritySet
 }
+
+// fakeBlockingWriter blocks every Write until release is closed, modelling a
+// peer that stopped reading; it signals blocked on its first Write.
+// low-level utility: it backs fakeQUICStream.writeTo, an io.Writer seam.
+type fakeBlockingWriter struct {
+	blocked chan<- struct{}
+	release <-chan struct{}
+}
+
+var _ io.Writer = fakeBlockingWriter{}
+
+func (w fakeBlockingWriter) Write(p []byte) (int, error) {
+	select {
+	case w.blocked <- struct{}{}:
+	default:
+	}
+	<-w.release
+	return len(p), nil
+}

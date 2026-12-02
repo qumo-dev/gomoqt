@@ -43,7 +43,9 @@ func newAnnouncementWriter(stream transport.Stream, prefix prefix, localHopID ui
 // rescope applies a change of the scope on a goroutine of the writer's own,
 // so the session's rescope loop never waits on the peer reading this stream.
 // Changes that arrive while one is applied are applied together once it
-// returns.
+// returns. The goroutine ends once no change is pending; one blocked writing
+// to a stalled peer ends when the stream does, which the session's end
+// resets.
 func (aw *AnnouncementWriter) rescope() {
 	aw.rescopeMu.Lock()
 	defer aw.rescopeMu.Unlock()
