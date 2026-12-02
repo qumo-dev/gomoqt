@@ -127,8 +127,8 @@ func (a *groupAges) observe(w *GroupWriter, ts time.Duration) {
 	}
 }
 
-// expired reports whether a group whose reach is reach is older than maxAge
-// milliseconds, relative to the newest frame. Caller MUST hold a.mu.
+// expired reports whether a group whose reach is reach is at least maxAge
+// behind the newest frame. Caller MUST hold a.mu.
 func (a *groupAges) expired(reach, maxAge time.Duration) bool {
 	if a.newest < reach {
 		// Timestamps went backwards; nothing proves the group is behind.

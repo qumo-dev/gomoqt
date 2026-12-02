@@ -644,17 +644,18 @@ func (sess *Session) subscribe(ctx context.Context, path BroadcastPath, name Tra
 	// A missing group is waited for a few round trips beyond the minimum
 	// after the publisher closes the stream: enough for a loss recovery.
 	track.endGrace = func() time.Duration { return subscribeEndGrace + subscribeEndGraceRTTs*sess.Stats().RTT }
-	// Registered before the response is read, because a group stream can
-	// arrive before SUBSCRIBE_OK. Every failure below closes the reader, which
-	// unregisters it and cancels any group stream it already queued.
-	// Asked for at the same time as the subscription, so that it adds no round
-	// trip. It answers for this track alone: a redirect asks again.
+	// TRACK_INFO is asked for at the same time as the subscription, so that it
+	// adds no round trip. It answers for this track alone: a redirect asks
+	// again.
 	info := sess.requestInfo(path, name)
 	track.info = info
 	track.onCloseFunc = func() {
 		info.cancel()
 		sess.removeTrackReader(id)
 	}
+	// Registered before the response is read, because a group stream can
+	// arrive before SUBSCRIBE_OK. Every failure below closes the reader, which
+	// unregisters it and cancels any group stream it already queued.
 	sess.addTrackReader(id, track)
 	subscribed := false
 	defer func() {
