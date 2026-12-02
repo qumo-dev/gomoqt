@@ -378,22 +378,6 @@ func TestAnnouncementWriter_AdmitsCoveringRoutesForNarrowSubscribe(t *testing.T)
 	})
 }
 
-// blockingWriter blocks every Write until release is closed, modelling a peer
-// that stopped reading. It signals blocked on its first Write.
-type blockingWriter struct {
-	blocked chan<- struct{}
-	release <-chan struct{}
-}
-
-func (w blockingWriter) Write(p []byte) (int, error) {
-	select {
-	case w.blocked <- struct{}{}:
-	default:
-	}
-	<-w.release
-	return len(p), nil
-}
-
 func TestAnnouncementWriter_rescope_DoesNotWaitOnAStalledPeer(t *testing.T) {
 	scope := newAuthScope(func() {})
 	writer := &AuthWriter{scope: scope}
@@ -407,7 +391,7 @@ func TestAnnouncementWriter_rescope_DoesNotWaitOnAStalledPeer(t *testing.T) {
 	blocked := make(chan struct{}, 1)
 	release := make(chan struct{})
 	stream.mu.Lock()
-	stream.writeTo = blockingWriter{blocked: blocked, release: release}
+	stream.writeTo = fakeBlockingWriter{blocked: blocked, release: release}
 	stream.mu.Unlock()
 
 	// Widening reveals bob, whose ANNOUNCE_START blocks on the peer.

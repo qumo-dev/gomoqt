@@ -306,7 +306,7 @@ func (mux *TrackMux) Announce(announcement *Announcement, handler TrackHandler) 
 	}
 	nodes = append(nodes, current)
 	// root is never pruned.
-	_ = current.addAnnouncement(announcement)
+	current.addAnnouncement(announcement)
 walk:
 	for _, seg := range prefixSegments {
 		for {
@@ -549,7 +549,8 @@ func (mux *TrackMux) serveAnnouncements(aw *AnnouncementWriter) {
 		}
 
 		// Channel to receive announcements
-		ch = make(chan *Announcement, 8) // TODO: configurable buffer size
+		// A subscription more than 8 announcements behind is dropped (see notify).
+		ch = make(chan *Announcement, 8)
 		if leafNode.subscriptions == nil {
 			leafNode.subscriptions = make(map[*AnnouncementWriter](chan *Announcement))
 		}

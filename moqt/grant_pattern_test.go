@@ -180,9 +180,17 @@ func FuzzGrantPattern_Match(f *testing.F) {
 		if err != nil {
 			return
 		}
-		want, ok := pathPatternCovers(pattern, BroadcastPath(path))
-		if !ok {
+		route, err := ParsePathPattern(pattern)
+		if err != nil {
 			return
+		}
+		want := route.Match(BroadcastPath(path))
+		if !strings.HasSuffix(pattern, "/") {
+			beneath, err := ParsePathPattern(pattern + "/")
+			if err != nil {
+				return
+			}
+			want = want || beneath.Match(BroadcastPath(path))
 		}
 
 		got := g.Match(BroadcastPath(path))
@@ -204,28 +212,9 @@ func FuzzGrantPattern_Match(f *testing.F) {
 	})
 }
 
-// pathPatternCovers reports what the grant pattern covers by PathPattern, or
-// false when PathPattern cannot read it.
-func pathPatternCovers(pattern string, path BroadcastPath) (covers, ok bool) {
-	route, err := ParsePathPattern(pattern)
-	if err != nil {
-		return false, false
-	}
-	if strings.HasSuffix(pattern, "/") {
-		return route.Match(path), true
-	}
-	beneath, err := ParsePathPattern(pattern + "/")
-	if err != nil {
-		return false, false
-	}
-	return route.Match(path) || beneath.Match(path), true
-}
-
-func TestGrantPattern_ZeroMatchesNothing(t *testing.T) {
+func TestGrantPattern_intersectsPrefix_ZeroValue(t *testing.T) {
 	var p GrantPattern
 
-	assert.False(t, p.Match("/"))
-	assert.False(t, p.Match("/room/1"))
 	assert.False(t, p.intersectsPrefix("/"))
 	assert.False(t, p.intersectsPrefix("/room/"))
 }

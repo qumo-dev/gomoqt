@@ -5,7 +5,6 @@ import (
 	"context"
 	"reflect"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -430,26 +429,8 @@ func TestSession_handleTrackStream_PatternWithoutProviderIsNotFound(t *testing.T
 	)
 }
 
-// pathInfoProvider is a TrackInfoProvider for many broadcasts: it reports
-// the info stored for each path and records the paths it was asked about.
-type pathInfoProvider struct {
-	mu    sync.Mutex
-	info  map[BroadcastPath]PublishInfo
-	asked []BroadcastPath
-}
-
-func (p *pathInfoProvider) ServeTrack(*TrackWriter) {}
-
-func (p *pathInfoProvider) TrackInfo(path BroadcastPath, _ TrackName) (PublishInfo, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.asked = append(p.asked, path)
-	info, ok := p.info[path]
-	return info, ok
-}
-
 func TestSession_handleTrackStream_PatternProviderGetsThePath(t *testing.T) {
-	provider := &pathInfoProvider{info: map[BroadcastPath]PublishInfo{
+	provider := &fakePathInfoProvider{info: map[BroadcastPath]PublishInfo{
 		"/live/alice": {Priority: 1, Timescale: 90_000},
 		"/live/bob":   {Priority: 2, Timescale: 48_000},
 	}}
@@ -493,7 +474,7 @@ func TestSession_handleTrackStream_PatternProviderGetsThePath(t *testing.T) {
 func TestHandlerTrackInfo_UsesTheResolvedHandler(t *testing.T) {
 	// SUBSCRIBE takes its Max Age timescale from the handler it resolved for
 	// the Hop ID check, which for a pattern comes with no Announcement.
-	provider := &pathInfoProvider{info: map[BroadcastPath]PublishInfo{"/live/alice": {Timescale: 90_000}}}
+	provider := &fakePathInfoProvider{info: map[BroadcastPath]PublishInfo{"/live/alice": {Timescale: 90_000}}}
 	mux := NewTrackMux(0)
 	mux.Handle(t.Context(), "/live/{user}", provider)
 
@@ -509,13 +490,13 @@ func TestHandlerTrackInfo_UsesTheResolvedHandler(t *testing.T) {
 
 // muxChain returns the first of n TrackMuxes, each handing every one-segment
 // path to the next, the last to last.
-func muxChain(t *testing.T, n int, last TrackHandler) *TrackMux {
-	t.Helper()
+func muxChain(tb testing.TB, n int, last TrackHandler) *TrackMux {
+	tb.Helper()
 	next := last
 	var first *TrackMux
 	for range n {
 		m := NewTrackMux(0)
-		m.Handle(t.Context(), "/{p}", next)
+		m.Handle(tb.Context(), "/{p}", next)
 		next, first = m, m
 	}
 	return first
@@ -532,10 +513,8 @@ func TestTrackMux_RouteDepthBoundary(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			provider := &pathInfoProvider{info: map[BroadcastPath]PublishInfo{"/a": {Priority: 7}}}
-			served := false
-			last := trackInfoHandler{serve: func(*TrackWriter) { served = true }, info: provider}
-			first := muxChain(t, tt.muxes, last)
+			provider := &fakePathInfoProvider{info: map[BroadcastPath]PublishInfo{"/a": {Priority: 7}}}
+			first := muxChain(t, tt.muxes, provider)
 			stream := &fakeQUICStream{}
 			tw := newTrackWriter("/a", "video", newReceiveSubscribeStream(SubscribeID(1), stream, &SubscribeConfig{}),
 				func(context.Context) (transport.SendStream, error) { return &fakeQUICSendStream{}, nil }, func() {})
@@ -543,7 +522,7 @@ func TestTrackMux_RouteDepthBoundary(t *testing.T) {
 			first.serveTrack(tw)
 			_, found := first.trackInfo("/a", "video")
 
-			assert.Equal(t, tt.wantServe, served)
+			assert.Equal(t, tt.wantServe, provider.wasServed())
 			assert.Equal(t, tt.wantServe, found, "TRACK_INFO reaches as far as serving does")
 			assert.Zero(t, tw.routeDepth, "the depth is restored once routing returns")
 			if !tt.wantServe {
@@ -553,18 +532,6 @@ func TestTrackMux_RouteDepthBoundary(t *testing.T) {
 			}
 		})
 	}
-}
-
-// trackInfoHandler serves with serve and describes tracks with info.
-type trackInfoHandler struct {
-	serve TrackHandlerFunc
-	info  TrackInfoProvider
-}
-
-func (h trackInfoHandler) ServeTrack(tw *TrackWriter) { h.serve(tw) }
-
-func (h trackInfoHandler) TrackInfo(path BroadcastPath, name TrackName) (PublishInfo, bool) {
-	return h.info.TrackInfo(path, name)
 }
 
 func TestTrackMux_ServeTrack_RoutesTheSameTrackAgainAfterReturning(t *testing.T) {
