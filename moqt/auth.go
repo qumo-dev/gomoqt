@@ -33,34 +33,35 @@ var (
 	// has ended: refused, withdrawn by the presenter, or its handler returned.
 	ErrAuthEnded = errors.New("moqt: auth ended")
 
-	// ErrInvalidGrant is a grant AuthWriter.Grant does not take for a reason
-	// other than its root or patterns: a negative MaxAge, or one too large
-	// for one AUTH_OK.
+	// ErrInvalidGrant is returned when a Grant is not valid: a Root that is not
+	// a prefix without braces, a pattern not beginning with "/" or with a brace
+	// outside a whole "{name}" segment, a "{name...}" or "{$}" segment,
+	// patterns without a Root, a negative MaxAge, or a Grant too large for one
+	// AUTH_OK. Received on an Auth Stream, a malformed Root or pattern is a
+	// protocol violation.
 	ErrInvalidGrant = errors.New("moqt: invalid grant")
 )
 
 // Grant is what an acceptor allows for one token: a root, the directory of
-// broadcast paths it applies to, and beneath it the paths the presenter may
+// broadcast paths it applies to, and beneath it the routes the presenter may
 // publish to the acceptor and subscribe to from it.
 //
 // Root is a prefix of broadcast paths relative to the session, such as
-// "/room/1/". The presenter may request announcements for a prefix only when
-// the prefix lies within the root of a grant in force, as a directory is
-// listed only by one who may read it. A grant with an empty Root grants
-// nothing.
+// "/room/1/". A grant with an empty Root grants nothing. The presenter may
+// request announcements for a prefix only when the prefix lies within the
+// Root of a grant in force whose Subscribe patterns intersect it, and receives
+// only announcements for routes its Subscribe grants intersect.
 //
-// Publish and Subscribe are path patterns relative to Root: with Root
-// "/room/1/", "/alice" is "/room/1/alice". A pattern matches broadcast paths
-// the way an http.ServeMux pattern matches URL paths, and the way
-// Session.AcceptAnnounce reads paths and prefixes: "/alice" matches that path
-// alone, a pattern ending in "/" matches every path beneath it, and "/"
-// matches every path beneath the root. A segment may be a wildcard. "{name}"
-// matches any one non-empty segment, so "/{user}/audio" matches
-// "/alice/audio". "{name...}" as the last segment
-// matches the rest of the path, even an empty rest, and "{$}" as the last
-// segment matches only the "/" before it. A name is letters, digits and "_",
-// not starting with a digit, as in net/http, and unique within a pattern. An
-// empty segment, as in "/room//x", is a literal one.
+// Publish and Subscribe are route patterns relative to Root: with Root
+// "/room/1/", "/alice" covers "/room/1/alice" and every path beneath it (as a
+// moq-lite-06 route), "/alice/" covers every path beneath "/room/1/alice/",
+// and "/" covers every path beneath the root. A whole segment may be a
+// wildcard written "{name}" as in a PathPattern, matching any one non-empty
+// segment, so "/{user}/audio" covers "/room/1/a/audio" and every path beneath
+// it. The name only documents the segment. A grant has no "{name...}" or
+// "{$}": a trailing "/" covers a subtree, and a route always covers the paths
+// beneath it. A "*" is a literal character. An empty segment, as in "/room//x", is a literal
+// one.
 type Grant struct {
 	// Root is the directory the grant applies to, ending in "/".
 	Root string
@@ -111,21 +112,18 @@ func grantFromMessage(m message.AuthOkMessage) (Grant, error) {
 // caller may reuse its slices.
 type scopeGrant struct {
 	root               prefix
-	publish, subscribe []PathPattern
+	publish, subscribe []GrantPattern
 }
 
 // sameScope reports whether g and h allow the same, whatever their max age.
 func (g scopeGrant) sameScope(h scopeGrant) bool {
-	same := func(p, q PathPattern) bool { return p.raw == q.raw }
+	same := func(p, q GrantPattern) bool { return p.raw == q.raw }
 	return g.root == h.root &&
 		slices.EqualFunc(g.publish, h.publish, same) && slices.EqualFunc(g.subscribe, h.subscribe, same)
 }
 
-// Validate reports whether g is a grant AuthWriter.Grant takes: a root that is
-// a prefix, or empty with no patterns, patterns that parse beneath it, a
-// MaxAge that is not negative, and a size that fits one AUTH_OK. An error
-// wraps ErrInvalidPathPattern for the root or a pattern, and ErrInvalidGrant
-// otherwise.
+// Validate reports whether g is a valid Grant for AuthWriter.Grant, including
+// its size for one AUTH_OK. Every failure wraps ErrInvalidGrant.
 func (g Grant) Validate() error {
 	_, _, err := g.check()
 	return err
@@ -153,34 +151,34 @@ func (g Grant) check() (scopeGrant, message.AuthOkMessage, error) {
 	return sg, m, nil
 }
 
-// parseGrant parses g, reporting ErrInvalidPathPattern for a root that is not
-// a prefix, or a pattern that is not one.
+// parseGrant parses g, reporting ErrInvalidGrant for a root or pattern that
+// does not follow Grant's syntax.
 func parseGrant(g Grant) (scopeGrant, error) {
 	if g.Root == "" {
 		if len(g.Publish) > 0 || len(g.Subscribe) > 0 {
-			return scopeGrant{}, fmt.Errorf("%w: patterns without a root", ErrInvalidPathPattern)
+			return scopeGrant{}, fmt.Errorf("%w: patterns without a root", ErrInvalidGrant)
 		}
 		return scopeGrant{}, nil
 	}
 	if !isValidGrantRoot(g.Root) {
-		return scopeGrant{}, fmt.Errorf("%w: root %q", ErrInvalidPathPattern, g.Root)
+		return scopeGrant{}, fmt.Errorf("%w: root %q", ErrInvalidGrant, g.Root)
 	}
-	publish, err := parsePatterns(g.Root, g.Publish)
+	publish, err := parseGrantPatterns(g.Root, g.Publish)
 	if err != nil {
 		return scopeGrant{}, err
 	}
-	subscribe, err := parsePatterns(g.Root, g.Subscribe)
+	subscribe, err := parseGrantPatterns(g.Root, g.Subscribe)
 	if err != nil {
 		return scopeGrant{}, err
 	}
 	return scopeGrant{root: g.Root, publish: publish, subscribe: subscribe}, nil
 }
 
-// parsePatterns parses each of ss joined to root.
-func parsePatterns(root prefix, ss []string) ([]PathPattern, error) {
-	patterns := make([]PathPattern, len(ss))
+// parseGrantPatterns parses each of ss joined to root.
+func parseGrantPatterns(root prefix, ss []string) ([]GrantPattern, error) {
+	patterns := make([]GrantPattern, len(ss))
 	for i, s := range ss {
-		p, err := joinPattern(root, s)
+		p, err := joinGrantPattern(root, s)
 		if err != nil {
 			return nil, err
 		}
@@ -189,9 +187,18 @@ func parsePatterns(root prefix, ss []string) ([]PathPattern, error) {
 	return patterns, nil
 }
 
-func matchAny(patterns []PathPattern, path BroadcastPath) bool {
+func matchAny(patterns []GrantPattern, path BroadcastPath) bool {
 	for _, p := range patterns {
 		if p.Match(path) {
+			return true
+		}
+	}
+	return false
+}
+
+func subscribeIntersects(patterns []GrantPattern, pfx prefix) bool {
+	for _, p := range patterns {
+		if p.intersectsPrefix(pfx) {
 			return true
 		}
 	}
@@ -416,7 +423,8 @@ type authScope struct {
 	watchers   map[scopeWatcher]struct{}
 }
 
-// scopeWatcher re-applies the scope after it changed.
+// scopeWatcher re-applies the scope after it changed. rescope runs on the
+// session's single rescope loop, so it must not block on the peer.
 type scopeWatcher interface {
 	rescope()
 }
@@ -501,10 +509,24 @@ func (s *authScope) wait(ctx context.Context) bool {
 	}
 }
 
-// canList reports whether pfx lies within the root of a grant in force, so
-// the peer may request announcements for it. A nil scope enforces nothing.
+// canList reports whether pfx lies within the root of a grant in force that
+// also allows subscribing beneath pfx, so the peer may request announcements
+// for it. A nil scope enforces nothing.
 func (s *authScope) canList(pfx prefix) bool {
-	return s.anyGrant(func(g scopeGrant) bool { return g.root != "" && strings.HasPrefix(pfx, g.root) })
+	return s.anyGrant(func(g scopeGrant) bool {
+		return g.root != "" && strings.HasPrefix(pfx, g.root) && subscribeIntersects(g.subscribe, pfx)
+	})
+}
+
+// canSubscribeRoute reports whether a grant in force lets the peer subscribe
+// to path or to some path beneath it, so the route is worth advertising. A nil
+// scope enforces nothing.
+func (s *authScope) canSubscribeRoute(path BroadcastPath) bool {
+	pfx := string(path)
+	if !strings.HasSuffix(pfx, "/") {
+		pfx += "/"
+	}
+	return s.anyGrant(func(g scopeGrant) bool { return subscribeIntersects(g.subscribe, pfx) })
 }
 
 // canPublish reports whether a grant in force lets the peer publish path. A
@@ -665,7 +687,7 @@ func decodeViolation(what string, err error) error {
 }
 
 func isProtocolViolation(err error) bool {
-	return errors.Is(err, errAuthViolation) || errors.Is(err, ErrInvalidPathPattern)
+	return errors.Is(err, errAuthViolation) || errors.Is(err, ErrInvalidGrant)
 }
 
 // authStreamCancelled resets the read side of an Auth Stream whose token is
@@ -813,10 +835,11 @@ func (sess *Session) rescopeLoop() {
 }
 
 // rescope applies a change of the peer's scope: it cancels each subscription
-// the scope no longer covers, and each announce stream whose prefix no longer
-// lies within a root, with UNAUTHORIZED, and re-filters the announcements the
-// peer publishes. A fetch being served is one group, judged when requested,
-// and runs to its end.
+// the scope no longer covers with UNAUTHORIZED, closes each announce stream
+// that no Subscribe grant within a root lets it list with UNAUTHORIZED, starts
+// or ends the routes advertised on the others, and re-filters the
+// announcements the peer publishes. A fetch being served is one group, judged
+// when requested, and runs to its end.
 func (sess *Session) rescope() {
 	sess.trackWriterMapLocker.RLock()
 	var revoked []*TrackWriter
