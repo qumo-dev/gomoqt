@@ -27,7 +27,7 @@ func TestPublishInfo_String(t *testing.T) {
 	assert.Contains(t, result, "timescale: 90000")
 }
 
-func TestPublishInfo_TimescaleOrDefault(t *testing.T) {
+func TestDefaultedTimescale(t *testing.T) {
 	tests := map[string]struct {
 		info     PublishInfo
 		expected uint64
