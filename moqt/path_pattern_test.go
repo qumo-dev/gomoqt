@@ -177,3 +177,58 @@ func manyPatterns(n int) []string {
 	}
 	return patterns
 }
+
+func TestPathPattern_match_Values(t *testing.T) {
+	tests := map[string]struct {
+		pattern string
+		path    BroadcastPath
+		want    map[string]string
+	}{
+		"segment":            {pattern: "/room/{id}/host", path: "/room/1/host", want: map[string]string{"id": "1"}},
+		"rest":               {pattern: "/room/{id}/{rest...}", path: "/room/1/alice/cam", want: map[string]string{"id": "1", "rest": "alice/cam"}},
+		"empty rest":         {pattern: "/room/{rest...}", path: "/room/", want: map[string]string{"rest": ""}},
+		"beneath a prefix":   {pattern: "/room/{id}/", path: "/room/1/alice", want: map[string]string{"id": "1"}},
+		"anchor":             {pattern: "/room/{id}/{$}", path: "/room/1/", want: map[string]string{"id": "1"}},
+		"no named wildcard":  {pattern: "/room/{$}", path: "/room/", want: nil},
+		"no wildcard at all": {pattern: "/room/", path: "/room/1", want: nil},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, ok := mustPathPattern(t, tt.pattern).match(tt.path, true)
+
+			require.True(t, ok)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// A path the pattern does not match has no values: match says so itself,
+// rather than leaving them for a caller to read after a separate Match.
+func TestPathPattern_match_NoMatch(t *testing.T) {
+	tests := map[string]struct {
+		pattern string
+		path    BroadcastPath
+	}{
+		"segment mismatch":       {pattern: "/room/{id}/host", path: "/room/1/cam"},
+		"extra trailing segment": {pattern: "/room/{id}", path: "/room/1/extra"},
+		"missing trailing slash": {pattern: "/room/{id}/", path: "/room/1"},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			vals, ok := mustPathPattern(t, tt.pattern).match(tt.path, true)
+
+			assert.False(t, ok)
+			assert.Nil(t, vals)
+		})
+	}
+}
+
+// A caller that does not need the values does not pay for them.
+func TestPathPattern_match_NoValues(t *testing.T) {
+	vals, ok := mustPathPattern(t, "/room/{id}/host").match("/room/1/host", false)
+
+	require.True(t, ok)
+	assert.Nil(t, vals)
+}

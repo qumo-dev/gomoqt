@@ -5,7 +5,10 @@ import (
 )
 
 // BroadcastPath represents a hierarchical path used to identify a group of related tracks.
-// Paths use forward slashes as separators, similar to URL paths (e.g., "live/camera1").
+// Paths start with "/" and use forward slashes as separators, similar to URL
+// paths (e.g., "/live/camera1"). Unlike URL paths, they are never cleaned:
+// ".", ".." and empty segments are literal segments, in routing and in grants
+// alike.
 type BroadcastPath string
 
 // String returns the string representation of the broadcast path.

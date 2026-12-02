@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -86,6 +87,7 @@ type TrackMux struct {
 
 	mu                sync.RWMutex
 	trackHandlerIndex map[BroadcastPath]*announcedTrackHandler
+	patternHandlers   []*patternHandler
 	// routeLens counts the paths in trackHandlerIndex by length.
 	// coveringAnnouncements tries only prefixes of those lengths, so its cost
 	// does not grow with the prefix, which is peer input and may hold
@@ -106,7 +108,7 @@ func (mux *TrackMux) PublishFunc(ctx context.Context, path BroadcastPath, f func
 //
 // The path is announced as a route (moq-lite-06 §5.1.1), but the handler
 // serves only that path: a subscription to a path beneath it is refused with
-// SubscribeErrorCodeNotFound.
+// SubscribeErrorCodeNotFound unless a pattern registered with Handle serves it.
 func (mux *TrackMux) Publish(ctx context.Context, path BroadcastPath, handler TrackHandler) {
 	if ctx == nil {
 		panic("[TrackMux] nil context")
@@ -117,6 +119,126 @@ func (mux *TrackMux) Publish(ctx context.Context, path BroadcastPath, handler Tr
 	}
 	ann, _ := NewAnnouncement(ctx, path)
 	mux.Announce(ann, handler)
+}
+
+// HandleFunc registers f to serve tracks of every broadcast path that pattern
+// matches. It wraps f into a TrackHandlerFunc; see Handle.
+func (mux *TrackMux) HandleFunc(ctx context.Context, pattern string, f func(tw *TrackWriter)) {
+	mux.Handle(ctx, pattern, TrackHandlerFunc(f))
+}
+
+// Handle registers handler to serve tracks of every broadcast path that
+// pattern matches, until ctx is canceled. The pattern is read as a
+// PathPattern, and Handle panics if it is invalid, the way
+// http.ServeMux.Handle does.
+//
+// A pattern announces nothing: it serves subscriptions to paths no handler is
+// published at, such as broadcasts made on demand, including paths beneath a
+// published one. A path published through Publish or Announce is served by
+// its own handler (see TrackHandler). Since a pattern announces nothing, the
+// Hop ID check that keeps an announced route from serving a subscriber on its
+// own path does not apply: a handler that pulls from other relays guards
+// against loops itself. Among the patterns that match a path, the most
+// specific serves it, as in
+// http.ServeMux: the one matching a strict subset of the paths the others
+// match, so the order of registration never decides. Handle panics if pattern
+// conflicts with a registered one, matching the same paths or sharing some
+// with neither more specific, such as "/{a}/host" and "/room/{b}".
+// Registering the same pattern again replaces it, as Publish replaces a path,
+// where http.ServeMux would panic: the tracks the old handler serves end with
+// SubscribeErrorCodeNotFound, as they do when ctx ends. A ctx already ended
+// registers nothing. Unlike http.ServeMux, a TrackMux neither cleans paths nor
+// redirects "/tree" to "/tree/": a path is matched as it is, and one nothing
+// serves is refused with SubscribeErrorCodeNotFound.
+//
+// The handler reads the values the pattern's wildcards matched with
+// TrackWriter.PathValue.
+func (mux *TrackMux) Handle(ctx context.Context, pattern string, handler TrackHandler) {
+	if ctx == nil {
+		panic("[TrackMux] nil context")
+	}
+	if err := validateTrackHandler(handler); err != nil {
+		panic("[TrackMux] " + err.Error())
+	}
+	p, err := ParsePathPattern(pattern)
+	if err != nil {
+		panic("[TrackMux] " + err.Error())
+	}
+	if ctx.Err() != nil {
+		return
+	}
+
+	hctx, end := context.WithCancel(ctx)
+	ph := &patternHandler{ctx: hctx, end: end, pattern: p, handler: handler}
+
+	mux.mu.Lock()
+	var replaced *patternHandler
+	for _, h := range mux.patternHandlers {
+		if h.ctx.Err() != nil {
+			continue
+		}
+		if h.pattern.raw == p.raw {
+			replaced = h
+			continue
+		}
+		if rel := p.compare(h.pattern); rel == relEquivalent || rel == relOverlaps {
+			mux.mu.Unlock()
+			end()
+			panic(fmt.Sprintf("[TrackMux] pattern %q conflicts with pattern %q", pattern, h.pattern.raw))
+		}
+	}
+	handlers := slices.DeleteFunc(mux.patternHandlers, func(h *patternHandler) bool {
+		return h == replaced || h.ctx.Err() != nil
+	})
+	// Kept with each pattern before every pattern more general than it, so the
+	// first that matches a path is the most specific.
+	at := slices.IndexFunc(handlers, func(h *patternHandler) bool {
+		return p.compare(h.pattern) == relMoreSpecific
+	})
+	if at < 0 {
+		at = len(handlers)
+	}
+	mux.patternHandlers = slices.Insert(handlers, at, ph)
+	mux.mu.Unlock()
+
+	if replaced != nil {
+		replaced.end()
+	}
+	context.AfterFunc(hctx, func() {
+		mux.mu.Lock()
+		defer mux.mu.Unlock()
+		mux.patternHandlers = slices.DeleteFunc(mux.patternHandlers, func(h *patternHandler) bool {
+			return h == ph
+		})
+	})
+}
+
+// patternHandler is a handler registered for a path pattern. Its ctx ends
+// when the registration ends, ending the tracks it serves.
+type patternHandler struct {
+	ctx     context.Context
+	end     context.CancelFunc
+	pattern PathPattern
+	handler TrackHandler
+}
+
+// findPatternHandler returns the handler of the most specific pattern that
+// matches path, or nil. It returns what the pattern's wildcards matched only
+// when withValues is set: serving a track needs those, and asking which
+// handler serves a path does not.
+func (mux *TrackMux) findPatternHandler(path BroadcastPath, withValues bool) (*patternHandler, map[string]string) {
+	mux.mu.RLock()
+	defer mux.mu.RUnlock()
+
+	for _, ph := range mux.patternHandlers {
+		if ph.ctx.Err() != nil {
+			continue
+		}
+		if vals, ok := ph.pattern.match(path, withValues); ok {
+			return ph, vals
+		}
+	}
+	return nil, nil
 }
 
 func (mux *TrackMux) registerHandler(ann *Announcement, handler TrackHandler) *announcedTrackHandler {
@@ -238,21 +360,35 @@ walk:
 }
 
 // TrackHandler returns the Announcement and TrackHandler that serve path: the
-// handler published at path itself. A handler serves only the path it is
-// published at, never a path beneath it, although the announcement is a route
-// on the wire. If path is not published, it returns nil and
+// handler published at path itself, or else the handler of the most specific
+// pattern registered with Handle that matches it, returned with a nil
+// Announcement. A published handler serves only its own path, never a path
+// beneath it, although the announcement is a route on the wire. If neither
+// serves path, it returns nil and
 // NotFoundTrackHandler.
 func (mux *TrackMux) TrackHandler(path BroadcastPath) (*Announcement, TrackHandler) {
-	ath := mux.findTrackHandler(path)
-	if ath == nil {
+	ann, handler, ok := mux.handler(path)
+	if !ok {
 		return nil, NotFoundTrackHandler
 	}
-	return ath.Announcement, ath.TrackHandler
+	return ann, handler
+}
+
+// handler returns the handler serving path: its announced handler, with the
+// Announcement, or else the handler of the most specific pattern matching it.
+func (mux *TrackMux) handler(path BroadcastPath) (*Announcement, TrackHandler, bool) {
+	if ath := mux.findTrackHandler(path); ath != nil {
+		return ath.Announcement, ath.TrackHandler, true
+	}
+	if ph, _ := mux.findPatternHandler(path, false); ph != nil {
+		return nil, ph.handler, true
+	}
+	return nil, nil, false
 }
 
 // findTrackHandler returns the handler published at path, or nil when it
 // cannot serve: without an active announcement, without a handler, or a
-// typed-nil handler function.
+// typed-nil handler function or mux.
 func (mux *TrackMux) findTrackHandler(path BroadcastPath) *announcedTrackHandler {
 	mux.mu.RLock()
 	ath := mux.trackHandlerIndex[path]
@@ -264,7 +400,65 @@ func (mux *TrackMux) findTrackHandler(path BroadcastPath) *announcedTrackHandler
 	if hf, ok := ath.TrackHandler.(TrackHandlerFunc); ok && hf == nil {
 		return nil
 	}
+	if m, ok := ath.TrackHandler.(*TrackMux); ok && m == nil {
+		return nil
+	}
 	return ath
+}
+
+var _ TrackHandler = (*TrackMux)(nil)
+
+// ServeTrack routes tw by its BroadcastPath, as an http.ServeMux nested in
+// another handler routes a request: a handler that rewrites tw.BroadcastPath
+// to proxy it hands tw to a TrackMux to route it again. Routing sets what
+// TrackWriter.PathValue returns anew, empty when an announced path serves tw.
+// What the TrackMux announces reaches a peer only when it is the session's
+// own TrackMux. As with an http.Request, a handler hands tw on within its own
+// call: the track ends when the outermost handler returns, and two goroutines
+// must not route the same TrackWriter at once.
+func (mux *TrackMux) ServeTrack(tw *TrackWriter) {
+	mux.serveTrack(tw)
+}
+
+// maxRouteDepth bounds how many TrackMuxes may route one track in turn, so a
+// TrackMux that reaches itself through its handlers ends the track instead
+// of routing it forever.
+const maxRouteDepth = 8
+
+// trackInfo answers TRACK_INFO for path by routing it as serveTrack does: it
+// asks the handler serving path, through any TrackMux nested as a handler, and
+// gives a published handler that does not implement TrackInfoProvider the
+// default properties. A path a pattern serves is described only by a handler
+// that implements it.
+func (mux *TrackMux) trackInfo(path BroadcastPath, name TrackName) (PublishInfo, bool) {
+	ann, handler, ok := mux.handler(path)
+	if !ok {
+		return PublishInfo{}, false
+	}
+	return handlerTrackInfo(ann, handler, path, name)
+}
+
+// handlerTrackInfo is trackInfo for the Announcement and handler a TrackMux
+// resolved path to, so a caller that already resolved it does not again.
+func handlerTrackInfo(ann *Announcement, handler TrackHandler, path BroadcastPath, name TrackName) (PublishInfo, bool) {
+	// The path is announced if any TrackMux on the way publishes it, even
+	// when a nested one serves it through a pattern.
+	announced := ann != nil
+	for range maxRouteDepth {
+		switch h := handler.(type) {
+		case *TrackMux:
+			var ok bool
+			if ann, handler, ok = h.handler(path); !ok {
+				return PublishInfo{}, false
+			}
+			announced = announced || ann != nil
+			continue
+		case TrackInfoProvider:
+			return h.TrackInfo(path, name)
+		}
+		return PublishInfo{}, announced
+	}
+	return PublishInfo{}, false
 }
 
 // serveTrack serves the track at the specified path using the registered handler.
@@ -273,12 +467,36 @@ func (mux *TrackMux) serveTrack(tw *TrackWriter) {
 		return
 	}
 
+	// A TrackMux reached again through its own handlers, directly or through
+	// other TrackMuxes, would route the track forever.
+	if tw.routeDepth >= maxRouteDepth {
+		tw.CloseWithError(SubscribeErrorCodeInternal)
+		return
+	}
+	tw.routeDepth++
+	defer func() { tw.routeDepth-- }()
+
 	path := tw.BroadcastPath
 
-	// Use findTrackHandler for consistent lookup with optimized locking
+	// Routing sets the path values anew, whichever way it goes.
+	tw.pathValues = nil
+
+	// A published path serves first; a pattern serves what none is published at.
 	ath := mux.findTrackHandler(path)
 	if ath == nil {
-		tw.CloseWithError(SubscribeErrorCodeNotFound)
+		ph, vals := mux.findPatternHandler(path, true)
+		if ph == nil {
+			tw.CloseWithError(SubscribeErrorCodeNotFound)
+			return
+		}
+		tw.pathValues = vals
+		// A path whose registration ended is served by nothing: the track
+		// ends as one would be refused now.
+		stop := context.AfterFunc(ph.ctx, func() {
+			tw.CloseWithError(SubscribeErrorCodeNotFound)
+		})
+		defer stop()
+		ph.handler.ServeTrack(tw)
 		return
 	}
 
@@ -586,11 +804,11 @@ type TrackHandler interface {
 // TrackInfoProvider is optionally implemented by TrackHandlers that can
 // answer TRACK_INFO requests with a track's immutable publisher properties.
 // Handlers that do not implement it are served with default properties
-// (zero priority, unordered, no retention, DefaultTimescale).
+// (zero priority, a zero Max Age, DefaultTimescale).
 type TrackInfoProvider interface {
-	// TrackInfo returns the publisher properties for the named track and
-	// whether the track exists.
-	TrackInfo(name TrackName) (PublishInfo, bool)
+	// TrackInfo returns the publisher properties for the named track of the
+	// broadcast at path and whether the track exists.
+	TrackInfo(path BroadcastPath, name TrackName) (PublishInfo, bool)
 }
 
 // NotFound is a default convenience handler function which responds to

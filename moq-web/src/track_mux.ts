@@ -1,11 +1,21 @@
 import type { AnnouncementWriter } from "./announce_stream.ts";
 import { Announcement, routeSuffix } from "./announce_stream.ts";
-import type { BroadcastPath } from "./broadcast_path.ts";
+import { type BroadcastPath, isValidBroadcastPath } from "./broadcast_path.ts";
 import { NotFoundTrackHandler } from "./broadcast.ts";
+import { InvalidBroadcastPathError, SubscribeErrorCode } from "./error.ts";
 
-import type { TrackWriter } from "./track_writer.ts";
+import type { RedirectTarget, TrackWriter } from "./track_writer.ts";
 import type { TrackPrefix } from "./track_prefix.ts";
 import { DEFAULT_TIMESCALE, type Info } from "./info.ts";
+
+/**
+ * How many TrackMuxes may route one track in turn, so a TrackMux that reaches
+ * itself through its handlers ends the track instead of routing it forever.
+ */
+const MAX_ROUTE_DEPTH = 8;
+
+/** The number of TrackMuxes currently routing each track. */
+const routeDepths = new WeakMap<TrackWriter, number>();
 
 type AnnouncedTrackHandler = {
 	announcement: Announcement;
@@ -134,16 +144,26 @@ export class TrackMux {
 	 * not implement {@link TrackInfoProvider} are served with defaults.
 	 */
 	trackInfo(path: BroadcastPath, name: string): Info | undefined {
-		const announced = this.#handlers.get(path);
-		if (!announced) {
-			return undefined;
+		// Route through TrackMuxes nested as handlers, as serveTrack does.
+		// deno-lint-ignore no-this-alias
+		let mux: TrackMux = this;
+		for (let depth = 0; depth < MAX_ROUTE_DEPTH; depth++) {
+			const announced = mux.#handlers.get(path);
+			if (!announced) {
+				return undefined;
+			}
+			if (announced.handler instanceof TrackMux) {
+				mux = announced.handler;
+				continue;
+			}
+			const provider = announced.handler as Partial<TrackInfoProvider>;
+			if (typeof provider.trackInfo === "function") {
+				return provider.trackInfo(path, name);
+			}
+			// Handler exists but declares no explicit properties: serve defaults.
+			return { priority: 0, maxAge: 0, timescale: DEFAULT_TIMESCALE };
 		}
-		const provider = announced.handler as Partial<TrackInfoProvider>;
-		if (typeof provider.trackInfo === "function") {
-			return provider.trackInfo(name);
-		}
-		// Handler exists but declares no explicit properties: serve defaults.
-		return { priority: 0, maxAge: 0, timescale: DEFAULT_TIMESCALE };
+		return undefined;
 	}
 
 	/**
@@ -151,6 +171,22 @@ export class TrackMux {
 	 * If no handler is found, responds with {@link NotFoundTrackHandler}.
 	 */
 	async serveTrack(track: TrackWriter): Promise<void> {
+		// A TrackMux reached again through its own handlers, directly or
+		// through other TrackMuxes, would route the track forever.
+		const depth = routeDepths.get(track) ?? 0;
+		if (depth >= MAX_ROUTE_DEPTH) {
+			await track.closeWithError(SubscribeErrorCode.InternalError);
+			return;
+		}
+		routeDepths.set(track, depth + 1);
+		try {
+			await this.#route(track);
+		} finally {
+			routeDepths.set(track, depth);
+		}
+	}
+
+	async #route(track: TrackWriter): Promise<void> {
 		const path = track.broadcastPath;
 		const announced = this.#handlers.get(path);
 		if (!announced) {
@@ -245,8 +281,36 @@ export interface TrackHandler {
  */
 export interface TrackInfoProvider {
 	/**
-	 * Returns the publisher properties for the named track, or `undefined`
-	 * when the track does not exist.
+	 * Returns the publisher properties for the named track of the broadcast at
+	 * `path`, or `undefined` when the track does not exist.
 	 */
-	trackInfo(name: string): Info | undefined;
+	trackInfo(path: BroadcastPath, name: string): Info | undefined;
+}
+
+/**
+ * Returns a {@link TrackHandler} that answers every subscription it receives
+ * with a redirect to `to`, as Go's `moqt.RedirectHandler` and
+ * `http.RedirectHandler` do. An omitted or empty `trackName` keeps the
+ * subscriber's track name. When {@link TrackWriter.redirect} returns an error
+ * (for example, {@link RedirectNotSupportedError}), the subscription is closed
+ * with {@link SubscribeErrorCode.TrackNotFound}. Throws an
+ * {@link InvalidBroadcastPathError} if `to.broadcastPath` is not a valid
+ * broadcast path, as Go's `moqt.RedirectHandler` panics.
+ */
+export function redirectHandler(to: RedirectTarget): TrackHandler {
+	if (!isValidBroadcastPath(to.broadcastPath)) {
+		throw new InvalidBroadcastPathError(to.broadcastPath);
+	}
+	const target: RedirectTarget = {
+		broadcastPath: to.broadcastPath,
+		...(to.trackName !== undefined ? { trackName: to.trackName } : {}),
+	};
+	return {
+		async serveTrack(trackWriter: TrackWriter): Promise<void> {
+			const err = await trackWriter.redirect(target);
+			if (err !== undefined) {
+				await trackWriter.closeWithError(SubscribeErrorCode.TrackNotFound);
+			}
+		},
+	};
 }

@@ -59,13 +59,13 @@ Deno.test("Broadcast.registerWithInfo/trackInfo", async () => {
 	await b.registerWithInfo("audio", info, nopHandler);
 	await b.register("video", nopHandler);
 
-	assertEquals(b.trackInfo("audio"), info);
-	assertEquals(b.trackInfo("video"), {
+	assertEquals(b.trackInfo("/b", "audio"), info);
+	assertEquals(b.trackInfo("/b", "video"), {
 		priority: 0,
 		maxAge: 0,
 		timescale: 0,
 	});
-	assertEquals(b.trackInfo("missing"), undefined);
+	assertEquals(b.trackInfo("/b", "missing"), undefined);
 });
 
 Deno.test("TrackMux.trackInfo delegates to a Broadcast provider", async () => {
@@ -78,6 +78,27 @@ Deno.test("TrackMux.trackInfo delegates to a Broadcast provider", async () => {
 	assertEquals(mux.trackInfo("/live", "video"), info);
 	assertEquals(mux.trackInfo("/live", "missing"), undefined);
 	assertEquals(mux.trackInfo("/unknown", "video"), undefined);
+});
+
+Deno.test("TrackMux.trackInfo passes the path to a provider and through a nested mux", async () => {
+	const asked: string[] = [];
+	const provider = {
+		serveTrack: nopHandler.serveTrack,
+		trackInfo(path: string, _name: string) {
+			asked.push(path);
+			return { priority: path === "/live/alice" ? 1 : 2, maxAge: 0, timescale: 90000 };
+		},
+	};
+	const inner = new TrackMux();
+	await inner.publish(background().done(), "/live/alice", provider);
+	await inner.publish(background().done(), "/live/bob", provider);
+	const outer = new TrackMux();
+	await outer.publish(background().done(), "/live/alice", inner);
+	await outer.publish(background().done(), "/live/bob", inner);
+
+	assertEquals(outer.trackInfo("/live/alice", "video")?.priority, 1);
+	assertEquals(outer.trackInfo("/live/bob", "video")?.priority, 2);
+	assertEquals(asked, ["/live/alice", "/live/bob"]);
 });
 
 Deno.test("TrackMux.trackInfo serves defaults for a plain handler", async () => {

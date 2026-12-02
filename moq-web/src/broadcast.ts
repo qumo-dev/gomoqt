@@ -1,3 +1,4 @@
+import type { BroadcastPath } from "./broadcast_path.ts";
 import { SubscribeErrorCode } from "./error.ts";
 import type { Info } from "./info.ts";
 import type { TrackHandler, TrackInfoProvider } from "./track_mux.ts";
@@ -47,7 +48,7 @@ export class Broadcast implements TrackHandler, TrackInfoProvider {
 	}
 
 	/** Implements {@link TrackInfoProvider} for registered tracks. */
-	trackInfo(name: string): Info | undefined {
+	trackInfo(_path: BroadcastPath, name: string): Info | undefined {
 		const entry = this.#trackHandlers.get(name);
 		if (!entry) {
 			return undefined;

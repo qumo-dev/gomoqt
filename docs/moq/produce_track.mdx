@@ -218,9 +218,9 @@ func (h *trackHandler) ServeTrack(tw *moqt.TrackWriter) {
 	// Handle track subscription
 }
 
-// TrackInfo returns the publisher properties for the named track and
-// whether the track exists.
-func (h *trackHandler) TrackInfo(name moqt.TrackName) (moqt.PublishInfo, bool) {
+// TrackInfo returns the publisher properties for the named track of the
+// broadcast at path and whether the track exists.
+func (h *trackHandler) TrackInfo(path moqt.BroadcastPath, name moqt.TrackName) (moqt.PublishInfo, bool) {
 	return moqt.PublishInfo{
 		Priority:  128,
 		MaxAge:    2 * time.Second,
@@ -255,7 +255,7 @@ type broadcast struct {
 // TrackInfo implements moqt.TrackInfoProvider. *msf.Broadcast already
 // satisfies moqt.TrackHandler (ServeTrack is promoted), so this is the
 // only method the wrapper needs to add.
-func (b *broadcast) TrackInfo(name moqt.TrackName) (moqt.PublishInfo, bool) {
+func (b *broadcast) TrackInfo(_ moqt.BroadcastPath, name moqt.TrackName) (moqt.PublishInfo, bool) {
 	info, ok := b.info[name]
 	return info, ok
 }

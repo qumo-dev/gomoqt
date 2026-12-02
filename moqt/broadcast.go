@@ -141,7 +141,7 @@ func (b *Broadcast) ServeTrack(tw *TrackWriter) {
 
 // TrackInfo implements TrackInfoProvider by returning the publisher
 // properties registered for the named track.
-func (b *Broadcast) TrackInfo(name TrackName) (PublishInfo, bool) {
+func (b *Broadcast) TrackInfo(_ BroadcastPath, name TrackName) (PublishInfo, bool) {
 	if b == nil || name == "" {
 		return PublishInfo{}, false
 	}
@@ -162,6 +162,9 @@ func validateTrackHandler(handler TrackHandler) error {
 	}
 	if f, ok := handler.(TrackHandlerFunc); ok && f == nil {
 		return fmt.Errorf("moqt: track handler function cannot be nil")
+	}
+	if m, ok := handler.(*TrackMux); ok && m == nil {
+		return fmt.Errorf("moqt: track handler TrackMux cannot be nil")
 	}
 	return nil
 }

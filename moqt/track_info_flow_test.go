@@ -173,4 +173,4 @@ var _ TrackInfoProvider = fakeInfoHandler{}
 
 func (fakeInfoHandler) ServeTrack(*TrackWriter) {}
 
-func (h fakeInfoHandler) TrackInfo(TrackName) (PublishInfo, bool) { return h.info, true }
+func (h fakeInfoHandler) TrackInfo(BroadcastPath, TrackName) (PublishInfo, bool) { return h.info, true }
