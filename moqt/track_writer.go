@@ -71,7 +71,7 @@ func newTrackWriter(
 		onCloseTrackFunc:  onCloseTrackFunc,
 		ctx:               context.WithValue(streamCtx, biStreamTypeCtxKey, message.StreamTypeSubscribe),
 	}
-	track.ages = &groupAges{config: track.TrackConfig}
+	track.ages = &groupAges{config: track.TrackConfig, timescale: DefaultTimescale}
 
 	return track
 }
@@ -102,9 +102,6 @@ type TrackWriter struct {
 
 	// ages expires the groups the subscriber's Max Age leaves behind.
 	ages *groupAges
-
-	// scale is the timescale the track's frames are sent in.
-	scale timescale
 
 	openUniStreamFunc func(context.Context) (transport.SendStream, error)
 
@@ -476,7 +473,6 @@ func (w *TrackWriter) openGroupWithSequence(ctx context.Context, seq GroupSequen
 
 	gw := newGroupWriter(stream, seq, w.groupManager)
 	gw.frameStart, gw.frameEnd = frameStart, frameEnd
-	gw.codec.scale = w.scale
 	if w.ages != nil {
 		gw.ages = w.ages
 		w.ages.add(gw)

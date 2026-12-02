@@ -3,7 +3,6 @@ package moqt
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"iter"
 	"slices"
@@ -91,9 +90,6 @@ type TrackReader struct {
 
 	groupManager *groupReaderManager
 	onCloseFunc  func()
-
-	// info is the track's TRACK_INFO, which its groups' frames need.
-	info *pendingInfo
 
 	ctx context.Context
 }
@@ -198,7 +194,6 @@ func (r *TrackReader) AcceptGroup(ctx context.Context) (*GroupReader, error) {
 			r.queueing = r.queueing[1:]
 
 			group := newGroupReader(next.sequence, next.stream, r.groupManager)
-			group.info = r.info
 
 			r.trackMu.Unlock()
 			return group, nil
@@ -250,29 +245,20 @@ func (r *TrackReader) AcceptGroup(ctx context.Context) (*GroupReader, error) {
 		r.trackMu.Unlock()
 
 		if trackCtx.Err() != nil {
-			return nil, r.endCause()
+			return nil, Cause(trackCtx)
 		}
 
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-trackCtx.Done():
-			return nil, r.endCause()
+			return nil, Cause(trackCtx)
 		case <-queued:
 		case <-endCh:
 		case <-closedCh:
 		case <-graceLeft:
 		}
 	}
-}
-
-// endCause is why the subscription ended: the publisher's answer to TRACK_INFO
-// when that is what ended it.
-func (r *TrackReader) endCause() error {
-	if err := r.info.failure(); err != nil && !errors.Is(err, context.Canceled) {
-		return fmt.Errorf("moqt: no TRACK_INFO for the track: %w", err)
-	}
-	return Cause(r.Context())
 }
 
 func (r *TrackReader) Context() context.Context {
@@ -340,9 +326,6 @@ func (r *TrackReader) CloseWithError(code SubscribeErrorCode) {
 func (r *TrackReader) Update(config *SubscribeConfig) error {
 	if config == nil {
 		return errors.New("subscribe config cannot be nil")
-	}
-	if err := config.validate(); err != nil {
-		return err
 	}
 
 	return r.sendSubscribeStream.updateSubscribe(config)

@@ -90,8 +90,6 @@ To read frames from a group, use `GroupReader.ReadFrame` method. Each call decod
     }
 ```
 
-`frame.Timestamp` is a `time.Duration` from an origin the publisher chose. Reading it needs the track's TRACK_INFO, which `Session.Subscribe` asks for along with the subscription: the first `ReadFrame` waits for the answer, and the subscription ends if the publisher refuses it.
-
 ### Iterate Frames
 
 Instead of a loop with `ReadFrame`, you can use `GroupReader.Frames` to get a lazy iterator. Reuse a buffer to minimize allocations; the iterator populates it on each yield.

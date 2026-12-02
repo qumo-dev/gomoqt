@@ -6,7 +6,6 @@ import (
 	"io"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
 	"github.com/qumo-dev/gomoqt/transport"
@@ -121,7 +120,7 @@ func TestSendSubscribeStream_UpdateSubscribe_EncodesWireFormat(t *testing.T) {
 
 	newConfig := &SubscribeConfig{
 		Priority:   TrackPriority(7),
-		MaxAge:     42 * time.Millisecond,
+		MaxAge:     42,
 		StartGroup: GroupSequence(10),
 		EndGroup:   GroupSequence(20),
 	}
