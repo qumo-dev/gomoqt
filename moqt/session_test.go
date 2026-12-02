@@ -25,6 +25,10 @@ import (
 func newTestSession(conn StreamConn) *Session {
 	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
 	markPeerSetupReceived(sess, message.ProbeLevelReport)
+	// The fake connection's streams are the test's own: none answers TRACK.
+	sess.askInfo = func(context.Context, BroadcastPath, TrackName) (*PublishInfo, error) {
+		return &PublishInfo{}, nil
+	}
 	return sess
 }
 
@@ -261,7 +265,7 @@ func TestSession_Subscribe(t *testing.T) {
 			name: TrackName("video"),
 			config: &SubscribeConfig{
 				Priority:   TrackPriority(1),
-				MaxAge:     250,
+				MaxAge:     250 * time.Millisecond,
 				StartGroup: 4,
 				EndGroup:   9,
 			},
@@ -1320,7 +1324,7 @@ func TestSession_ProcessBiStream_Subscribe(t *testing.T) {
 
 	gotConfig := track.TrackConfig()
 	assert.Equal(t, TrackPriority(7), gotConfig.Priority)
-	assert.Equal(t, uint64(500), gotConfig.MaxAge)
+	assert.Equal(t, 500*time.Millisecond, gotConfig.MaxAge)
 	assert.Equal(t, GroupSequence(4), gotConfig.StartGroup)
 	assert.Equal(t, GroupSequence(9), gotConfig.EndGroup)
 
@@ -3219,7 +3223,7 @@ func TestSession_HandleSubscribeStream_ServesPartialGroup(t *testing.T) {
 			}
 			for i := uint64(0); i < 4; i++ {
 				f := NewFrame(0)
-				f.Timestamp = uint64(seq)*100 + i
+				f.Timestamp = time.Duration(uint64(seq)*100+i) * time.Microsecond
 				assert.NoError(t, gw.WriteFrame(f))
 			}
 			assert.NoError(t, gw.Close())
@@ -3253,12 +3257,11 @@ func TestSession_HandleSubscribeStream_ServesPartialGroup(t *testing.T) {
 		var gm message.GroupMessage
 		require.NoError(t, gm.Decode(r))
 		g := group{seq: gm.GroupSequence, frameStart: gm.FrameStart}
-		prev := uint64(0)
+		var codec frameCodec
 		for r.Len() > 0 {
 			f := NewFrame(0)
-			require.NoError(t, f.decode(r, prev))
-			prev = f.Timestamp
-			g.timestamps = append(g.timestamps, f.Timestamp)
+			require.NoError(t, codec.decode(r, f))
+			g.timestamps = append(g.timestamps, uint64(f.Timestamp.Microseconds()))
 		}
 		got = append(got, g)
 	}
@@ -3357,7 +3360,7 @@ func TestSession_HandleFetchStream_ServesFrameRange(t *testing.T) {
 	session.fetchHandler = FetchHandlerFunc(func(w *GroupWriter, r *FetchRequest) {
 		for ts := uint64(0); ts < 6; ts++ {
 			f := NewFrame(0)
-			f.Timestamp = ts
+			f.Timestamp = time.Duration(ts) * time.Microsecond
 			if err := w.WriteFrame(f); err != nil {
 				t.Error(err)
 			}
@@ -3376,12 +3379,11 @@ func TestSession_HandleFetchStream_ServesFrameRange(t *testing.T) {
 
 	r := bytes.NewReader(stream.Written())
 	var got []uint64
-	prev := uint64(0)
+	var codec frameCodec
 	for r.Len() > 0 {
 		f := NewFrame(0)
-		require.NoError(t, f.decode(r, prev))
-		prev = f.Timestamp
-		got = append(got, f.Timestamp)
+		require.NoError(t, codec.decode(r, f))
+		got = append(got, uint64(f.Timestamp.Microseconds()))
 	}
 	assert.Equal(t, []uint64{2, 3}, got, "frames 2 and 3 of the group, the first delta-encoded from 0")
 }

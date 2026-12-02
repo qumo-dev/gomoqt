@@ -3,6 +3,7 @@ package moqt
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // SubscribeConfig holds subscription parameters for a track: the
@@ -20,12 +21,15 @@ import (
 type SubscribeConfig struct {
 	Priority TrackPriority
 
-	// MaxAge is the Subscriber Max Age, in milliseconds: how far behind the
+	// MaxAge is the Subscriber Max Age: how far behind the
 	// newest frame of the latest group a non-latest group may fall before it
 	// is dropped from live delivery. It also picks where the subscription
 	// starts: the oldest group at or above StartGroup still within MaxAge, so
 	// zero starts at the latest group.
-	MaxAge uint64
+	//
+	// The wire carries whole milliseconds: a finer value is truncated, so one
+	// below a millisecond is 0. A negative one is refused.
+	MaxAge time.Duration
 
 	// StartGroup is an absolute floor: no group below it is delivered. Zero
 	// means no floor. A floor above the latest group waits for it.
@@ -45,7 +49,7 @@ type SubscribeConfig struct {
 }
 
 func (sc SubscribeConfig) String() string {
-	return fmt.Sprintf("{ subscriber_priority: %d, max_age_ms: %d, start_group: %d, end_group: %d }",
+	return fmt.Sprintf("{ subscriber_priority: %d, max_age: %s, start_group: %d, end_group: %d }",
 		sc.Priority, sc.MaxAge, sc.StartGroup, sc.EndGroup)
 }
 
@@ -53,9 +57,13 @@ func (sc SubscribeConfig) String() string {
 // Group End, which moq-lite-06 §3.6 makes a protocol violation.
 var errFrameEndWithoutGroupEnd = errors.New("moqt: Frame End requires Group End")
 
-// validate checks a peer's range against the rule of moq-lite-06 §3.6 that a
-// range can break on its own: a Frame End without a Group End.
+// validate checks a config before it is sent, and a peer's range against the
+// rule of moq-lite-06 §3.6 that a range can break on its own: a Frame End
+// without a Group End. A negative MaxAge is refused.
 func (sc SubscribeConfig) validate() error {
+	if sc.MaxAge < 0 {
+		return errNegativeMaxAge
+	}
 	if sc.endFrame != 0 && sc.EndGroup == MinGroupSequence {
 		return errFrameEndWithoutGroupEnd
 	}

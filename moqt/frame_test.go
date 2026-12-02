@@ -144,7 +144,7 @@ func TestFrame_EncodeDecode_RoundTrip(t *testing.T) {
 
 					var buf bytes.Buffer
 					// encode must succeed (fatal for this subtest)
-					require.NoError(t, frame.encode(&buf, 0))
+					require.NoError(t, (&frameCodec{}).encode(&buf, frame))
 
 					// Skip the timestamp delta varint, then ensure the encoded
 					// length equals the payload length
@@ -245,7 +245,7 @@ func TestFrame_EncodeHeaderLayout(t *testing.T) {
 	_, _ = frame.Write([]byte("test"))
 
 	var buf bytes.Buffer
-	err := frame.encode(&buf, 0)
+	err := (&frameCodec{}).encode(&buf, frame)
 	assert.NoError(t, err)
 
 	encoded := buf.Bytes()
@@ -315,7 +315,7 @@ func TestFrame_Encode(t *testing.T) {
 			}
 
 			var buf bytes.Buffer
-			require.NoError(t, frame.encode(&buf, 0))
+			require.NoError(t, (&frameCodec{}).encode(&buf, frame))
 
 			// Build expected bytes: varint(timestamp delta = 0), varint(length),
 			// then payload
@@ -342,7 +342,7 @@ func TestFrame_decode_RejectsOversizedLength(t *testing.T) {
 	lengthPrefix, _ = message.WriteMessageLength(lengthPrefix, 1<<62-1)
 
 	f := NewFrame(0)
-	err := f.decode(bytes.NewReader(lengthPrefix), 0)
+	err := (&frameCodec{}).decode(bytes.NewReader(lengthPrefix), f)
 	assert.ErrorIs(t, err, message.ErrMessageTooLarge)
 }
 
@@ -355,7 +355,7 @@ func TestFrame_decode_GrowsWithArrivingBytes(t *testing.T) {
 	wire = append(wire, "short"...)
 
 	f := NewFrame(0)
-	err := f.decode(bytes.NewReader(wire), 0)
+	err := (&frameCodec{}).decode(bytes.NewReader(wire), f)
 
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.LessOrEqual(t, f.Cap(), frameReadChunk)
@@ -371,7 +371,7 @@ func TestFrame_decode_TruncatedAtChunkBoundary(t *testing.T) {
 	wire = append(wire, make([]byte, frameReadChunk)...)
 
 	f := NewFrame(0)
-	err := f.decode(bytes.NewReader(wire), 0)
+	err := (&frameCodec{}).decode(bytes.NewReader(wire), f)
 
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }
@@ -391,7 +391,7 @@ func TestFrame_decode_LargePayload(t *testing.T) {
 	}
 	for name, f := range tests {
 		t.Run(name, func(t *testing.T) {
-			require.NoError(t, f.decode(bytes.NewReader(wire), 0))
+			require.NoError(t, (&frameCodec{}).decode(bytes.NewReader(wire), f))
 			assert.Equal(t, payload, f.Body())
 		})
 	}
@@ -413,7 +413,7 @@ func TestFrame_decode_ShortReads(t *testing.T) {
 	for name, src := range tests {
 		t.Run(name, func(t *testing.T) {
 			f := NewFrame(0)
-			require.NoError(t, f.decode(src, 0))
+			require.NoError(t, (&frameCodec{}).decode(src, f))
 			assert.Equal(t, payload, f.Body())
 		})
 	}
@@ -428,7 +428,7 @@ func TestFrame_decode_ReadErrorMidFrame(t *testing.T) {
 	// timestamp delta, before the length.
 	src := iotest.TimeoutReader(iotest.OneByteReader(bytes.NewReader(wire)))
 
-	err := NewFrame(0).decode(src, 0)
+	err := (&frameCodec{}).decode(src, NewFrame(0))
 
 	assert.ErrorIs(t, err, iotest.ErrTimeout)
 }
@@ -459,7 +459,7 @@ func TestFrame_decode_Truncated(t *testing.T) {
 			}
 			for readerName, r := range readers {
 				t.Run(readerName, func(t *testing.T) {
-					err := NewFrame(0).decode(r, 0)
+					err := (&frameCodec{}).decode(r, NewFrame(0))
 
 					assert.ErrorIs(t, err, tt.want)
 				})
@@ -480,7 +480,7 @@ func TestFrame_decode_NegativeTimestamp(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			err := NewFrame(0).decode(bytes.NewReader(tt.wire), tt.prev)
+			err := (&frameCodec{prev: tt.prev}).decode(bytes.NewReader(tt.wire), NewFrame(0))
 
 			assert.ErrorIs(t, err, ErrTimestampOutOfRange)
 		})

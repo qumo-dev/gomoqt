@@ -212,7 +212,7 @@ func (substr *sendSubscribeStream) updateSubscribe(newConfig *SubscribeConfig) e
 	groupStart, groupEnd := subscribeRangeToWire(newConfig)
 	sum := message.SubscribeUpdateMessage{
 		SubscriberPriority: uint8(newConfig.Priority),
-		SubscriberMaxAge:   newConfig.MaxAge,
+		SubscriberMaxAge:   maxAgeToWire(newConfig.MaxAge),
 		GroupStart:         groupStart,
 		GroupEnd:           groupEnd,
 	}

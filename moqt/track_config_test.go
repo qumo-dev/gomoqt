@@ -2,6 +2,7 @@ package moqt
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -58,14 +59,14 @@ func TestTrackConfig_Comparison(t *testing.T) {
 func TestSubscribeConfig_String(t *testing.T) {
 	config := SubscribeConfig{
 		Priority:   128,
-		MaxAge:     250,
+		MaxAge:     250 * time.Millisecond,
 		StartGroup: 5,
 		EndGroup:   10,
 	}
 
 	result := config.String()
 	assert.Contains(t, result, "subscriber_priority: 128")
-	assert.Contains(t, result, "max_age_ms: 250")
+	assert.Contains(t, result, "max_age: 250ms")
 	assert.NotContains(t, result, "ordered")
 	assert.Contains(t, result, "start_group: 5")
 	assert.Contains(t, result, "end_group: 10")

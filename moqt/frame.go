@@ -3,8 +3,8 @@ package moqt
 import (
 	"errors"
 	"io"
-	"math"
 	"sync"
+	"time"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
 )
@@ -38,11 +38,10 @@ const frameReadChunk = 64 * 1024
 // Writing a frame to a group does not change it, so one frame may be written
 // to several groups at once, as long as nothing modifies it meanwhile.
 type Frame struct {
-	// Timestamp is the frame's presentation timestamp, expressed in the
-	// track's Timescale (units per second, carried in TRACK_INFO).
-	// It is encoded on the wire as a zigzag delta from the previous frame
-	// on the same group stream; the first frame is delta-encoded from 0.
-	Timestamp uint64
+	// Timestamp is the frame's presentation timestamp: the time since an origin
+	// the publisher chose, so on its own it is not a point in time. On the wire
+	// it is rounded to the track's Timescale. It must not be negative.
+	Timestamp time.Duration
 
 	body []byte
 }
@@ -97,65 +96,68 @@ func (f *Frame) Cap() int {
 	return cap(f.body)
 }
 
-// encode writes the frame in MOQ format: zigzag timestamp delta relative to
-// prevTimestamp, varint length, then payload. It only reads the frame: the
-// prefix depends on the stream it is written to, and a blocked Write holds on to
-// its buffer, so neither may live in a frame several streams share.
-func (f *Frame) encode(w io.Writer, prevTimestamp uint64) error {
-	// The timestamp delta is zigzag-mapped then varint-encoded, which only
-	// fits a 62-bit value. A delta outside [-2^61, 2^61-1] would overflow the
-	// varint and panic inside WriteVarint. That cannot be produced by a
-	// well-formed local publisher, but a relay re-publishing frames whose
-	// timestamps were reconstructed from a malicious/crafted upstream can
-	// drive the uint64→int64 cast into wraparound. Reject it explicitly
-	// rather than crashing the process on untrusted input.
-	const (
-		maxFrameTimestampDelta = int64(1)<<61 - 1
-		minFrameTimestampDelta = -int64(1) << 61
-	)
-	if f.Timestamp > math.MaxInt64 {
-		// It would wrap to a negative timestamp, which no receiver accepts.
+// frameCodec writes or reads the frames of one group stream, where each
+// timestamp is a zigzag delta from the previous one in the track's units.
+type frameCodec struct {
+	// prev is the previous frame's timestamp in wire units, 0 before the first.
+	prev  uint64
+	scale timescale
+}
+
+// encode writes f in MOQ format: timestamp delta, varint length, then payload.
+// It only reads the frame: the prefix depends on the stream it is written to,
+// and a blocked Write holds on to its buffer, so neither may live in a frame
+// several streams share.
+func (c *frameCodec) encode(w io.Writer, f *Frame) error {
+	ts, ok := c.scale.units(f.Timestamp)
+	if !ok {
 		return ErrTimestampOutOfRange
 	}
-	signed := int64(f.Timestamp) - int64(prevTimestamp)
-	if signed > maxFrameTimestampDelta || signed < minFrameTimestampDelta {
+	// The zigzag-mapped delta must fit the varint's 62 bits, or WriteVarint
+	// panics: a delta outside [-2^61, 2^61-1] is refused.
+	signed := int64(ts) - int64(c.prev)
+	if signed > 1<<61-1 || signed < -1<<61 {
 		return ErrTimestampOutOfRange
 	}
-	delta := message.ZigzagEncode(signed)
 
 	buf := frameWriteBuffers.Get().(*[]byte)
 	defer frameWriteBuffers.Put(buf)
-	b, _ := message.WriteVarint((*buf)[:0], delta)
+	b, _ := message.WriteVarint((*buf)[:0], message.ZigzagEncode(signed))
 	b, _ = message.WriteMessageLength(b, uint64(len(f.body)))
 	n := min(len(f.body), cap(b)-len(b))
 	b = append(b, f.body[:n]...)
 	if _, err := w.Write(b); err != nil {
 		return err
 	}
-	if n == len(f.body) {
-		return nil
+	if n < len(f.body) {
+		if _, err := w.Write(f.body[n:]); err != nil {
+			return err
+		}
 	}
-	_, err := w.Write(f.body[n:])
-	return err
+	c.prev = ts
+	return nil
 }
 
-// decode reads a MOQ frame from the reader, updating the timestamp and payload.
-// prevTimestamp is the previous frame's timestamp on the same stream (0 for the
-// first frame). The payload buffer is reused or reallocated as needed.
+// decode reads a frame from src into f. The payload buffer is reused or
+// reallocated as needed.
 //
 // io.EOF means src ended cleanly before the frame; once its first byte is read,
-// an end of src is a truncated frame, io.ErrUnexpectedEOF. A timestamp the
-// delta would take below zero is ErrTimestampOutOfRange.
-func (f *Frame) decode(src io.Reader, prevTimestamp uint64) error {
+// an end of src is a truncated frame, io.ErrUnexpectedEOF. A timestamp below
+// zero, or past what a time.Duration holds, is ErrTimestampOutOfRange.
+func (c *frameCodec) decode(src io.Reader, f *Frame) error {
 	delta, err := message.ReadMessageLength(src)
 	if err != nil {
 		return err
 	}
-	timestamp := int64(prevTimestamp) + message.ZigzagDecode(delta)
-	if timestamp < 0 {
+	units := int64(c.prev) + message.ZigzagDecode(delta)
+	if units < 0 {
 		return ErrTimestampOutOfRange
 	}
-	f.Timestamp = uint64(timestamp)
+	ts, ok := c.scale.duration(uint64(units))
+	if !ok {
+		return ErrTimestampOutOfRange
+	}
+	f.Timestamp = ts
 
 	num, err := message.ReadMessageLength(src)
 	if err != nil {
@@ -168,6 +170,7 @@ func (f *Frame) decode(src io.Reader, prevTimestamp uint64) error {
 	// If payload length is zero, reset the slice to zero length
 	if num == 0 {
 		f.body = f.body[:0]
+		c.prev = uint64(units)
 		return nil
 	}
 
@@ -199,6 +202,7 @@ func (f *Frame) decode(src io.Reader, prevTimestamp uint64) error {
 		remaining -= n
 	}
 
+	c.prev = uint64(units)
 	return nil
 }
 
