@@ -661,30 +661,17 @@ Deno.test("redirectHandler", async (t) => {
 		assertEquals([msg.broadcastPath, msg.trackName], ["/acme/cam", "hd"]);
 	});
 
-	await t.step("closes with TrackNotFound when redirect fails", async (st) => {
-		const cases: Record<
-			string,
-			{ follows: boolean; to: { broadcastPath: BroadcastPath; trackName?: string } }
-		> = {
-			"peer does not follow redirects": {
-				follows: false,
-				to: { broadcastPath: "/acme/cam" },
-			},
-		};
-		for (const [name, tt] of Object.entries(cases)) {
-			await st.step(name, async () => {
-				const h = redirectHandler(tt.to);
-				let closeErr: unknown;
-				const written = await serve(tt.follows, async (tw) => {
-					await h.serveTrack(tw);
-					closeErr = tw.context.err();
-				});
+	await t.step("closes with TrackNotFound when the peer does not follow redirects", async () => {
+		const h = redirectHandler({ broadcastPath: "/acme/cam" });
+		let closeErr: unknown;
+		const written = await serve(false, async (tw) => {
+			await h.serveTrack(tw);
+			closeErr = tw.context.err();
+		});
 
-				assertEquals(written.length, 0);
-				assertInstanceOf(closeErr, WebTransportStreamError);
-				assertEquals(closeErr.code, SubscribeErrorCode.TrackNotFound);
-			});
-		}
+		assertEquals(written.length, 0);
+		assertInstanceOf(closeErr, WebTransportStreamError);
+		assertEquals(closeErr.code, SubscribeErrorCode.TrackNotFound);
 	});
 
 	await t.step("throws on an invalid target path", () => {

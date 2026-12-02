@@ -63,14 +63,14 @@ func TestTrackMux_Handle_Precedence(t *testing.T) {
 		path     BroadcastPath
 		want     string
 	}{
-		"literal beats wildcard":           {patterns: []string{"/room/{id}/host", "/room/1/host"}, path: "/room/1/host", want: "/room/1/host"},
-		"wildcard beats prefix":            {patterns: []string{"/room/", "/room/{id}"}, path: "/room/1", want: "/room/{id}"},
-		"longer literal beats prefix":      {patterns: []string{"/room/{id}/", "/room/{id}/host"}, path: "/room/1/host", want: "/room/{id}/host"},
-		"root serves what nothing else":    {patterns: []string{"/", "/room/{id}"}, path: "/lobby", want: "/"},
-		"anchor beats prefix":              {patterns: []string{"/room/", "/room/{$}"}, path: "/room/", want: "/room/{$}"},
-		"no matching pattern serves none":  {patterns: []string{"/room/{id}"}, path: "/lobby/1", want: ""},
-		"exact path beats deeper wildcard": {patterns: []string{"/room/{id}/{rest...}", "/room/1"}, path: "/room/1", want: "/room/1"},
-		"order of registration aside":      {patterns: []string{"/room/1/host", "/room/{id}/host"}, path: "/room/1/host", want: "/room/1/host"},
+		"literal beats wildcard":          {patterns: []string{"/room/{id}/host", "/room/1/host"}, path: "/room/1/host", want: "/room/1/host"},
+		"wildcard beats prefix":           {patterns: []string{"/room/", "/room/{id}"}, path: "/room/1", want: "/room/{id}"},
+		"longer literal beats prefix":     {patterns: []string{"/room/{id}/", "/room/{id}/host"}, path: "/room/1/host", want: "/room/{id}/host"},
+		"root serves what nothing else":   {patterns: []string{"/", "/room/{id}"}, path: "/lobby", want: "/"},
+		"anchor beats prefix":             {patterns: []string{"/room/", "/room/{$}"}, path: "/room/", want: "/room/{$}"},
+		"no matching pattern serves none": {patterns: []string{"/room/{id}"}, path: "/lobby/1", want: ""},
+		"a rest wildcard needs the slash": {patterns: []string{"/room/{id}/{rest...}", "/room/1"}, path: "/room/1", want: "/room/1"},
+		"order of registration aside":     {patterns: []string{"/room/1/host", "/room/{id}/host"}, path: "/room/1/host", want: "/room/1/host"},
 	}
 
 	for name, tt := range tests {
@@ -328,16 +328,6 @@ func TestTrackMux_ServeTrack_AnnouncedPathClearsValues(t *testing.T) {
 	assert.Equal(t, "", value)
 }
 
-func TestTrackWriter_PathValue_Announced(t *testing.T) {
-	mux := NewTrackMux(0)
-	value := "unset"
-	mux.PublishFunc(t.Context(), "/room/1", func(tw *TrackWriter) { value = tw.PathValue("id") })
-
-	mux.serveTrack(&TrackWriter{BroadcastPath: "/room/1"})
-
-	assert.Equal(t, "", value)
-}
-
 func TestTrackMux_Handle_RejectsUnusableHandlers(t *testing.T) {
 	mux := NewTrackMux(0)
 	var nilMux *TrackMux
@@ -422,73 +412,22 @@ func TestTrackMux_Handle_CanceledPatternAllowsImmediateConflictAndFallback(t *te
 	assert.Equal(t, "replacement", served)
 }
 
-func TestSession_HandleTrackStream_Pattern(t *testing.T) {
-	tests := map[string]struct {
-		handler   TrackHandler
-		track     string
-		wantReset bool
-		wantInfo  message.TrackInfoMessage
-	}{
-		"non-TrackInfoProvider resets stream": {
-			handler:   TrackHandlerFunc(func(*TrackWriter) {}),
-			track:     "video",
-			wantReset: true,
-		},
-		"TrackInfoProvider returns known track": {
-			handler: func() TrackHandler {
-				b := NewBroadcast()
-				require.NoError(t, b.Register("video", TrackHandlerFunc(func(*TrackWriter) {})))
-				return b
-			}(),
-			track: "video",
-			wantInfo: message.TrackInfoMessage{
-				Timescale: DefaultTimescale,
-			},
-		},
-		"TrackInfoProvider reports unknown track": {
-			handler: func() TrackHandler {
-				b := NewBroadcast()
-				require.NoError(t, b.Register("video", TrackHandlerFunc(func(*TrackWriter) {})))
-				return b
-			}(),
-			track:     "audio",
-			wantReset: true,
-		},
-	}
+func TestSession_handleTrackStream_PatternWithoutProviderIsNotFound(t *testing.T) {
+	mux := NewTrackMux(0)
+	mux.HandleFunc(t.Context(), "/room/{id}", func(*TrackWriter) {})
+	var request bytes.Buffer
+	require.NoError(t, message.TrackMessage{BroadcastPath: "/room/1", TrackName: "video"}.Encode(&request))
+	stream := &fakeQUICStream{reads: []streamResult{{Data: request.Bytes()}}}
+	sess := newSession(&fakeStreamConn{}, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	defer sess.CloseWithError(NoError, "")
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			mux := NewTrackMux(0)
-			mux.Handle(t.Context(), "/room/{id}", tt.handler)
+	sess.handleTrackStream(stream)
 
-			var request bytes.Buffer
-			require.NoError(t, message.TrackMessage{
-				BroadcastPath: "/room/1",
-				TrackName:     tt.track,
-			}.Encode(&request))
-
-			stream := &fakeQUICStream{
-				reads: []streamResult{{Data: request.Bytes()}},
-			}
-			conn := &fakeStreamConn{}
-			sess := newSession(conn, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
-			defer sess.CloseWithError(NoError, "")
-
-			sess.handleTrackStream(stream)
-
-			if tt.wantReset {
-				assert.Equal(t,
-					[]transport.StreamErrorCode{transport.StreamErrorCode(SubscribeErrorCodeNotFound)},
-					stream.CancelWriteCodes(),
-				)
-				return
-			}
-
-			var got message.TrackInfoMessage
-			require.NoError(t, got.Decode(bytes.NewReader(stream.Written())))
-			assert.Equal(t, tt.wantInfo, got)
-		})
-	}
+	assert.Equal(t,
+		[]transport.StreamErrorCode{transport.StreamErrorCode(SubscribeErrorCodeNotFound)},
+		stream.CancelWriteCodes(),
+		"a pattern handler that does not describe its tracks has none to report",
+	)
 }
 
 // pathInfoProvider is a TrackInfoProvider for many broadcasts: it reports
