@@ -34,6 +34,8 @@ Deno.test("readAuthReply - accepts a valid grant", async (t) => {
 		"wildcard": ["/{user}/audio"],
 		"wildcard only": ["/{user}"],
 		"a star is literal": ["/a*"],
+		"a non-ASCII name": ["/{ユーザー}"],
+		"a name with a digit": ["/{_id2}"],
 		"empty segment": ["/a//b"],
 	};
 	for (const [name, patterns] of Object.entries(cases)) {
@@ -64,6 +66,11 @@ Deno.test("readAuthReply - a malformed answer is a violation", async (t) => {
 		"rest wildcard": () =>
 			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/{rest...}"] })),
 		"anchor": () => encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/{$}"] })),
+		"name starting with a digit": () =>
+			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/{1d}"] })),
+		"empty name": () => encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/{}"] })),
+		"name with a dash": () =>
+			encoded(new AuthOkMessage({ root: "/r/", subscribePatterns: ["/{a-b}"] })),
 		// Type OK, a body of 0 bytes: no root length.
 		"truncated AUTH_OK": () => Promise.resolve(new Uint8Array([0, 0])),
 		// Type OK, root "", then a pattern count far past the body.

@@ -700,3 +700,71 @@ func TestReadAuthReply_ErrorLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestSession_Subscribe_WildcardGrant(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mux := NewTrackMux(0)
+	for _, p := range []BroadcastPath{"/room/1/alice/audio", "/room/1/alice/audio/hd", "/room/1/alice/video", "/room/2/alice/audio"} {
+		mux.PublishFunc(ctx, p, authGroupHandler)
+	}
+	// A pattern serves what nothing is published at; the grant still decides.
+	mux.HandleFunc(ctx, "/room/{id}/{user}/mic", authGroupHandler)
+	handler := AuthHandlerFunc(func(w *AuthWriter, r *AuthRequest) {
+		g := Grant{Root: "/room/1/", Subscribe: []string{"/{user}/audio", "/alice/mic"}}
+		if len(r.Token) == 0 {
+			g = Grant{} // the connection's own credential grants nothing
+		}
+		if err := w.Grant(g); err != nil {
+			return
+		}
+		<-r.Context().Done()
+	})
+	addr := startAuthMuxServer(ctx, t, mux, handler, nil)
+	sess := dialAuth(t, ctx, "moqt://"+addr+"/app", nil)
+	cred, err := sess.Auth(ctx, []byte("ticket"))
+	require.NoError(t, err)
+	defer func() { _ = cred.Close() }() // not actionable: the test is over
+
+	tests := map[string]struct {
+		path BroadcastPath
+		want int
+	}{
+		"the wildcard route":              {path: "/room/1/alice/audio", want: -1},
+		"beneath the wildcard route":      {path: "/room/1/alice/audio/hd", want: -1},
+		"another segment after it":        {path: "/room/1/alice/video", want: int(SubscribeErrorCodeUnauthorized)},
+		"the same route outside the root": {path: "/room/2/alice/audio", want: int(SubscribeErrorCodeUnauthorized)},
+		"a granted path a pattern serves": {path: "/room/1/alice/mic", want: -1},
+		"a pattern-served path not granted": {
+			path: "/room/1/bob/mic", want: int(SubscribeErrorCodeUnauthorized),
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, subscribeCode(t, ctx, sess, tt.path))
+		})
+	}
+}
+
+func TestReadAuthReply_MalformedGrantIsAViolation(t *testing.T) {
+	tests := map[string]message.AuthOkMessage{
+		"a wildcard within a segment": {Root: "/room/", SubscribePatterns: []string{"/a{id}"}},
+		"a rest wildcard":             {Root: "/room/", SubscribePatterns: []string{"/{rest...}"}},
+		"an anchor":                   {Root: "/room/", PublishPatterns: []string{"/live/{$}"}},
+		"an unclosed brace":           {Root: "/room/", SubscribePatterns: []string{"/{id"}},
+		"a wildcard in the root":      {Root: "/room/{id}/", SubscribePatterns: []string{"/"}},
+		"patterns without a root":     {SubscribePatterns: []string{"/"}},
+	}
+
+	for name, m := range tests {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			require.NoError(t, m.Encode(&buf))
+
+			_, err := readAuthReply(&buf)
+
+			require.ErrorIs(t, err, ErrInvalidGrant)
+			assert.True(t, isProtocolViolation(err), "a malformed grant from the acceptor ends the session")
+		})
+	}
+}
