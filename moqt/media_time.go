@@ -33,16 +33,7 @@ func NewMediaTime(ts, timescale uint64) MediaTime {
 // A negative d is 0, and a timestamp past the largest uint64 is the largest
 // uint64. A timescale of 0 is DefaultTimescale.
 func MediaTimeOf(d time.Duration, timescale uint64) MediaTime {
-	t := NewMediaTime(0, timescale)
-	if d <= 0 {
-		return t
-	}
-	ts, ok := mulDivRound(uint64(d), t.timescale, uint64(time.Second))
-	if !ok {
-		ts = math.MaxUint64
-	}
-	t.ts = ts
-	return t
+	return NewMediaTime(0, timescale).Add(d)
 }
 
 // Timestamp returns the timestamp, in units of Timescale.
@@ -60,6 +51,41 @@ func (t MediaTime) Duration() time.Duration {
 		return math.MaxInt64
 	}
 	return time.Duration(ns)
+}
+
+// Add returns t moved by d, which is rounded to the nearest unit of t's
+// timescale first. A result below 0 is 0, and one past the largest uint64 is
+// the largest uint64.
+//
+// Each call rounds d on its own, so adding an interval that is not a whole
+// number of units, such as time.Second/30 at 90000, again and again
+// accumulates the rounding: add the total from a fixed base,
+// base.Add(time.Duration(n)*interval), instead.
+func (t MediaTime) Add(d time.Duration) MediaTime {
+	t = t.orDefault()
+	// The magnitude of d, valid for math.MinInt64 too.
+	mag := uint64(d)
+	if d < 0 {
+		mag = -mag
+	}
+	units, ok := mulDivRound(mag, t.timescale, uint64(time.Second))
+	switch {
+	case d >= 0 && (!ok || units > math.MaxUint64-t.ts):
+		t.ts = math.MaxUint64
+	case d >= 0:
+		t.ts += units
+	case !ok || units > t.ts:
+		t.ts = 0
+	default:
+		t.ts -= units
+	}
+	return t
+}
+
+// Sub returns the time from u to t, which may be at different timescales,
+// computed from their Durations and so within a nanosecond.
+func (t MediaTime) Sub(u MediaTime) time.Duration {
+	return t.Duration() - u.Duration()
 }
 
 // In returns t at another timescale, rounded to the nearest unit, as

@@ -236,9 +236,11 @@ func (h *trackHandler) TrackInfo(name moqt.TrackName) (moqt.PublishInfo, bool) {
 	at := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Duration()                // a timestamp as a time.Duration
 	frame.Timestamp = moqt.NewMediaTime(n*1001, 30_000).In(info.Timescale).Timestamp() // frame n at 29.97 fps
 	us := moqt.NewMediaTime(rtpTimestamp, 48_000).In(1_000_000).Timestamp()           // another timescale
+	later := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Add(20 * time.Second)  // 20 s later
+	lag := audio.Sub(video)                                                            // a time.Duration, across timescales
 ```
 
-A zero timescale is `DefaultTimescale`. A subscriber that needs the timescale asks for it with `Session.TrackInfo`.
+`Add` rounds its duration to a unit on each call, so add a total from a fixed base (`base.Add(time.Duration(n) * interval)`) rather than an interval again and again. A zero timescale is `DefaultTimescale`. A subscriber that needs the timescale asks for it with `Session.TrackInfo`.
 
 TRACK_INFO is intentionally out-of-band from the catalog: catalog fields (`msf.Track`) describe *content*, while `PublishInfo` carries *transport scheduling* hints, and the two live in different layers by design — `msf.Track` has no `Priority` field to source it from.
 
