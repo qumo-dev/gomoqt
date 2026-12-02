@@ -569,11 +569,15 @@ func TestAnnouncementReader_PublishGrantCoversRouteSubtree(t *testing.T) {
 		suffix    string
 		wantAdmit bool
 	}{
-		"root grant covers route and beneath":     {publish: []string{"/"}, suffix: "1/alice", wantAdmit: true},
-		"route grant covers itself and beneath":   {publish: []string{"/alice"}, suffix: "1/alice", wantAdmit: true},
-		"wildcard grant covers route and beneath": {publish: []string{"/*/cam"}, suffix: "1/a/cam", wantAdmit: true},
-		"trailing prefix requires child segment":  {publish: []string{"/alice/"}, suffix: "1/alice", wantAdmit: false},
-		"trailing prefix covers beneath":          {publish: []string{"/alice/"}, suffix: "1/alice/hd", wantAdmit: true},
+		"root grant covers a route":              {publish: []string{"/"}, suffix: "1/alice", wantAdmit: true},
+		"root grant covers beneath":              {publish: []string{"/"}, suffix: "1/alice/hd", wantAdmit: true},
+		"route grant covers itself":              {publish: []string{"/alice"}, suffix: "1/alice", wantAdmit: true},
+		"route grant covers beneath":             {publish: []string{"/alice"}, suffix: "1/alice/hd", wantAdmit: true},
+		"route grant skips half a segment":       {publish: []string{"/alice"}, suffix: "1/alicex", wantAdmit: false},
+		"wildcard grant covers a route":          {publish: []string{"/*/cam"}, suffix: "1/a/cam", wantAdmit: true},
+		"wildcard grant covers beneath":          {publish: []string{"/*/cam"}, suffix: "1/a/cam/hd", wantAdmit: true},
+		"trailing prefix requires child segment": {publish: []string{"/alice/"}, suffix: "1/alice", wantAdmit: false},
+		"trailing prefix covers beneath":         {publish: []string{"/alice/"}, suffix: "1/alice/hd", wantAdmit: true},
 	}
 
 	for name, tt := range tests {

@@ -166,7 +166,8 @@ const (
 	BannedPrefixErrorCode          AnnounceErrorCode = AnnounceErrorCode(streamBannedPrefix)
 	AnnounceErrorCodeInvalidPrefix AnnounceErrorCode = AnnounceErrorCode(streamInvalidPrefix)
 	// AnnounceErrorCodeUnauthorized refuses, or ends, announcements for a
-	// prefix outside the root of every grant in force on the session.
+	// prefix no grant in force on the session lets it list: one outside every
+	// root, or that no Subscribe pattern of the grant intersects.
 	AnnounceErrorCodeUnauthorized AnnounceErrorCode = AnnounceErrorCode(streamUnauthorized)
 )
 

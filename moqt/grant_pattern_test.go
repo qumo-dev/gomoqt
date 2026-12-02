@@ -124,6 +124,7 @@ func TestGrant_Validate(t *testing.T) {
 		"patterns without root":    {grant: Grant{Subscribe: []string{"/"}}, wantErr: true},
 		"a root that is no prefix": {grant: Grant{Root: "/room"}, wantErr: true},
 		"a malformed pattern":      {grant: Grant{Root: "/", Publish: []string{"x"}}, wantErr: true},
+		"a malformed wildcard":     {grant: Grant{Root: "/", Subscribe: []string{"/a*"}}, wantErr: true},
 		"a negative max age":       {grant: Grant{MaxAge: -1}, wantErr: true},
 		"a max age":                {grant: Grant{Root: "/", Subscribe: []string{"/"}, MaxAge: time.Minute}},
 		"too large for AUTH_OK":    {grant: Grant{Root: "/", Subscribe: manyPatterns(20000)}, wantErr: true},
@@ -132,16 +133,13 @@ func TestGrant_Validate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			err := tt.grant.Validate()
 
-			assert.Equal(t, tt.wantErr, err != nil, "%v", err)
+			if tt.wantErr {
+				assert.ErrorIs(t, err, ErrInvalidGrant)
+				return
+			}
+			assert.NoError(t, err)
 		})
 	}
-}
-
-func TestGrant_Validate_Errors(t *testing.T) {
-	assert.ErrorIs(t, Grant{Root: "/room"}.Validate(), ErrInvalidGrant, "a root that is no prefix")
-	assert.ErrorIs(t, Grant{Root: "/", Subscribe: []string{"/a*"}}.Validate(), ErrInvalidGrant)
-	assert.ErrorIs(t, Grant{MaxAge: -1}.Validate(), ErrInvalidGrant)
-	assert.ErrorIs(t, Grant{Root: "/", Subscribe: manyPatterns(20000)}.Validate(), ErrInvalidGrant)
 }
 
 // manyPatterns returns n distinct patterns.

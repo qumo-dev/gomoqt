@@ -163,7 +163,7 @@ export const AnnounceErrorCode = {
 	BannedPrefix: StreamCode.BannedPrefix,
 	/** Invalid prefix (gomoqt) */
 	InvalidPrefix: StreamCode.InvalidPrefix,
-	/** The prefix lies outside the root of every grant in force (gomoqt) */
+	/** No grant in force lets the session list the prefix: it lies outside every root, or no Subscribe pattern intersects it (gomoqt) */
 	Unauthorized: StreamCode.Unauthorized,
 } as const;
 

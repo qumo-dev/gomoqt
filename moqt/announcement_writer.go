@@ -40,9 +40,37 @@ func newAnnouncementWriter(stream transport.Stream, prefix prefix, localHopID ui
 	return sas
 }
 
-// rescope closes the writer with UNAUTHORIZED once its scope no longer lets it
-// list prefix, and otherwise starts or ends routes as Subscribe grants change.
+// rescope applies a change of the scope on a goroutine of the writer's own,
+// so the session's rescope loop never waits on the peer reading this stream.
+// Changes that arrive while one is applied are applied together once it
+// returns.
 func (aw *AnnouncementWriter) rescope() {
+	aw.rescopeMu.Lock()
+	defer aw.rescopeMu.Unlock()
+	if aw.rescoping {
+		aw.rescopeAgain = true
+		return
+	}
+	aw.rescoping = true
+	go func() {
+		for {
+			aw.applyRescope()
+			aw.rescopeMu.Lock()
+			again := aw.rescopeAgain
+			aw.rescopeAgain = false
+			aw.rescoping = again
+			aw.rescopeMu.Unlock()
+			if !again {
+				return
+			}
+		}
+	}()
+}
+
+// applyRescope closes the writer with UNAUTHORIZED once its scope no longer
+// lets it list prefix, and otherwise starts or ends routes as Subscribe
+// grants change.
+func (aw *AnnouncementWriter) applyRescope() {
 	aw.mu.Lock()
 	// A writer already closed ended its stream; a reset would undo a clean
 	// end.
@@ -153,6 +181,12 @@ type AnnouncementWriter struct {
 	initDone chan struct{}
 	initOnce sync.Once
 	initErr  error
+
+	// rescoping is set while a goroutine applies scope changes, and
+	// rescopeAgain when another change arrived meanwhile.
+	rescopeMu    sync.Mutex
+	rescoping    bool
+	rescopeAgain bool
 }
 
 func (aw *AnnouncementWriter) logError(msg string, err error, args ...any) {

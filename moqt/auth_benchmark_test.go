@@ -6,54 +6,6 @@ import (
 	"time"
 )
 
-// benchPatterns are path patterns of each kind, with a path each one matches
-// and one it does not.
-var benchPatterns = []struct {
-	name, pattern string
-	hit, miss     BroadcastPath
-}{
-	{"exact", "/room/123/alice", "/room/123/alice", "/room/123/bob"},
-	{"prefix", "/room/123/", "/room/123/alice", "/room/124/alice"},
-	{"wildcard", "/room/{id}/host", "/room/123/host", "/room/123/guest"},
-	{"rest", "/room/{id}/{rest...}", "/room/123/a/b", "/lobby/123/a"},
-}
-
-func BenchmarkParsePathPattern(b *testing.B) {
-	for _, bp := range benchPatterns {
-		b.Run(bp.name, func(b *testing.B) {
-			b.ReportAllocs()
-			for b.Loop() {
-				if _, err := ParsePathPattern(bp.pattern); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-	}
-}
-
-func BenchmarkPathPattern_match(b *testing.B) {
-	for _, bp := range benchPatterns {
-		p, err := ParsePathPattern(bp.pattern)
-		if err != nil {
-			b.Fatal(err)
-		}
-		for _, c := range []struct {
-			name string
-			path BroadcastPath
-			want bool
-		}{{"hit", bp.hit, true}, {"miss", bp.miss, false}} {
-			b.Run(bp.name+"/"+c.name, func(b *testing.B) {
-				b.ReportAllocs()
-				for b.Loop() {
-					if p.Match(c.path) != c.want {
-						b.Fatal("unexpected match result")
-					}
-				}
-			})
-		}
-	}
-}
-
 // benchScope returns a scope holding one grant per i, each with the pattern
 // pattern(i) returns.
 func benchScope(b *testing.B, grants int, pattern func(i int) string) *authScope {
@@ -160,5 +112,39 @@ func BenchmarkAuthWriter_Grant(b *testing.B) {
 			}
 			w.end()
 		})
+	}
+}
+
+// benchGrantPatterns are grant patterns of each kind, with a path each one
+// matches and one it does not.
+var benchGrantPatterns = []struct {
+	name, pattern string
+	hit, miss     BroadcastPath
+}{
+	{"route", "/123/alice", "/room/123/alice/hd", "/room/123/bob"},
+	{"beneath", "/123/", "/room/123/alice", "/room/124/alice"},
+	{"wildcard", "/*/host", "/room/123/host", "/room/123/guest"},
+}
+
+func BenchmarkGrantPattern_Match(b *testing.B) {
+	for _, bp := range benchGrantPatterns {
+		p, err := ParseGrantPattern("/room/", bp.pattern)
+		if err != nil {
+			b.Fatal(err)
+		}
+		for _, c := range []struct {
+			name string
+			path BroadcastPath
+			want bool
+		}{{"hit", bp.hit, true}, {"miss", bp.miss, false}} {
+			b.Run(bp.name+"/"+c.name, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if p.Match(c.path) != c.want {
+						b.Fatal("unexpected match result")
+					}
+				}
+			})
+		}
 	}
 }

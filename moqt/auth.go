@@ -419,7 +419,8 @@ type authScope struct {
 	watchers   map[scopeWatcher]struct{}
 }
 
-// scopeWatcher re-applies the scope after it changed.
+// scopeWatcher re-applies the scope after it changed. rescope runs on the
+// session's single rescope loop, so it must not block on the peer.
 type scopeWatcher interface {
 	rescope()
 }

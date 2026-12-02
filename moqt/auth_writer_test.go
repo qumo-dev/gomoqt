@@ -223,7 +223,7 @@ func TestAnnouncementWriter_rescope(t *testing.T) {
 				require.NoError(t, aw.Close())
 			}
 
-			aw.rescope()
+			aw.applyRescope()
 
 			assert.Equal(t, tt.wantReset, slices.Contains(stream.CancelWriteCodes(), transport.StreamErrorCode(AnnounceErrorCodeUnauthorized)))
 		})
@@ -278,7 +278,7 @@ func TestAnnouncementWriter_FilterAndRescope(t *testing.T) {
 
 	// Widening scope reveals the hidden routes (bob and carol).
 	require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/"}}))
-	aw.rescope()
+	aw.applyRescope()
 	events = readAnnounceEvents(t, stream.Written())
 	require.Len(t, events, 3)
 	idBySuffix := make(map[string]uint64, len(events))
@@ -293,7 +293,7 @@ func TestAnnouncementWriter_FilterAndRescope(t *testing.T) {
 
 	// Shrinking scope ends unauthorized routes with ANNOUNCE_END, keeping bob active.
 	require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/bob"}}))
-	aw.rescope()
+	aw.applyRescope()
 	events = readAnnounceEvents(t, stream.Written())
 	require.Len(t, events, 5)
 	assert.Equal(t, message.MessageTypeAnnounceEnd, events[3].typ)
@@ -302,14 +302,14 @@ func TestAnnouncementWriter_FilterAndRescope(t *testing.T) {
 
 	// Widening back re-announces alice.
 	require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/alice", "/bob"}}))
-	aw.rescope()
+	aw.applyRescope()
 	events = readAnnounceEvents(t, stream.Written())
 	require.Len(t, events, 6)
 	assert.Equal(t, announceEvent{typ: message.MessageTypeAnnounceStart, suffix: "alice", hops: []uint64{}}, events[5])
 
 	// Revoking all Subscribe grants closes the stream with UNAUTHORIZED.
 	require.NoError(t, writer.Grant(Grant{Root: "/room/", Publish: []string{"/"}}))
-	aw.rescope()
+	aw.applyRescope()
 	assert.Contains(t, stream.CancelWriteCodes(), transport.StreamErrorCode(AnnounceErrorCodeUnauthorized))
 }
 
@@ -346,7 +346,7 @@ func TestAnnouncementWriter_AdmitsCoveringRoutesForNarrowSubscribe(t *testing.T)
 		assert.Equal(t, want, readAnnounceEvents(t, stream.Written()))
 
 		require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/"}}))
-		aw.rescope()
+		aw.applyRescope()
 		assert.Equal(t, want, readAnnounceEvents(t, stream.Written()))
 	})
 
@@ -376,4 +376,50 @@ func TestAnnouncementWriter_AdmitsCoveringRoutesForNarrowSubscribe(t *testing.T)
 			{typ: message.MessageTypeAnnounceStart, suffix: "alice", hops: []uint64{}},
 		}, readAnnounceEvents(t, stream.Written()))
 	})
+}
+
+// blockingWriter blocks every Write until release is closed, modelling a peer
+// that stopped reading.
+type blockingWriter struct{ release <-chan struct{} }
+
+func (w blockingWriter) Write(p []byte) (int, error) {
+	<-w.release
+	return len(p), nil
+}
+
+func TestAnnouncementWriter_rescope_DoesNotWaitOnAStalledPeer(t *testing.T) {
+	scope := newAuthScope(func() {})
+	writer := &AuthWriter{scope: scope}
+	require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/alice"}}))
+	stream := &fakeQUICStream{}
+	aw := newAnnouncementWriter(stream, "/room/", 0, 0, nil, scope)
+	annBob, endBob := NewAnnouncement(t.Context(), "/room/bob")
+	defer endBob()
+	require.NoError(t, aw.init(map[*Announcement]struct{}{annBob: {}}))
+
+	release := make(chan struct{})
+	stream.mu.Lock()
+	stream.writeTo = blockingWriter{release: release}
+	stream.mu.Unlock()
+
+	// Widening reveals bob, whose ANNOUNCE_START blocks; a later change must
+	// still return at once.
+	returned := make(chan struct{})
+	go func() {
+		require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/"}}))
+		aw.rescope()
+		require.NoError(t, writer.Grant(Grant{Root: "/room/", Publish: []string{"/"}}))
+		aw.rescope()
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("rescope waited on the stalled peer")
+	}
+
+	close(release)
+	assert.Eventually(t, func() bool {
+		return slices.Contains(stream.CancelWriteCodes(), transport.StreamErrorCode(AnnounceErrorCodeUnauthorized))
+	}, time.Second, time.Millisecond, "the change that arrived meanwhile is applied once the peer reads")
 }
