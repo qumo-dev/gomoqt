@@ -53,6 +53,33 @@ func TestFrame_Clone_CopiesTimestamp(t *testing.T) {
 	assert.Equal(t, frame.Body(), clone.Body())
 }
 
+func TestFrame_Reset_ClearsTimestamp(t *testing.T) {
+	frame := NewFrame(4)
+	frame.Timestamp = 90000
+	_, err := frame.Write([]byte("abc"))
+	require.NoError(t, err)
+
+	frame.Reset()
+
+	assert.Zero(t, frame.Timestamp)
+	assert.Empty(t, frame.Body())
+}
+
+// Write and WriteTo concern the payload alone.
+func TestFrame_PayloadOperations_LeaveTimestamp(t *testing.T) {
+	src, dst := NewFrame(4), NewFrame(4)
+	src.Timestamp, dst.Timestamp = 90000, 33
+
+	_, err := src.Write([]byte("abc"))
+	require.NoError(t, err)
+	_, err = src.WriteTo(dst)
+	require.NoError(t, err)
+
+	assert.Equal(t, uint64(90000), src.Timestamp)
+	assert.Equal(t, uint64(33), dst.Timestamp)
+	assert.Equal(t, []byte("abc"), dst.Body())
+}
+
 func TestFrame_Encode_RejectsOutOfRangeTimestamp(t *testing.T) {
 	// A timestamp whose delta from prevTimestamp exceeds the 62-bit varint
 	// range (reachable on a relay via uint64->int64 wraparound) must return

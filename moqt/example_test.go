@@ -445,7 +445,7 @@ func ExampleFrame() {
 	fmt.Printf("%s\n", frame.Body())
 	fmt.Println(frame.Len())
 
-	frame.Reset() // payload gone, buffer capacity retained
+	frame.Reset() // payload and Timestamp gone, buffer capacity retained
 	fmt.Println(frame.Len())
 
 	// Output:

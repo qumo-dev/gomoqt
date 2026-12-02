@@ -2,6 +2,7 @@ package moqt
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"testing"
 	"testing/iotest"
@@ -199,6 +200,25 @@ func TestFrame_WriteTo(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A failed write still reports the bytes it wrote, as io.WriterTo asks.
+func TestFrame_WriteTo_ReportsPartialWrite(t *testing.T) {
+	frame := NewFrame(8)
+	_, err := frame.Write([]byte("payload"))
+	require.NoError(t, err)
+	r, w := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.ReadFull(r, make([]byte, 3))
+		done <- errors.Join(err, r.CloseWithError(io.ErrClosedPipe))
+	}()
+
+	n, err := frame.WriteTo(w)
+
+	assert.ErrorIs(t, err, io.ErrClosedPipe)
+	assert.Equal(t, int64(3), n)
+	require.NoError(t, <-done)
 }
 
 func TestFrame_LenAndCap(t *testing.T) {

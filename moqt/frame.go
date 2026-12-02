@@ -18,6 +18,14 @@ const frameReadChunk = 64 * 1024
 
 // Frame represents a MOQ frame.
 // It provides methods to build, read, and encode MOQ payloads.
+//
+// Body, Len, Cap, Write and WriteTo concern the payload alone. Reset and
+// Clone concern the whole frame, its Timestamp included. Copying a payload
+// into a reused frame therefore leaves the Timestamp to set:
+//
+//	dst.Reset()
+//	dst.Timestamp = src.Timestamp
+//	dst.Write(src.Body())
 type Frame struct {
 	// Timestamp is the frame's presentation timestamp, expressed in the
 	// track's Timescale (units per second, carried in TRACK_INFO).
@@ -31,16 +39,19 @@ type Frame struct {
 }
 
 // NewFrame creates a new Frame with the specified payload capacity.
-// The frame is initialized with empty payload and ready for data to be appended.
+// The frame is initialized with empty payload and a zero Timestamp, and ready
+// for data to be appended.
 func NewFrame(cap int) *Frame {
 	f := &Frame{}
 	f.init(cap)
 	return f
 }
 
-// Reset clears the frame payload while preserving the buffer capacity.
-// This allows the frame to be reused without reallocation.
+// Reset returns the frame to the state NewFrame made it in, an empty payload
+// and a zero Timestamp, while preserving the buffer capacity. This allows the
+// frame to be reused without reallocation.
 func (f *Frame) Reset() {
+	f.Timestamp = 0
 	f.body = f.body[:0]
 }
 
@@ -178,7 +189,7 @@ func (f *Frame) decode(src io.Reader, prevTimestamp uint64) error {
 	return nil
 }
 
-// Clone creates a deep copy of the frame, including all payload data.
+// Clone creates a deep copy of the frame: its payload and its Timestamp.
 // The cloned frame is completely independent from the original.
 func (f *Frame) Clone() *Frame {
 	clone := NewFrame(f.Cap())
@@ -187,17 +198,15 @@ func (f *Frame) Clone() *Frame {
 	return clone
 }
 
-// WriteTo writes the payload to the writer, returning the number of bytes written.
+// WriteTo implements io.WriterTo for the payload, returning the number of bytes
+// written. The Timestamp is not part of it.
 func (f *Frame) WriteTo(w io.Writer) (int64, error) {
 	n, err := w.Write(f.body)
-	if err != nil {
-		return 0, err
-	}
-	return int64(n), nil
+	return int64(n), err
 }
 
 // Write implements io.Writer interface for frame payloads.
-// It appends the provided bytes to the frame and returns the number of bytes written.
+// It appends the provided bytes to the payload and returns the number of bytes written.
 func (f *Frame) Write(p []byte) (int, error) {
 	f.append(p)
 	return len(p), nil

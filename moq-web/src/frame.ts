@@ -23,7 +23,9 @@ export class BytesBuffer implements ByteSource, ByteSink {
 	/**
 	 * Presentation timestamp of the frame, expressed in the track's
 	 * timescale (units per second, carried in TRACK_INFO). Set it before
-	 * writing a frame; populated by reads.
+	 * writing a frame; populated by reads. {@link write}, {@link reserve} and
+	 * {@link copyTo} concern the payload alone and leave it as it is, so set it
+	 * whenever the buffer is reused for another frame.
 	 */
 	timestamp: number = 0;
 
