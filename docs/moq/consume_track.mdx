@@ -125,7 +125,7 @@ To copy the frame data into a provided buffer, use `Frame.WriteTo` method, imple
 To cache whole frames without allocating one each time, copy into a reused frame and set its `Timestamp` as well.
 
 ```go
-    var cached *moqt.Frame // from a pool
+    cached := moqt.NewFrame(frame.Len()) // or one taken from a pool
     cached.Reset()
     cached.Timestamp = frame.Timestamp
     cached.Write(frame.Body())

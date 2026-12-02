@@ -2,6 +2,7 @@ package moqt
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
@@ -63,6 +64,12 @@ func (sgs *GroupWriter) GroupSequence() GroupSequence {
 // WriteFrame writes a Frame to the group stream with the Timestamp it holds,
 // 0 unless it was set. A frame outside the range the subscriber asked for is
 // skipped and nil is returned.
+//
+// A timestamp no frame can carry (above the largest int64, or more than 2^61
+// from the previous frame's) is refused with ErrTimestampOutOfRange, and the
+// frame is not counted: the next one written takes its place in the group.
+// Cancel the group rather than carry on when frame positions matter, as they
+// do to a subscriber that asked for part of a group.
 func (sgs *GroupWriter) WriteFrame(frame *Frame) error {
 	if frame == nil {
 		return nil
@@ -71,13 +78,12 @@ func (sgs *GroupWriter) WriteFrame(frame *Frame) error {
 	skip := idx < sgs.frameStart || (sgs.frameEnd != 0 && idx >= sgs.frameEnd)
 	// Refused before Max Age sees it, as encode would refuse it: a timestamp
 	// that cannot be sent would otherwise skew the expiry of the track's other
-	// groups. A refused frame is not counted. A skipped frame is not encoded, so
-	// only its own range matters.
-	prev := sgs.prevTimestamp
+	// groups. A skipped frame is not encoded, so only its own value is checked.
 	if skip {
-		prev = frame.Timestamp
-	}
-	if _, err := timestampDelta(frame.Timestamp, prev); err != nil {
+		if frame.Timestamp > math.MaxInt64 {
+			return ErrTimestampOutOfRange
+		}
+	} else if _, err := timestampDelta(frame.Timestamp, sgs.prevTimestamp); err != nil {
 		return err
 	}
 

@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **quic-go `v0.66.0`, with `github.com/okdaichi/webtransport-go` `v0.13.0-okdaichi.6` (`moqt`).** quic-go changed `http3.HTTPStreamer.HTTPStream` again, so the two go together: a consumer that raises quic-go alone does not build.
 - **`SubscribeConfig.MaxAge` and `PublishInfo.MaxAge` are a `time.Duration` (`moqt`, breaking)**, were milliseconds in a `uint64`. The wire carries whole milliseconds: a finer value is truncated. A negative one makes `Subscribe` and `TrackReader.Update` fail, and `Broadcast.RegisterWithInfo` refuses a `PublishInfo` with one (a `TrackInfoProvider` that returns one is refused TRACK_INFO).
   - **An untyped number still compiles, and now counts nanoseconds.** `MaxAge: 2000` was 2 s and is 2 µs, sent as 0 (the latest group alone). Write `2 * time.Second`; this includes a `MaxLatency: 2000` renamed to `MaxAge`.
+  - `PublishInfo.String` and `SubscribeConfig.String` print `max_age: 2s`, was `max_age_ms: 2000`: a log query on `max_age_ms` no longer matches.
 
 ### Added
 
