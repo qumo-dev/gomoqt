@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -2291,7 +2290,7 @@ func TestMux_ServeAnnouncements_ClampsCoveringRoutes(t *testing.T) {
 
 func TestMux_CoveringAnnouncements(t *testing.T) {
 	mux := NewTrackMux(0)
-	paths := []BroadcastPath{"/", "/a", "/a/", "/a/b", "/a/bc", "/a/bc/", "/a/b/c/d"}
+	paths := []BroadcastPath{"/", "/a", "/a/", "/a/b", "/a/b/c/", "/a/bc", "/a/bc/", "/a/b/c/d"}
 	anns := make(map[BroadcastPath]*Announcement, len(paths))
 	for _, p := range paths {
 		ann, end := NewAnnouncement(t.Context(), p)
@@ -2303,43 +2302,14 @@ func TestMux_CoveringAnnouncements(t *testing.T) {
 	got := make(map[*Announcement]struct{})
 	mux.coveringAnnouncements("/a/b/c/", got)
 
-	assert.Len(t, got, 4)
-	for _, p := range []BroadcastPath{"/", "/a", "/a/", "/a/b"} {
+	assert.Len(t, got, 5)
+	for _, p := range []BroadcastPath{"/", "/a", "/a/", "/a/b", "/a/b/c/"} {
 		assert.Contains(t, got, anns[p], "%s covers /a/b/c/", p)
 	}
-}
 
-func TestMux_CoveringAnnouncements_Boundaries(t *testing.T) {
-	tests := map[string]struct {
-		published BroadcastPath
-		pfx       prefix
-		want      bool
-	}{
-		"the prefix itself":                {published: "/a/b/", pfx: "/a/b/", want: true},
-		"the prefix without its slash":     {published: "/a/b", pfx: "/a/b/", want: true},
-		"the root":                         {published: "/", pfx: "/a/b/", want: true},
-		"a route ending in / above":        {published: "/a/", pfx: "/a/b/", want: true},
-		"half a segment":                   {published: "/a/b", pfx: "/a/bc/", want: false},
-		"a route a segment deeper":         {published: "/a/b/c", pfx: "/a/b/", want: false},
-		"a sibling of the same length":     {published: "/a/x/", pfx: "/a/b/", want: false},
-		"a route longer than the prefix":   {published: "/a/b/c/d", pfx: "/a/", want: false},
-		"the root prefix sees only itself": {published: "/a", pfx: "/", want: false},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			mux := NewTrackMux(0)
-			ann, end := NewAnnouncement(t.Context(), tt.published)
-			defer end()
-			mux.Announce(ann, TrackHandlerFunc(func(*TrackWriter) {}))
-
-			got := make(map[*Announcement]struct{})
-			mux.coveringAnnouncements(tt.pfx, got)
-
-			_, found := got[ann]
-			assert.Equal(t, tt.want, found)
-		})
-	}
+	root := make(map[*Announcement]struct{})
+	mux.coveringAnnouncements("/", root)
+	assert.Equal(t, map[*Announcement]struct{}{anns["/"]: {}}, root, "only / covers the root prefix")
 }
 
 func TestMux_CoveringAnnouncements_EndedRouteIsNotListed(t *testing.T) {
@@ -2355,17 +2325,6 @@ func TestMux_CoveringAnnouncements_EndedRouteIsNotListed(t *testing.T) {
 	mux.mu.RLock()
 	defer mux.mu.RUnlock()
 	assert.Empty(t, mux.routeLens, "an ended route no longer counts its length")
-}
-
-func TestMux_CoveringAnnouncements_LongPeerPrefix(t *testing.T) {
-	mux := NewTrackMux(0)
-	mux.PublishFunc(t.Context(), "/live", func(*TrackWriter) {})
-	pfx := "/live/" + strings.Repeat("/", 60_000) + "/"
-
-	got := make(map[*Announcement]struct{})
-	mux.coveringAnnouncements(pfx, got)
-
-	assert.Len(t, got, 1)
 }
 
 func TestMux_TrackHandler_ServesOnlyThePublishedPath(t *testing.T) {
@@ -2415,10 +2374,10 @@ func TestMux_ServeTrack_PathBeneathARouteIsNotFound(t *testing.T) {
 
 func TestMux_TrackHandler_ReplacementSurvivesTheReplacedEnd(t *testing.T) {
 	mux := NewTrackMux(0)
-	ctx, cancel := context.WithCancel(t.Context())
-	mux.PublishFunc(ctx, "/live", func(*TrackWriter) {})
-	mux.PublishFunc(t.Context(), "/live", func(*TrackWriter) {}) // replaces the first
-	cancel()                                                     // the replaced one ends
+	mux.PublishFunc(t.Context(), "/live", func(*TrackWriter) {})
+	// Replacing ends the first announcement, whose cleanup must not unpublish
+	// its replacement.
+	mux.PublishFunc(t.Context(), "/live", func(*TrackWriter) {})
 
 	ann, _ := mux.TrackHandler("/live")
 

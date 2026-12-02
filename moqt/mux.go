@@ -51,6 +51,7 @@ func NewTrackMux(id uint64) *TrackMux {
 		},
 		// Pre-allocate with reasonable capacity to reduce map growth
 		trackHandlerIndex: make(map[BroadcastPath]*announcedTrackHandler, 16),
+		routeLens:         make(map[int]int),
 	}
 }
 
@@ -131,7 +132,7 @@ func (mux *TrackMux) registerHandler(ann *Announcement, handler TrackHandler) *a
 	announced, ok := mux.trackHandlerIndex[path]
 	mux.trackHandlerIndex[path] = newHandler
 	if !ok {
-		mux.addRouteLenLocked(len(path))
+		mux.routeLens[len(path)]++
 	}
 	mux.mu.Unlock()
 
@@ -143,30 +144,15 @@ func (mux *TrackMux) registerHandler(ann *Announcement, handler TrackHandler) *a
 	return newHandler
 }
 
-// addRouteLenLocked counts a newly published path of length n. Caller MUST
-// hold mux.mu.
-func (mux *TrackMux) addRouteLenLocked(n int) {
-	if mux.routeLens == nil {
-		mux.routeLens = make(map[int]int)
-	}
-	mux.routeLens[n]++
-}
-
-// removeRouteLenLocked uncounts a removed path of length n. Caller MUST hold
-// mux.mu.
-func (mux *TrackMux) removeRouteLenLocked(n int) {
-	if mux.routeLens[n]--; mux.routeLens[n] == 0 {
-		delete(mux.routeLens, n)
-	}
-}
-
 func (mux *TrackMux) removeHandler(handler *announcedTrackHandler) {
 	path := handler.BroadcastPath()
 	mux.mu.Lock()
 	defer mux.mu.Unlock()
 	if ath, ok := mux.trackHandlerIndex[path]; ok && ath == handler {
 		delete(mux.trackHandlerIndex, path)
-		mux.removeRouteLenLocked(len(path))
+		if mux.routeLens[len(path)]--; mux.routeLens[len(path)] == 0 {
+			delete(mux.routeLens, len(path))
+		}
 	}
 }
 
