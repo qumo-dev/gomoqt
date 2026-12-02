@@ -47,8 +47,13 @@ func (pi PublishInfo) validate() error {
 // timescaleOrDefault returns the configured timescale, substituting
 // DefaultTimescale for the zero value so the wire value is always valid.
 func (pi PublishInfo) timescaleOrDefault() uint64 {
-	if pi.Timescale == 0 {
+	return defaultedTimescale(pi.Timescale)
+}
+
+// defaultedTimescale returns timescale, or DefaultTimescale for zero.
+func defaultedTimescale(timescale uint64) uint64 {
+	if timescale == 0 {
 		return DefaultTimescale
 	}
-	return pi.Timescale
+	return timescale
 }
