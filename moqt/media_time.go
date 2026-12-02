@@ -1,7 +1,6 @@
 package moqt
 
 import (
-	"errors"
 	"math"
 	"math/bits"
 	"time"
@@ -58,23 +57,4 @@ func mulDivRound(v, num, den uint64) (uint64, bool) {
 	}
 	q, _ := bits.Div64(hi, lo, den)
 	return q, true
-}
-
-// errNegativeMaxAge is returned for a negative Max Age, which the wire cannot
-// carry. Sent as 0, it would ask for the latest group alone.
-var errNegativeMaxAge = errors.New("moqt: negative MaxAge")
-
-// maxAgeToWire returns a Max Age in the whole milliseconds the wire carries,
-// truncated: below a millisecond is 0, the latest group alone, which a few
-// milliseconds hardly differ from. A negative one is 0; callers refuse it first.
-func maxAgeToWire(d time.Duration) uint64 {
-	return uint64(max(d.Milliseconds(), 0))
-}
-
-// maxAgeFromWire is the Max Age a peer sent, saturated to a Duration.
-func maxAgeFromWire(ms uint64) time.Duration {
-	if ms > uint64(math.MaxInt64/time.Millisecond) {
-		return math.MaxInt64
-	}
-	return time.Duration(ms) * time.Millisecond
 }

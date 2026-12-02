@@ -139,7 +139,8 @@ func (a *groupAges) expired(reach uint64, maxAge time.Duration) bool {
 	}
 	age := a.newest - reach
 	// age / timescale >= maxAge in seconds, compared in 128 bits so neither
-	// product overflows. maxAge is not negative: configs with one are refused.
+	// product overflows. maxAge comes from the wire, whole unsigned
+	// milliseconds, so it is not negative.
 	ahi, alo := bits.Mul64(age, uint64(time.Second))
 	bhi, blo := bits.Mul64(uint64(max(maxAge, 0)), a.timescale)
 	return ahi > bhi || (ahi == bhi && alo >= blo)
