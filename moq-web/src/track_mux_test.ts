@@ -6,6 +6,7 @@ import { Announcement } from "./announce_stream.ts";
 import type { TrackPrefix } from "./track_prefix.ts";
 import { background, withCancelCause } from "@okdaichi/golikejs/context";
 import type { TrackWriter } from "./track_writer.ts";
+import type { BroadcastPath } from "./broadcast_path.ts";
 import { SubscribeErrorCode } from "./error.ts";
 
 // Mock implementations using DI pattern
@@ -336,21 +337,23 @@ Deno.test("TrackMux - serveTrack", async (t) => {
 		const handler = new MockTrackHandler();
 		const [ctx, cancelFunc] = withCancelCause(background());
 		await trackMux.announce(new Announcement("/live", ctx.done()), handler);
-		const closeWithErrorCalls: number[] = [];
-		const trackWriter = {
-			broadcastPath: "/live/alice",
-			trackName: "video",
-			async closeWithError(code: number): Promise<void> {
-				closeWithErrorCalls.push(code);
-			},
-			async close(): Promise<void> {},
-		} as unknown as TrackWriter;
+		const track = fakeRoutedTrack("/live/alice");
 
-		await trackMux.serveTrack(trackWriter);
+		await trackMux.serveTrack(track);
 
 		assertEquals(handler.calls.length, 0);
-		assertEquals(closeWithErrorCalls, [SubscribeErrorCode.TrackNotFound]);
-		assertEquals(trackMux.trackInfo("/live/alice", "video"), undefined);
+		assertEquals(track.closeCodes, [SubscribeErrorCode.TrackNotFound]);
+		cancelFunc(undefined);
+	});
+
+	await t.step("reports no track info for a path beneath a handler's own", async () => {
+		const trackMux = new TrackMux();
+		const [ctx, cancelFunc] = withCancelCause(background());
+		await trackMux.announce(new Announcement("/live", ctx.done()), new MockTrackHandler());
+
+		const info = trackMux.trackInfo("/live/alice", "video");
+
+		assertEquals(info, undefined);
 		cancelFunc(undefined);
 	});
 });
@@ -858,55 +861,118 @@ Deno.test("TrackMux - Additional Coverage", async (t) => {
 	);
 });
 
-Deno.test("TrackMux - a mux that reaches itself ends the track", async () => {
+/** A TrackWriter for routing tests, recording the codes it is closed with. */
+function fakeRoutedTrack(
+	broadcastPath: BroadcastPath,
+): TrackWriter & { readonly closeCodes: number[] } {
+	const closeCodes: number[] = [];
+	// reason: TrackWriter is a class with private state; TrackMux reads only these members.
+	return {
+		broadcastPath,
+		trackName: "video",
+		closeCodes,
+		async closeWithError(code: number): Promise<void> {
+			closeCodes.push(code);
+		},
+		async close(): Promise<void> {},
+	} as TrackWriter & { readonly closeCodes: number[] };
+}
+
+/** Publishes `handler` at "/live" behind `n` TrackMuxes and returns the outermost. */
+async function nestedMuxes(
+	ctx: Promise<void>,
+	n: number,
+	handler: TrackHandler,
+): Promise<TrackMux> {
+	let outer = new TrackMux();
+	await outer.publish(ctx, "/live", handler);
+	for (let i = 1; i < n; i++) {
+		const next = new TrackMux();
+		await next.publish(ctx, "/live", outer);
+		outer = next;
+	}
+	return outer;
+}
+
+Deno.test("TrackMux - a mux that reaches itself ends the track with InternalError", async () => {
 	const mux = new TrackMux();
 	const [ctx, cancel] = withCancelCause(background());
 	await mux.publish(ctx.done(), "/loop", mux);
-	const codes: number[] = [];
-	const track = {
-		broadcastPath: "/loop",
-		trackName: "video",
-		async closeWithError(code: number): Promise<void> {
-			codes.push(code);
-		},
-		async close(): Promise<void> {},
-	} as unknown as TrackWriter;
+	const track = fakeRoutedTrack("/loop");
 
 	await mux.serveTrack(track);
-	assertEquals(codes, [SubscribeErrorCode.InternalError]);
-	assertEquals(mux.trackInfo("/loop", "video"), undefined);
 
-	// The bound counts nested routings only, so the same track routes again.
-	await mux.serveTrack(track);
-	assertEquals(codes, [SubscribeErrorCode.InternalError, SubscribeErrorCode.InternalError]);
-
+	assertEquals(track.closeCodes, [SubscribeErrorCode.InternalError]);
 	cancel(undefined);
 });
 
-Deno.test("TrackMux - eight nested muxes still serve", async () => {
+Deno.test("TrackMux - a mux that reaches itself reports no track info", async () => {
+	const mux = new TrackMux();
 	const [ctx, cancel] = withCancelCause(background());
-	const handler = new MockTrackHandler();
-	let mux = new TrackMux();
-	await mux.publish(ctx.done(), "/live", handler);
-	for (let i = 1; i < 8; i++) {
-		const outer = new TrackMux();
-		await outer.publish(ctx.done(), "/live", mux);
-		mux = outer;
-	}
-	const track = {
-		broadcastPath: "/live",
-		trackName: "video",
-		async closeWithError(): Promise<void> {},
-		async close(): Promise<void> {},
-	} as unknown as TrackWriter;
+	await mux.publish(ctx.done(), "/loop", mux);
+
+	const info = mux.trackInfo("/loop", "video");
+
+	assertEquals(info, undefined);
+	cancel(undefined);
+});
+
+Deno.test("TrackMux - the routing bound counts nesting, so a track routes again after returning", async () => {
+	const mux = new TrackMux();
+	const [ctx, cancel] = withCancelCause(background());
+	await mux.publish(ctx.done(), "/loop", mux);
+	const track = fakeRoutedTrack("/loop");
+	await mux.serveTrack(track);
 
 	await mux.serveTrack(track);
-	assertEquals(handler.calls.length, 1);
-	assertEquals(mux.trackInfo("/live", "video")?.timescale, 1000);
 
-	const ninth = new TrackMux();
-	await ninth.publish(ctx.done(), "/live", mux);
-	assertEquals(ninth.trackInfo("/live", "video"), undefined);
-
+	assertEquals(track.closeCodes, [
+		SubscribeErrorCode.InternalError,
+		SubscribeErrorCode.InternalError,
+	]);
 	cancel(undefined);
+});
+
+Deno.test("TrackMux - serving reaches through as many nested muxes as the bound", async (t) => {
+	const cases = [
+		{ name: "eight muxes serve", muxes: 8, served: 1, closeCodes: [] },
+		{
+			name: "a ninth ends the track",
+			muxes: 9,
+			served: 0,
+			closeCodes: [SubscribeErrorCode.InternalError],
+		},
+	];
+	for (const c of cases) {
+		await t.step(c.name, async () => {
+			const [ctx, cancel] = withCancelCause(background());
+			const handler = new MockTrackHandler();
+			const mux = await nestedMuxes(ctx.done(), c.muxes, handler);
+			const track = fakeRoutedTrack("/live");
+
+			await mux.serveTrack(track);
+
+			assertEquals(handler.calls.length, c.served);
+			assertEquals(track.closeCodes, c.closeCodes);
+			cancel(undefined);
+		});
+	}
+});
+
+Deno.test("TrackMux - track info reaches through as many nested muxes as the bound", async (t) => {
+	const cases = [
+		{ name: "eight muxes answer with defaults", muxes: 8, timescale: 1000 },
+		{ name: "a ninth answers nothing", muxes: 9, timescale: undefined },
+	];
+	for (const c of cases) {
+		await t.step(c.name, async () => {
+			const [ctx, cancel] = withCancelCause(background());
+			const mux = await nestedMuxes(ctx.done(), c.muxes, new MockTrackHandler());
+
+			const info = mux.trackInfo("/live", "video");
+
+			assertEquals(info?.timescale, c.timescale);
+			cancel(undefined);
+		});
+	}
 });

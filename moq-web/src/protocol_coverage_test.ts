@@ -80,7 +80,7 @@ Deno.test("TrackMux.trackInfo delegates to a Broadcast provider", async () => {
 	assertEquals(mux.trackInfo("/unknown", "video"), undefined);
 });
 
-Deno.test("TrackMux.trackInfo passes the path to a provider and through a nested mux", async () => {
+Deno.test("TrackMux.trackInfo hands a provider behind a nested mux each broadcast's path", async () => {
 	const asked: string[] = [];
 	const provider = {
 		serveTrack: nopHandler.serveTrack,
@@ -96,8 +96,10 @@ Deno.test("TrackMux.trackInfo passes the path to a provider and through a nested
 	await outer.publish(background().done(), "/live/alice", inner);
 	await outer.publish(background().done(), "/live/bob", inner);
 
-	assertEquals(outer.trackInfo("/live/alice", "video")?.priority, 1);
-	assertEquals(outer.trackInfo("/live/bob", "video")?.priority, 2);
+	const alice = outer.trackInfo("/live/alice", "video");
+	const bob = outer.trackInfo("/live/bob", "video");
+
+	assertEquals([alice?.priority, bob?.priority], [1, 2]);
 	assertEquals(asked, ["/live/alice", "/live/bob"]);
 });
 
