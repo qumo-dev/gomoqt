@@ -27,18 +27,18 @@ func TestPublishInfo_String(t *testing.T) {
 	assert.Contains(t, result, "timescale: 90000")
 }
 
-func TestDefaultedTimescale(t *testing.T) {
+func TestTimescale_OrDefault(t *testing.T) {
 	tests := map[string]struct {
-		info     PublishInfo
-		expected uint64
+		scale    Timescale
+		expected Timescale
 	}{
-		"zero value defaults to 1000": {info: PublishInfo{}, expected: DefaultTimescale},
-		"explicit timescale is kept":  {info: PublishInfo{Timescale: 48000}, expected: 48000},
+		"zero value defaults to 1000": {scale: 0, expected: DefaultTimescale},
+		"explicit timescale is kept":  {scale: 48000, expected: 48000},
 	}
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, defaultedTimescale(tt.info.Timescale))
+			assert.Equal(t, tt.expected, tt.scale.orDefault())
 		})
 	}
 }

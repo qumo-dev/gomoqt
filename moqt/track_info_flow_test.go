@@ -104,7 +104,7 @@ func TestSession_HandleTrackStream(t *testing.T) {
 			path:  "/live/alice",
 			track: "video",
 			expected: message.TrackInfoMessage{
-				Timescale: DefaultTimescale,
+				Timescale: uint64(DefaultTimescale),
 			},
 		},
 		"unknown broadcast resets the stream": {

@@ -71,7 +71,7 @@ func newTrackWriter(
 		onCloseTrackFunc:  onCloseTrackFunc,
 		ctx:               context.WithValue(streamCtx, biStreamTypeCtxKey, message.StreamTypeSubscribe),
 	}
-	track.ages = &groupAges{config: track.TrackConfig, timescale: DefaultTimescale}
+	track.ages = &groupAges{config: track.TrackConfig, timescale: uint64(DefaultTimescale)}
 
 	return track
 }

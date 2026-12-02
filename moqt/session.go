@@ -1191,7 +1191,7 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 	// Max Age is measured in the track's own timestamps.
 	if provider, ok := handler.(TrackInfoProvider); ok {
 		if info, found := provider.TrackInfo(TrackName(sm.TrackName)); found {
-			track.ages.timescale = defaultedTimescale(info.Timescale)
+			track.ages.timescale = uint64(info.Timescale.orDefault())
 		}
 	}
 	trackCtx, cancelTrack := sess.streamContext(stream)
@@ -1258,7 +1258,7 @@ func (sess *Session) handleTrackStream(stream transport.Stream) {
 	err := message.TrackInfoMessage{
 		PublisherPriority: uint8(info.Priority),
 		PublisherMaxAge:   maxAgeToWire(info.MaxAge),
-		Timescale:         defaultedTimescale(info.Timescale),
+		Timescale:         uint64(info.Timescale.orDefault()),
 	}.Encode(stream)
 	if err != nil {
 		sess.logError("failed to encode TRACK_INFO message", err)
@@ -1330,7 +1330,7 @@ func (sess *Session) TrackInfo(ctx context.Context, path BroadcastPath, name Tra
 	return &PublishInfo{
 		Priority:  TrackPriority(tim.PublisherPriority),
 		MaxAge:    maxAgeFromWire(tim.PublisherMaxAge),
-		Timescale: tim.Timescale,
+		Timescale: Timescale(tim.Timescale),
 	}, nil
 }
 
