@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"testing"
+	"time"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
 	"github.com/stretchr/testify/assert"
@@ -24,7 +25,7 @@ func TestSession_TrackInfo(t *testing.T) {
 			},
 			expected: &PublishInfo{
 				Priority:  5,
-				MaxAge:    2000,
+				MaxAge:    2 * time.Second,
 				Timescale: 90000,
 			},
 		},
@@ -83,7 +84,7 @@ func TestSession_HandleTrackStream(t *testing.T) {
 				b := NewBroadcast()
 				require.NoError(t, b.RegisterWithInfo("video", PublishInfo{
 					Priority:  7,
-					MaxAge:    500,
+					MaxAge:    500 * time.Millisecond,
 					Timescale: 48000,
 				}, TrackHandlerFunc(func(tw *TrackWriter) {})))
 				mux.Publish(context.Background(), "/live/alice", b)
@@ -109,6 +110,16 @@ func TestSession_HandleTrackStream(t *testing.T) {
 		"unknown broadcast resets the stream": {
 			register:  func(mux *TrackMux) {},
 			path:      "/missing",
+			track:     "video",
+			wantReset: true,
+		},
+		"negative max age resets the stream": {
+			register: func(mux *TrackMux) {
+				b := NewBroadcast()
+				require.NoError(t, b.RegisterWithInfo("video", PublishInfo{MaxAge: -time.Second}, TrackHandlerFunc(func(tw *TrackWriter) {})))
+				mux.Publish(context.Background(), "/live/alice", b)
+			},
+			path:      "/live/alice",
 			track:     "video",
 			wantReset: true,
 		},

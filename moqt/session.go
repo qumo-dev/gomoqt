@@ -587,6 +587,9 @@ func (sess *Session) subscribe(ctx context.Context, path BroadcastPath, name Tra
 	if config == nil {
 		config = &SubscribeConfig{}
 	}
+	if err := config.validate(); err != nil {
+		return nil, err
+	}
 
 	id := sess.nextSubscribeID()
 
@@ -613,7 +616,7 @@ func (sess *Session) subscribe(ctx context.Context, path BroadcastPath, name Tra
 		BroadcastPath:      string(path),
 		TrackName:          string(name),
 		SubscriberPriority: uint8(config.Priority),
-		SubscriberMaxAge:   config.MaxAge,
+		SubscriberMaxAge:   maxAgeToWire(config.MaxAge),
 		GroupStart:         groupStart,
 		GroupEnd:           groupEnd,
 	}.Encode(stream)
@@ -1246,9 +1249,15 @@ func (sess *Session) handleTrackStream(stream transport.Stream) {
 		info = i
 	}
 
+	if err := info.validate(); err != nil {
+		sess.logError("track info", fmt.Errorf("track %q: %w", tm.TrackName, err))
+		cancelStreamWithError(stream, transport.StreamErrorCode(SubscribeErrorCodeInternal))
+		return
+	}
+
 	err := message.TrackInfoMessage{
 		PublisherPriority: uint8(info.Priority),
-		PublisherMaxAge:   info.MaxAge,
+		PublisherMaxAge:   maxAgeToWire(info.MaxAge),
 		Timescale:         info.timescaleOrDefault(),
 	}.Encode(stream)
 	if err != nil {
@@ -1320,7 +1329,7 @@ func (sess *Session) TrackInfo(ctx context.Context, path BroadcastPath, name Tra
 
 	return &PublishInfo{
 		Priority:  TrackPriority(tim.PublisherPriority),
-		MaxAge:    tim.PublisherMaxAge,
+		MaxAge:    maxAgeFromWire(tim.PublisherMaxAge),
 		Timescale: tim.Timescale,
 	}, nil
 }

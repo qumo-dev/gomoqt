@@ -67,7 +67,7 @@ func subscribeRangeToWire(c *SubscribeConfig) (groupStart, groupEnd uint64) {
 func subscribeConfigFromWire(priority uint8, maxAge, groupStart, groupEnd, frameStart, frameEnd uint64) *SubscribeConfig {
 	return &SubscribeConfig{
 		Priority:   TrackPriority(priority),
-		MaxAge:     maxAge,
+		MaxAge:     maxAgeFromWire(maxAge),
 		StartGroup: GroupSequence(groupStart),
 		EndGroup:   groupSequenceFromWire(groupEnd),
 		startFrame: frameStart,

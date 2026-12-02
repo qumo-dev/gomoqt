@@ -3,6 +3,7 @@ package moqt
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
 )
@@ -62,7 +63,7 @@ func BenchmarkReceiveSubscribeStream_WriteDrop(b *testing.B) {
 func BenchmarkSendSubscribeStream_UpdateSubscribe(b *testing.B) {
 	cfg := &SubscribeConfig{
 		Priority: TrackPriority(3),
-		MaxAge:   1000,
+		MaxAge:   time.Second,
 	}
 	substr := &sendSubscribeStream{stream: discardStream()}
 

@@ -261,7 +261,7 @@ func TestSession_Subscribe(t *testing.T) {
 			name: TrackName("video"),
 			config: &SubscribeConfig{
 				Priority:   TrackPriority(1),
-				MaxAge:     250,
+				MaxAge:     250 * time.Millisecond,
 				StartGroup: 4,
 				EndGroup:   9,
 			},
@@ -1320,7 +1320,7 @@ func TestSession_ProcessBiStream_Subscribe(t *testing.T) {
 
 	gotConfig := track.TrackConfig()
 	assert.Equal(t, TrackPriority(7), gotConfig.Priority)
-	assert.Equal(t, uint64(500), gotConfig.MaxAge)
+	assert.Equal(t, 500*time.Millisecond, gotConfig.MaxAge)
 	assert.Equal(t, GroupSequence(4), gotConfig.StartGroup)
 	assert.Equal(t, GroupSequence(9), gotConfig.EndGroup)
 

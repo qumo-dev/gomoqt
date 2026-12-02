@@ -2,6 +2,7 @@ package moqt
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
@@ -66,6 +67,11 @@ func (sgs *GroupWriter) GroupSequence() GroupSequence {
 func (sgs *GroupWriter) WriteFrame(frame *Frame) error {
 	if frame == nil {
 		return nil
+	}
+	// Refused before Max Age sees it: a timestamp no frame can carry would
+	// otherwise skew the expiry of the track's other groups.
+	if frame.Timestamp > math.MaxInt64 {
+		return ErrTimestampOutOfRange
 	}
 
 	if sgs.ages != nil {

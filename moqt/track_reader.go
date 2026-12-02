@@ -327,6 +327,9 @@ func (r *TrackReader) Update(config *SubscribeConfig) error {
 	if config == nil {
 		return errors.New("subscribe config cannot be nil")
 	}
+	if err := config.validate(); err != nil {
+		return err
+	}
 
 	return r.sendSubscribeStream.updateSubscribe(config)
 }

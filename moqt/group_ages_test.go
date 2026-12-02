@@ -2,7 +2,9 @@ package moqt
 
 import (
 	"bytes"
+	"math"
 	"testing"
+	"time"
 
 	"github.com/qumo-dev/gomoqt/transport"
 	"github.com/stretchr/testify/assert"
@@ -31,15 +33,15 @@ func TestGroupAges_Expiry(t *testing.T) {
 	// Timescale 1000: timestamps are milliseconds. Group 1 starts at 0, and
 	// group 2's first frame at 100 is group 1's reach.
 	tests := map[string]struct {
-		maxAge      uint64
+		maxAge      time.Duration
 		g2Frames    []uint64
 		wantExpired bool
 	}{
-		"age below max age":              {maxAge: 500, g2Frames: []uint64{100, 599}},
-		"age equal to max age expires":   {maxAge: 500, g2Frames: []uint64{100, 600}, wantExpired: true},
-		"age above max age expires":      {maxAge: 500, g2Frames: []uint64{100, 900}, wantExpired: true},
-		"zero max age keeps only latest": {maxAge: 0, g2Frames: []uint64{100}, wantExpired: true},
-		"timestamps going backwards":     {maxAge: 500, g2Frames: []uint64{100, 50}},
+		"age below max age":              {maxAge: 500 * time.Millisecond, g2Frames: []uint64{100, 599}},
+		"age equal to max age expires":   {maxAge: 500 * time.Millisecond, g2Frames: []uint64{100, 600}, wantExpired: true},
+		"age above max age expires":      {maxAge: 500 * time.Millisecond, g2Frames: []uint64{100, 900}, wantExpired: true},
+		"zero max age keeps only latest": {maxAge: 0 * time.Millisecond, g2Frames: []uint64{100}, wantExpired: true},
+		"timestamps going backwards":     {maxAge: 500 * time.Millisecond, g2Frames: []uint64{100, 50}},
 	}
 
 	for name, tt := range tests {
@@ -66,6 +68,24 @@ func TestGroupAges_Expiry(t *testing.T) {
 	}
 }
 
+// A frame refused for its timestamp leaves the other groups' expiry as it was.
+func TestGroupAges_RefusedTimestampIsNotObserved(t *testing.T) {
+	config := &SubscribeConfig{MaxAge: time.Second}
+	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
+	g1, s1 := agedGroup(t, ages, 1)
+	writeAt(t, g1, 0)
+	g2, _ := agedGroup(t, ages, 2)
+	f := NewFrame(0)
+	f.Timestamp = math.MaxUint64
+
+	err := g2.WriteFrame(f)
+	writeAt(t, g2, 500)
+	writeAt(t, g2, 1500)
+
+	assert.ErrorIs(t, err, ErrTimestampOutOfRange)
+	assert.Len(t, s1.CancelWriteCodes(), 1, "group 2 starts at 500 ms, not at the refused timestamp, so group 1 is a second old")
+}
+
 func TestGroupAges_SuccessorWithoutFrameNeverExpires(t *testing.T) {
 	config := &SubscribeConfig{MaxAge: 0}
 	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
@@ -81,7 +101,7 @@ func TestGroupAges_SuccessorWithoutFrameNeverExpires(t *testing.T) {
 func TestGroupAges_ReachIsTheNextGroupBySequence(t *testing.T) {
 	// Groups 1 and 3 are open; group 2 already closed. Group 1's reach is
 	// group 2's first frame, not group 3's.
-	config := &SubscribeConfig{MaxAge: 1000}
+	config := &SubscribeConfig{MaxAge: 1000 * time.Millisecond}
 	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
 
 	g1, s1 := agedGroup(t, ages, 1)
@@ -100,7 +120,7 @@ func TestGroupAges_ReachIsTheNextGroupBySequence(t *testing.T) {
 
 func TestGroupAges_Timescale(t *testing.T) {
 	// 90 kHz: 45000 units are 500 ms.
-	config := &SubscribeConfig{MaxAge: 500}
+	config := &SubscribeConfig{MaxAge: 500 * time.Millisecond}
 	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 90_000}
 
 	g1, s1 := agedGroup(t, ages, 1)
@@ -114,17 +134,32 @@ func TestGroupAges_Timescale(t *testing.T) {
 	assert.Len(t, s1.CancelWriteCodes(), 1)
 }
 
+// The largest Max Age, about 292 years, is compared without overflow on both
+// sides of it.
 func TestGroupAges_HugeMaxAgeDoesNotOverflow(t *testing.T) {
-	config := &SubscribeConfig{MaxAge: 1<<62 - 1}
-	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 90_000}
+	const year = 365 * 24 * 3600 * 90_000 // 90 kHz units
+	tests := map[string]struct {
+		age         uint64
+		wantExpired bool
+	}{
+		"younger":                        {age: 290 * year},
+		"older":                          {age: 300 * year, wantExpired: true},
+		"older than any Duration by far": {age: 1<<61 - 2, wantExpired: true}, // the largest delta a frame carries
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			config := &SubscribeConfig{MaxAge: math.MaxInt64}
+			ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 90_000}
+			g1, s1 := agedGroup(t, ages, 1)
+			writeAt(t, g1, 0)
+			g2, _ := agedGroup(t, ages, 2)
+			writeAt(t, g2, 1)
 
-	g1, s1 := agedGroup(t, ages, 1)
-	writeAt(t, g1, 0)
-	g2, _ := agedGroup(t, ages, 2)
-	writeAt(t, g2, 1)
-	writeAt(t, g2, 1<<61)
+			writeAt(t, g2, 1+tt.age)
 
-	assert.Empty(t, s1.CancelWriteCodes())
+			assert.Equal(t, tt.wantExpired, len(s1.CancelWriteCodes()) == 1)
+		})
+	}
 }
 
 func TestGroupAges_PrunesClosedGroups(t *testing.T) {
@@ -143,7 +178,7 @@ func TestGroupAges_PrunesClosedGroups(t *testing.T) {
 }
 
 func TestGroupAges_PrunesClosedGroupsBehindAnOpenOne(t *testing.T) {
-	config := &SubscribeConfig{MaxAge: 1 << 40}
+	config := &SubscribeConfig{MaxAge: 1 << 40 * time.Millisecond}
 	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
 	held, _ := agedGroup(t, ages, 1)
 	writeAt(t, held, 1)

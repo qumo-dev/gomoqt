@@ -4,6 +4,7 @@ import (
 	"math/bits"
 	"slices"
 	"sync"
+	"time"
 )
 
 // groupAges expires the groups of one subscription that its Subscriber Max
@@ -21,7 +22,7 @@ import (
 // largest timestamp in it.
 type groupAges struct {
 	// config returns the subscriber's current config, whose MaxAge is the
-	// budget in milliseconds.
+	// budget.
 	config func() *SubscribeConfig
 	// timescale converts the budget to timestamp units.
 	timescale uint64
@@ -129,18 +130,18 @@ func (a *groupAges) observe(w *GroupWriter, ts uint64) {
 	}
 }
 
-// expired reports whether a group whose reach is reach is older than maxAge
-// milliseconds, relative to the newest frame. Caller MUST hold a.mu.
-func (a *groupAges) expired(reach, maxAge uint64) bool {
+// expired reports whether a group whose reach is reach is at least maxAge
+// old, relative to the newest frame. Caller MUST hold a.mu.
+func (a *groupAges) expired(reach uint64, maxAge time.Duration) bool {
 	if a.newest < reach {
 		// Timestamps went backwards; nothing proves the group is behind.
 		return false
 	}
 	age := a.newest - reach
-	// age / timescale >= maxAge / 1000, compared in 128 bits so neither
-	// product overflows.
-	ahi, alo := bits.Mul64(age, 1000)
-	bhi, blo := bits.Mul64(maxAge, a.timescale)
+	// age / timescale >= maxAge in seconds, compared in 128 bits so neither
+	// product overflows. maxAge is not negative: configs with one are refused.
+	ahi, alo := bits.Mul64(age, uint64(time.Second))
+	bhi, blo := bits.Mul64(uint64(max(maxAge, 0)), a.timescale)
 	return ahi > bhi || (ahi == bhi && alo >= blo)
 }
 
