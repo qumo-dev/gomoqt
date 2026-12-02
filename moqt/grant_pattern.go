@@ -10,21 +10,39 @@ import (
 //
 // Each pattern names a route beneath the Grant's Root: a pattern without a
 // trailing "/" matches that path and every path beneath it, matched per
-// segment; a pattern ending in "/" matches only paths beneath it; and a "*"
-// segment matches any one non-empty segment.
+// segment; a pattern ending in "/" matches only paths beneath it; and a
+// "{name}" segment, written as in a PathPattern, matches any one non-empty
+// segment. The name only documents the segment. A grant has no "{name...}"
+// or "{$}": a trailing "/" already covers a subtree, and a grant always
+// covers the paths beneath its route.
 type GrantPattern struct {
 	raw string
-	// segs holds the pattern's segments when it contains "*", and is nil for
-	// literal patterns.
-	segs []string
+	// segs holds the pattern's segments when it has a wildcard, and is nil
+	// for literal patterns.
+	segs []grantSegment
 	// trailing is whether a wildcard pattern ends in "/".
 	trailing bool
 }
 
+// grantSegment is one segment of a GrantPattern: a literal, or a "{name}"
+// wildcard matching any one non-empty segment.
+type grantSegment struct {
+	literal  string
+	wildcard bool
+}
+
+// matches reports whether got, one segment of a path, matches seg.
+func (seg grantSegment) matches(got string) bool {
+	if seg.wildcard {
+		return got != ""
+	}
+	return got == seg.literal
+}
+
 // ParseGrantPattern parses pattern relative to root, as a Grant's Publish and
 // Subscribe patterns are read: with root "/room/1/", "/alice" is
-// "/room/1/alice". root must be a prefix ending in "/" without "*", and pattern
-// must start with "/" with any "*" occupying an entire segment.
+// "/room/1/alice". root must be a prefix ending in "/" without braces, and
+// pattern must start with "/" with any brace in a whole "{name}" segment.
 func ParseGrantPattern(root, pattern string) (GrantPattern, error) {
 	if !isValidGrantRoot(root) {
 		return GrantPattern{}, fmt.Errorf("%w: root %q", ErrInvalidGrant, root)
@@ -35,7 +53,7 @@ func ParseGrantPattern(root, pattern string) (GrantPattern, error) {
 // isValidGrantRoot reports whether root may be a Grant's root: a prefix with
 // no wildcard.
 func isValidGrantRoot(root string) bool {
-	return isValidPrefix(root) && !strings.Contains(root, "*")
+	return isValidPrefix(root) && !strings.ContainsAny(root, "{}")
 }
 
 // joinGrantPattern parses pattern relative to root, which the caller has
@@ -45,17 +63,23 @@ func joinGrantPattern(root, pattern string) (GrantPattern, error) {
 		return GrantPattern{}, fmt.Errorf("%w: %q", ErrInvalidGrant, pattern)
 	}
 	s := strings.TrimSuffix(root, "/") + pattern
-	if !strings.Contains(s, "*") {
+	if !strings.ContainsAny(s, "{}") {
 		return GrantPattern{raw: s}, nil
 	}
 
-	var segs []string
+	var segs []grantSegment
 	for rest := strings.TrimSuffix(s[1:], "/"); ; {
 		seg, next, more := strings.Cut(rest, "/")
-		if seg != "*" && strings.Contains(seg, "*") {
+		switch _, kind := parseWildcard(seg); kind {
+		case segLiteral:
+			segs = append(segs, grantSegment{literal: seg})
+		case segWildcard:
+			segs = append(segs, grantSegment{wildcard: true})
+		case segRest, segAnchor:
+			return GrantPattern{}, fmt.Errorf("%w: %q: a grant has no {name...} or {$}; a trailing \"/\" covers a subtree", ErrInvalidGrant, s)
+		default:
 			return GrantPattern{}, fmt.Errorf("%w: %q", ErrInvalidGrant, s)
 		}
-		segs = append(segs, seg)
 		if !more {
 			return GrantPattern{
 				raw:      s,
@@ -89,11 +113,7 @@ func (p GrantPattern) Match(path BroadcastPath) bool {
 	rest := string(path[1:])
 	for i, seg := range p.segs {
 		got, after, more := strings.Cut(rest, "/")
-		if seg == "*" {
-			if got == "" {
-				return false
-			}
-		} else if got != seg {
+		if !seg.matches(got) {
 			return false
 		}
 		if i == len(p.segs)-1 {
@@ -127,11 +147,7 @@ func (p GrantPattern) intersectsPrefix(pfx prefix) bool {
 	rest := pfx[1 : len(pfx)-1]
 	for _, seg := range p.segs {
 		got, after, more := strings.Cut(rest, "/")
-		if seg == "*" {
-			if got == "" {
-				return false
-			}
-		} else if got != seg {
+		if !seg.matches(got) {
 			return false
 		}
 		if !more {

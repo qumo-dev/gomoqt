@@ -34,7 +34,8 @@ var (
 	ErrAuthEnded = errors.New("moqt: auth ended")
 
 	// ErrInvalidGrant is returned when a Grant is not valid: a Root that is not
-	// a prefix without "*", a pattern not beginning with "/" or misusing "*",
+	// a prefix without braces, a pattern not beginning with "/" or with a brace
+	// outside a whole "{name}" segment, a "{name...}" or "{$}" segment,
 	// patterns without a Root, a negative MaxAge, or a Grant too large for one
 	// AUTH_OK. Received on an Auth Stream, a malformed Root or pattern is a
 	// protocol violation.
@@ -54,9 +55,12 @@ var (
 // Publish and Subscribe are route patterns relative to Root: with Root
 // "/room/1/", "/alice" covers "/room/1/alice" and every path beneath it (as a
 // moq-lite-06 route), "/alice/" covers every path beneath "/room/1/alice/",
-// and "/" covers every path beneath the root. A whole segment may be "*",
-// matching any one non-empty segment, so "/*/audio" covers "/room/1/a/audio"
-// and every path beneath it. An empty segment, as in "/room//x", is a literal
+// and "/" covers every path beneath the root. A whole segment may be a
+// wildcard written "{name}" as in a PathPattern, matching any one non-empty
+// segment, so "/{user}/audio" covers "/room/1/a/audio" and every path beneath
+// it. The name only documents the segment. A grant has no "{name...}" or
+// "{$}": a trailing "/" covers a subtree, and a route always covers the paths
+// beneath it. A "*" is a literal character. An empty segment, as in "/room//x", is a literal
 // one.
 type Grant struct {
 	// Root is the directory the grant applies to, ending in "/".

@@ -45,15 +45,15 @@ func TestParseGrant(t *testing.T) {
 		grant   Grant
 		wantErr bool
 	}{
-		"empty grants nothing":       {grant: Grant{}},
-		"root only":                  {grant: Grant{Root: "/room/1/"}},
-		"patterns under a root":      {grant: Grant{Root: "/room/1/", Subscribe: []string{"/"}, Publish: []string{"/*/audio"}}},
-		"patterns without a root":    {grant: Grant{Subscribe: []string{"/"}}, wantErr: true},
-		"root that is a path":        {grant: Grant{Root: "/room/1"}, wantErr: true},
-		"root with a wildcard":       {grant: Grant{Root: "/room/*/", Subscribe: []string{"/"}}, wantErr: true},
-		"pattern without a slash":    {grant: Grant{Root: "/room/1/", Subscribe: []string{"host"}}, wantErr: true},
-		"pattern with embedded star": {grant: Grant{Root: "/room/1/", Subscribe: []string{"/a*"}}, wantErr: true},
-		"pattern with double star":   {grant: Grant{Root: "/room/1/", Subscribe: []string{"/**"}}, wantErr: true},
+		"empty grants nothing":              {grant: Grant{}},
+		"root only":                         {grant: Grant{Root: "/room/1/"}},
+		"patterns under a root":             {grant: Grant{Root: "/room/1/", Subscribe: []string{"/"}, Publish: []string{"/{id}/audio"}}},
+		"patterns without a root":           {grant: Grant{Subscribe: []string{"/"}}, wantErr: true},
+		"root that is a path":               {grant: Grant{Root: "/room/1"}, wantErr: true},
+		"root with a wildcard":              {grant: Grant{Root: "/room/{id}/", Subscribe: []string{"/"}}, wantErr: true},
+		"pattern without a slash":           {grant: Grant{Root: "/room/1/", Subscribe: []string{"host"}}, wantErr: true},
+		"pattern with an embedded wildcard": {grant: Grant{Root: "/room/1/", Subscribe: []string{"/a{id}"}}, wantErr: true},
+		"pattern with a rest wildcard":      {grant: Grant{Root: "/room/1/", Subscribe: []string{"/{rest...}"}}, wantErr: true},
 	}
 
 	for name, tt := range tests {
@@ -70,7 +70,7 @@ func TestParseGrant(t *testing.T) {
 }
 
 func TestParseGrant_PatternsJoinRoot(t *testing.T) {
-	g, err := parseGrant(Grant{Root: "/room/1/", Subscribe: []string{"/*/audio"}})
+	g, err := parseGrant(Grant{Root: "/room/1/", Subscribe: []string{"/{id}/audio"}})
 	require.NoError(t, err)
 
 	assert.True(t, matchAny(g.subscribe, "/room/1/alice/audio"))
@@ -93,8 +93,8 @@ func TestAuthScope_canList(t *testing.T) {
 		"publish-only cannot list": {grant: Grant{Root: "/room/1/", Publish: []string{"/"}}, prefix: "/room/1/", want: false},
 		"disjoint subscribe":       {grant: Grant{Root: "/", Subscribe: []string{"/public/"}}, prefix: "/private/", want: false},
 		"intersecting subscribe":   {grant: Grant{Root: "/", Subscribe: []string{"/room/1/alice"}}, prefix: "/room/1/", want: true},
-		"wildcard subscribe":       {grant: Grant{Root: "/", Subscribe: []string{"/room/*/alice"}}, prefix: "/room/1/", want: true},
-		"wildcard skips empty":     {grant: Grant{Root: "/", Subscribe: []string{"/room/*/alice"}}, prefix: "/room//", want: false},
+		"wildcard subscribe":       {grant: Grant{Root: "/", Subscribe: []string{"/room/{id}/alice"}}, prefix: "/room/1/", want: true},
+		"wildcard skips empty":     {grant: Grant{Root: "/", Subscribe: []string{"/room/{id}/alice"}}, prefix: "/room//", want: false},
 	}
 
 	for name, tt := range tests {
@@ -379,10 +379,17 @@ func TestAnnouncementWriter_AdmitsCoveringRoutesForNarrowSubscribe(t *testing.T)
 }
 
 // blockingWriter blocks every Write until release is closed, modelling a peer
-// that stopped reading.
-type blockingWriter struct{ release <-chan struct{} }
+// that stopped reading. It signals blocked on its first Write.
+type blockingWriter struct {
+	blocked chan<- struct{}
+	release <-chan struct{}
+}
 
 func (w blockingWriter) Write(p []byte) (int, error) {
+	select {
+	case w.blocked <- struct{}{}:
+	default:
+	}
 	<-w.release
 	return len(p), nil
 }
@@ -397,18 +404,25 @@ func TestAnnouncementWriter_rescope_DoesNotWaitOnAStalledPeer(t *testing.T) {
 	defer endBob()
 	require.NoError(t, aw.init(map[*Announcement]struct{}{annBob: {}}))
 
+	blocked := make(chan struct{}, 1)
 	release := make(chan struct{})
 	stream.mu.Lock()
-	stream.writeTo = blockingWriter{release: release}
+	stream.writeTo = blockingWriter{blocked: blocked, release: release}
 	stream.mu.Unlock()
 
-	// Widening reveals bob, whose ANNOUNCE_START blocks; a later change must
-	// still return at once.
+	// Widening reveals bob, whose ANNOUNCE_START blocks on the peer.
+	require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/"}}))
+	aw.rescope()
+	select {
+	case <-blocked:
+	case <-time.After(time.Second):
+		t.Fatal("the ANNOUNCE_START never reached the stream")
+	}
+
+	// A later change still returns at once.
+	require.NoError(t, writer.Grant(Grant{Root: "/room/", Publish: []string{"/"}}))
 	returned := make(chan struct{})
 	go func() {
-		require.NoError(t, writer.Grant(Grant{Root: "/room/", Subscribe: []string{"/"}}))
-		aw.rescope()
-		require.NoError(t, writer.Grant(Grant{Root: "/room/", Publish: []string{"/"}}))
 		aw.rescope()
 		close(returned)
 	}()

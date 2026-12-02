@@ -97,7 +97,7 @@ export async function readAuthReply(
 
 // invalidGrant describes what makes m's grant invalid, as Go's parseGrant
 // judges it, or returns undefined for a valid one: a root is a prefix of
-// broadcast paths without "*", a grant without one has no patterns, and each
+// broadcast paths without braces, a grant without one has no patterns, and each
 // pattern is a route pattern beneath it.
 function invalidGrant(m: AuthOkMessage): string | undefined {
 	const patterns = [...m.publishPatterns, ...m.subscribePatterns];
@@ -105,7 +105,8 @@ function invalidGrant(m: AuthOkMessage): string | undefined {
 		return patterns.length === 0 ? undefined : "patterns without a root";
 	}
 	if (
-		!m.root.startsWith("/") || !(m.root === "/" || m.root.endsWith("/")) || m.root.includes("*")
+		!m.root.startsWith("/") || !(m.root === "/" || m.root.endsWith("/")) ||
+		/[{}]/.test(m.root)
 	) {
 		return `root ${JSON.stringify(m.root)}`;
 	}
@@ -118,15 +119,16 @@ function invalidGrant(m: AuthOkMessage): string | undefined {
 }
 
 // validGrantPattern reports whether s is a grant pattern: a path starting with
-// "/" in which any "*" occupies a whole segment.
+// "/" in which any brace belongs to a whole "{name}" segment. A grant has no
+// "{name...}" or "{$}".
 function validGrantPattern(s: string): boolean {
 	if (!s.startsWith("/")) return false;
-	if (!s.includes("*")) return true;
-	for (const seg of s.slice(1).split("/")) {
-		if (seg !== "*" && seg.includes("*")) return false;
-	}
-	return true;
+	if (!/[{}]/.test(s)) return true;
+	return s.slice(1).split("/").every((seg) => !/[{}]/.test(seg) || WILDCARD_SEGMENT.test(seg));
 }
+
+/** A "{name}" segment, its name as net/http reads it. */
+const WILDCARD_SEGMENT = /^\{[\p{L}_][\p{L}\p{Nd}_]*\}$/u;
 
 /**
  * A token presented to the peer, and what the peer granted for it. It lasts

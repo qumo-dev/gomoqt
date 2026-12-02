@@ -574,8 +574,8 @@ func TestAnnouncementReader_PublishGrantCoversRouteSubtree(t *testing.T) {
 		"route grant covers itself":              {publish: []string{"/alice"}, suffix: "1/alice", wantAdmit: true},
 		"route grant covers beneath":             {publish: []string{"/alice"}, suffix: "1/alice/hd", wantAdmit: true},
 		"route grant skips half a segment":       {publish: []string{"/alice"}, suffix: "1/alicex", wantAdmit: false},
-		"wildcard grant covers a route":          {publish: []string{"/*/cam"}, suffix: "1/a/cam", wantAdmit: true},
-		"wildcard grant covers beneath":          {publish: []string{"/*/cam"}, suffix: "1/a/cam/hd", wantAdmit: true},
+		"wildcard grant covers a route":          {publish: []string{"/{id}/cam"}, suffix: "1/a/cam", wantAdmit: true},
+		"wildcard grant covers beneath":          {publish: []string{"/{id}/cam"}, suffix: "1/a/cam/hd", wantAdmit: true},
 		"trailing prefix requires child segment": {publish: []string{"/alice/"}, suffix: "1/alice", wantAdmit: false},
 		"trailing prefix covers beneath":         {publish: []string{"/alice/"}, suffix: "1/alice/hd", wantAdmit: true},
 	}

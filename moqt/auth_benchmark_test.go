@@ -23,7 +23,7 @@ func benchScope(b *testing.B, grants int, pattern func(i int) string) *authScope
 func roomPrefix(i int) string { return fmt.Sprintf("/room/%d/", i) }
 
 // roomWildcard returns a distinct wildcard pattern for each i.
-func roomWildcard(i int) string { return fmt.Sprintf("/room/*/host%d", i) }
+func roomWildcard(i int) string { return fmt.Sprintf("/room/{id}/host%d", i) }
 
 // BenchmarkAuthScope_canSubscribe checks a path no grant covers, so every
 // grant is scanned: the cost of a refused request, and the upper bound of an
@@ -80,8 +80,8 @@ func BenchmarkAuthWriter_Grant(b *testing.B) {
 		},
 		{
 			"wildcard",
-			Grant{Root: "/", Subscribe: []string{"/room/*/host"}, Publish: []string{"/room/*/"}},
-			Grant{Root: "/", Subscribe: []string{"/room/*/guest"}, Publish: []string{"/room/*/"}},
+			Grant{Root: "/", Subscribe: []string{"/room/{id}/host"}, Publish: []string{"/room/{id}/"}},
+			Grant{Root: "/", Subscribe: []string{"/room/{id}/guest"}, Publish: []string{"/room/{id}/"}},
 		},
 	}
 	for _, gc := range grants {
@@ -123,7 +123,7 @@ var benchGrantPatterns = []struct {
 }{
 	{"route", "/123/alice", "/room/123/alice/hd", "/room/123/bob"},
 	{"beneath", "/123/", "/room/123/alice", "/room/124/alice"},
-	{"wildcard", "/*/host", "/room/123/host", "/room/123/guest"},
+	{"wildcard", "/{id}/host", "/room/123/host", "/room/123/guest"},
 }
 
 func BenchmarkGrantPattern_Match(b *testing.B) {
