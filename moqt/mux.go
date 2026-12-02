@@ -108,7 +108,7 @@ func (mux *TrackMux) PublishFunc(ctx context.Context, path BroadcastPath, f func
 //
 // The path is announced as a route (moq-lite-06 §5.1.1), but the handler
 // serves only that path: a subscription to a path beneath it is refused with
-// SubscribeErrorCodeNotFound.
+// SubscribeErrorCodeNotFound unless a pattern registered with Handle serves it.
 func (mux *TrackMux) Publish(ctx context.Context, path BroadcastPath, handler TrackHandler) {
 	if ctx == nil {
 		panic("[TrackMux] nil context")
@@ -439,6 +439,9 @@ func (mux *TrackMux) trackInfo(path BroadcastPath, name TrackName) (PublishInfo,
 // handlerTrackInfo is trackInfo for the Announcement and handler a TrackMux
 // resolved path to, so a caller that already resolved it does not again.
 func handlerTrackInfo(ann *Announcement, handler TrackHandler, path BroadcastPath, name TrackName) (PublishInfo, bool) {
+	// The path is announced if any TrackMux on the way publishes it, even
+	// when a nested one serves it through a pattern.
+	announced := ann != nil
 	for range maxRouteDepth {
 		switch h := handler.(type) {
 		case *TrackMux:
@@ -446,11 +449,12 @@ func handlerTrackInfo(ann *Announcement, handler TrackHandler, path BroadcastPat
 			if ann, handler, ok = h.handler(path); !ok {
 				return PublishInfo{}, false
 			}
+			announced = announced || ann != nil
 			continue
 		case TrackInfoProvider:
 			return h.TrackInfo(path, name)
 		}
-		return PublishInfo{}, ann != nil
+		return PublishInfo{}, announced
 	}
 	return PublishInfo{}, false
 }

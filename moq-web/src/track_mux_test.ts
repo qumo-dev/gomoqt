@@ -857,3 +857,56 @@ Deno.test("TrackMux - Additional Coverage", async (t) => {
 		},
 	);
 });
+
+Deno.test("TrackMux - a mux that reaches itself ends the track", async () => {
+	const mux = new TrackMux();
+	const [ctx, cancel] = withCancelCause(background());
+	await mux.publish(ctx.done(), "/loop", mux);
+	const codes: number[] = [];
+	const track = {
+		broadcastPath: "/loop",
+		trackName: "video",
+		async closeWithError(code: number): Promise<void> {
+			codes.push(code);
+		},
+		async close(): Promise<void> {},
+	} as unknown as TrackWriter;
+
+	await mux.serveTrack(track);
+	assertEquals(codes, [SubscribeErrorCode.InternalError]);
+	assertEquals(mux.trackInfo("/loop", "video"), undefined);
+
+	// The bound counts nested routings only, so the same track routes again.
+	await mux.serveTrack(track);
+	assertEquals(codes, [SubscribeErrorCode.InternalError, SubscribeErrorCode.InternalError]);
+
+	cancel(undefined);
+});
+
+Deno.test("TrackMux - eight nested muxes still serve", async () => {
+	const [ctx, cancel] = withCancelCause(background());
+	const handler = new MockTrackHandler();
+	let mux = new TrackMux();
+	await mux.publish(ctx.done(), "/live", handler);
+	for (let i = 1; i < 8; i++) {
+		const outer = new TrackMux();
+		await outer.publish(ctx.done(), "/live", mux);
+		mux = outer;
+	}
+	const track = {
+		broadcastPath: "/live",
+		trackName: "video",
+		async closeWithError(): Promise<void> {},
+		async close(): Promise<void> {},
+	} as unknown as TrackWriter;
+
+	await mux.serveTrack(track);
+	assertEquals(handler.calls.length, 1);
+	assertEquals(mux.trackInfo("/live", "video")?.timescale, 1000);
+
+	const ninth = new TrackMux();
+	await ninth.publish(ctx.done(), "/live", mux);
+	assertEquals(ninth.trackInfo("/live", "video"), undefined);
+
+	cancel(undefined);
+});

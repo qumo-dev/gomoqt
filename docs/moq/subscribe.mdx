@@ -56,7 +56,7 @@ A publisher may answer a subscription with a redirect instead of serving it. `Se
 ```go
     dialer := moqt.Dialer{
         CheckRedirect: func(to moqt.Redirect, via []moqt.Redirect) error {
-            if len(via) > 0 && strings.HasPrefix(string(via[0].BroadcastPath), "/public/") &&
+            if strings.HasPrefix(string(via[0].BroadcastPath), "/public/") &&
                 !strings.HasPrefix(string(to.BroadcastPath), "/acme/") {
                 return moqt.ErrStopRedirect // the caller decides
             }

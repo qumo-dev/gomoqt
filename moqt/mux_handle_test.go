@@ -193,9 +193,8 @@ func TestTrackMux_Handle_EndsWithContext(t *testing.T) {
 	cancel()
 
 	assert.Eventually(t, func() bool {
-		_, _, ok := mux.handler("/room/1")
-		return !ok
-	}, time.Second, time.Millisecond)
+		return len(patternHandlersOf(t, mux)) == 0
+	}, time.Second, time.Millisecond, "an ended pattern is removed")
 }
 
 func TestTrackMux_Handle_InvalidPattern(t *testing.T) {
@@ -300,6 +299,18 @@ func TestTrackMux_trackInfo_ThroughANestedMux(t *testing.T) {
 	assert.Equal(t, PublishInfo{}, got)
 	_, found = outer.trackInfo("/live/bob", "video")
 	assert.False(t, found, "a path the inner mux does not serve")
+}
+
+func TestTrackMux_trackInfo_PublishedMuxServingByPattern(t *testing.T) {
+	inner := NewTrackMux(0)
+	inner.HandleFunc(t.Context(), "/live/{user}", func(*TrackWriter) {})
+	outer := NewTrackMux(0)
+	outer.Publish(t.Context(), "/live/alice", inner)
+
+	got, found := outer.trackInfo("/live/alice", "video")
+
+	require.True(t, found, "an announced path gets the defaults when a nested pattern serves it")
+	assert.Equal(t, PublishInfo{}, got)
 }
 
 func TestTrackMux_ServeTrack_AnnouncedPathClearsValues(t *testing.T) {
