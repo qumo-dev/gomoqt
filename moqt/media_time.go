@@ -6,41 +6,112 @@ import (
 	"time"
 )
 
-// MediaTime returns tick n of a clock of rate ticks per second as a duration,
-// rounded to the nearest nanosecond: a frame timestamp at the track's
-// Timescale (MediaTime(frame.Timestamp, info.Timescale)), a sample number at
-// the sample rate, an RTP timestamp at 90000, or, at 30000/1001 frames a
-// second, frame f as MediaTime(f*1001, 30000).
+// MediaTime is a timestamp together with its timescale, the number of
+// timestamp units per second: a frame's Timestamp at its track's Timescale, a
+// sample number at the sample rate, an RTP timestamp at 90000, or frame f at
+// 30000/1001 frames a second as NewMediaTime(f*1001, 30000).
 //
-// Computing each time from its tick keeps the error below a nanosecond, where
-// adding up an interval such as time.Second/48000 accumulates it. A result past
-// the largest Duration is the largest Duration. A rate of 0 is
-// DefaultTimescale, as a PublishInfo's zero Timescale is.
-func MediaTime(n, rate uint64) time.Duration {
-	ns, ok := mulDivRound(n, uint64(time.Second), defaultedTimescale(rate))
+// Its conversions are computed in 128 bits and rounded once, to the nearest, so
+// computing each time from its timestamp does not drift where adding up an
+// interval such as time.Second/48000 would, and no product overflows.
+// For timescales up to 1e9, MediaTimeOf(t.Duration(), t.Timescale()) has t's
+// timestamp, as long as Duration did not stop at the largest Duration. The
+// zero MediaTime is timestamp 0 at DefaultTimescale.
+type MediaTime struct {
+	ts        uint64
+	timescale uint64
+}
+
+// NewMediaTime returns timestamp ts at timescale units per second. A timescale
+// of 0 is DefaultTimescale, as a PublishInfo's zero Timescale is.
+func NewMediaTime(ts, timescale uint64) MediaTime {
+	return MediaTime{ts: ts, timescale: defaultedTimescale(timescale)}
+}
+
+// MediaTimeOf returns d as a timestamp at timescale units per second, rounded
+// to the nearest: frame.Timestamp = MediaTimeOf(elapsed, info.Timescale).Timestamp().
+// A negative d is 0, and a timestamp past the largest uint64 is the largest
+// uint64. A timescale of 0 is DefaultTimescale.
+func MediaTimeOf(d time.Duration, timescale uint64) MediaTime {
+	return NewMediaTime(0, timescale).Add(d)
+}
+
+// Timestamp returns the timestamp, in units of Timescale.
+func (t MediaTime) Timestamp() uint64 { return t.ts }
+
+// Timescale returns the number of timestamp units per second, never 0.
+func (t MediaTime) Timescale() uint64 { return t.orDefault().timescale }
+
+// Duration returns the time from timestamp 0 to t, rounded to the nearest
+// nanosecond. A result past the largest Duration is the largest Duration.
+func (t MediaTime) Duration() time.Duration {
+	t = t.orDefault()
+	ns, ok := mulDivRound(t.ts, uint64(time.Second), t.timescale)
 	if !ok || ns > math.MaxInt64 {
 		return math.MaxInt64
 	}
 	return time.Duration(ns)
 }
 
-// MediaTicks returns d in ticks of a clock of rate ticks per second, rounded to
-// the nearest: the inverse of MediaTime, as frame.Timestamp =
-// MediaTicks(elapsed, info.Timescale). A negative d is 0, and a result past the
-// largest uint64 is the largest uint64. A rate of 0 is DefaultTimescale.
+// Add returns t moved by d, which is rounded to the nearest unit of t's
+// timescale first. A result below 0 is 0, and one past the largest uint64 is
+// the largest uint64.
 //
-// For rates up to 1e9, MediaTicks(MediaTime(n, rate), rate) is n, as long as
-// MediaTime(n, rate) did not stop at the largest Duration. A frame carries its
-// timestamp as a delta of at most 2^61-1 from the previous one, and a group's
-// first frame from 0, so a first frame's timestamp is at most 2^61-1.
-func MediaTicks(d time.Duration, rate uint64) uint64 {
-	if d <= 0 {
-		return 0
+// Each call rounds d on its own, so adding an interval that is not a whole
+// number of units, such as time.Second/30 at 1000, again and again
+// accumulates the rounding: add the total from a fixed base,
+// base.Add(time.Duration(n)*interval), instead.
+func (t MediaTime) Add(d time.Duration) MediaTime {
+	t = t.orDefault()
+	// The magnitude of d, valid for math.MinInt64 too.
+	mag := uint64(d)
+	if d < 0 {
+		mag = -mag
 	}
-	t, ok := mulDivRound(uint64(d), defaultedTimescale(rate), uint64(time.Second))
+	units, ok := mulDivRound(mag, t.timescale, uint64(time.Second))
+	switch {
+	case d >= 0 && (!ok || units > math.MaxUint64-t.ts):
+		t.ts = math.MaxUint64
+	case d >= 0:
+		t.ts += units
+	case !ok || units > t.ts:
+		t.ts = 0
+	default:
+		t.ts -= units
+	}
+	return t
+}
+
+// Sub returns the time from u to t, which may be at different timescales,
+// computed from their Durations and so within a nanosecond while neither
+// Duration stops at the largest Duration. Sub is 0 for two MediaTimes of one
+// instant at different timescales, where == compares timestamp and timescale
+// and reports them unequal.
+func (t MediaTime) Sub(u MediaTime) time.Duration {
+	return t.Duration() - u.Duration()
+}
+
+// In returns t at another timescale, rounded to the nearest unit, as
+// NewMediaTime(rtpTimestamp, 48000).In(1_000_000) gives microseconds. A
+// timestamp past the largest uint64 is the largest uint64. A timescale of 0 is
+// DefaultTimescale.
+//
+// Unlike time.Time's In, a coarser timescale loses what it cannot represent, so
+// converting back need not give t's timestamp.
+func (t MediaTime) In(timescale uint64) MediaTime {
+	t = t.orDefault()
+	to := NewMediaTime(0, timescale)
+	ts, ok := mulDivRound(t.ts, to.timescale, t.timescale)
 	if !ok {
-		return math.MaxUint64
+		ts = math.MaxUint64
 	}
+	to.ts = ts
+	return to
+}
+
+// orDefault gives the zero MediaTime its DefaultTimescale.
+func (t MediaTime) orDefault() MediaTime {
+	t.timescale = defaultedTimescale(t.timescale)
 	return t
 }
 

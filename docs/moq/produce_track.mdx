@@ -229,15 +229,18 @@ func (h *trackHandler) TrackInfo(name moqt.TrackName) (moqt.PublishInfo, bool) {
 }
 ```
 
-`Frame.Timestamp` is a number of the track's `Timescale` units, which a relay passes on as it is. To work in time, convert at the edges with `moqt.MediaTime` (ticks to a `time.Duration`) and `moqt.MediaTicks` (the inverse), computing each timestamp from its position rather than adding up an interval, which accumulates rounding:
+`Frame.Timestamp` is a number of the track's `Timescale` units, which a relay passes on as it is. To work in time, convert at the edges with `moqt.MediaTime`, a timestamp together with its timescale. It computes each conversion in 128 bits and rounds once, so a timestamp computed from its position does not drift the way adding up an interval does:
 
 ```go
-	frame.Timestamp = moqt.MediaTicks(elapsed, info.Timescale)
-	at := moqt.MediaTime(frame.Timestamp, info.Timescale)
-	frame.Timestamp = n * 1001 * 3 // frame n at 29.97 fps, with Timescale 90000
+	frame.Timestamp = moqt.MediaTimeOf(elapsed, info.Timescale).Timestamp()           // a time.Duration as a timestamp
+	at := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Duration()                // a timestamp as a time.Duration
+	frame.Timestamp = moqt.NewMediaTime(n*1001, 30_000).In(info.Timescale).Timestamp() // frame n at 29.97 fps
+	us := moqt.NewMediaTime(rtpTimestamp, 48_000).In(1_000_000).Timestamp()           // another timescale
+	later := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Add(20 * time.Second)  // 20 s later
+	lag := audio.Sub(video)                                                            // a time.Duration, across timescales
 ```
 
-A zero `Timescale` is `DefaultTimescale` for both. A subscriber that needs the timescale asks for it with `Session.TrackInfo`.
+`Add` rounds its duration to a unit on each call, so add a total from a fixed base (`base.Add(time.Duration(n) * interval)`) rather than an interval again and again. A zero timescale is `DefaultTimescale`. A subscriber that needs the timescale asks for it with `Session.TrackInfo`.
 
 TRACK_INFO is intentionally out-of-band from the catalog: catalog fields (`msf.Track`) describe *content*, while `PublishInfo` carries *transport scheduling* hints, and the two live in different layers by design — `msf.Track` has no `Priority` field to source it from.
 
