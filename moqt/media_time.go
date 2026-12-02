@@ -58,7 +58,7 @@ func (t MediaTime) Duration() time.Duration {
 // the largest uint64.
 //
 // Each call rounds d on its own, so adding an interval that is not a whole
-// number of units, such as time.Second/30 at 90000, again and again
+// number of units, such as time.Second/30 at 1000, again and again
 // accumulates the rounding: add the total from a fixed base,
 // base.Add(time.Duration(n)*interval), instead.
 func (t MediaTime) Add(d time.Duration) MediaTime {
@@ -83,7 +83,10 @@ func (t MediaTime) Add(d time.Duration) MediaTime {
 }
 
 // Sub returns the time from u to t, which may be at different timescales,
-// computed from their Durations and so within a nanosecond.
+// computed from their Durations and so within a nanosecond while neither
+// Duration stops at the largest Duration. Sub is 0 for two MediaTimes of one
+// instant at different timescales, where == compares timestamp and timescale
+// and reports them unequal.
 func (t MediaTime) Sub(u MediaTime) time.Duration {
 	return t.Duration() - u.Duration()
 }
