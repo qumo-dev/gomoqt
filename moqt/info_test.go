@@ -38,7 +38,7 @@ func TestPublishInfo_TimescaleOrDefault(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, tt.info.timescaleOrDefault())
+			assert.Equal(t, tt.expected, defaultedTimescale(tt.info.Timescale))
 		})
 	}
 }
