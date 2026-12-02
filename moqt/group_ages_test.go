@@ -68,6 +68,23 @@ func TestGroupAges_Expiry(t *testing.T) {
 	}
 }
 
+// A frame refused for its timestamp leaves the other groups' expiry as it was.
+func TestGroupAges_RefusedTimestampIsNotObserved(t *testing.T) {
+	config := &SubscribeConfig{MaxAge: time.Second}
+	ages := &groupAges{config: func() *SubscribeConfig { return config }}
+	g1, s1 := agedGroup(t, ages, 1)
+	writeAt(t, g1, 0)
+	g2, _ := agedGroup(t, ages, 2)
+	f := NewFrame(0)
+	f.Timestamp = -time.Hour
+
+	err := g2.WriteFrame(f)
+	writeAt(t, g2, 500)
+
+	assert.ErrorIs(t, err, ErrTimestampOutOfRange)
+	assert.Empty(t, s1.CancelWriteCodes(), "group 2 starts at 500 ms, half a second past group 1")
+}
+
 func TestGroupAges_SuccessorWithoutFrameNeverExpires(t *testing.T) {
 	config := &SubscribeConfig{MaxAge: 0}
 	ages := &groupAges{config: func() *SubscribeConfig { return config }}

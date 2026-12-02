@@ -65,6 +65,11 @@ func (sgs *GroupWriter) WriteFrame(frame *Frame) error {
 	if frame == nil {
 		return nil
 	}
+	// Refused before Max Age sees it: a timestamp that cannot be sent would
+	// otherwise skew the expiry of the track's other groups.
+	if _, ok := sgs.codec.scale.units(frame.Timestamp); !ok {
+		return ErrTimestampOutOfRange
+	}
 
 	if sgs.ages != nil {
 		sgs.ages.observe(sgs, frame.Timestamp)

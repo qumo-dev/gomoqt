@@ -37,8 +37,8 @@ func MediaTime(n, rate uint64) time.Duration {
 // there are timescale per second. Zero is DefaultTimescale.
 //
 // Both directions round to the nearest, so units come back unchanged through a
-// Duration at any timescale up to maxTimescale: a relay passes timestamps on
-// exactly.
+// Duration at any timescale up to maxTimescale: a relay that sends them at the
+// timescale it received them at passes them on exactly.
 type timescale uint64
 
 func (s timescale) orDefault() uint64 {

@@ -220,3 +220,19 @@ func TestSession_Subscribe_WithoutTrackInfo(t *testing.T) {
 	assert.Equal(t, SubscribeErrorCodeNotFound, subErr.SubscribeErrorCode())
 	assert.ErrorContains(t, err, "TRACK_INFO")
 }
+
+// A track whose TRACK_INFO cannot be sent is not served either: its
+// subscription is refused, not torn down after it started.
+func TestSession_Subscribe_TrackInfoCannotBeSent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	mux := NewTrackMux(0)
+	mux.Publish(ctx, "/live", publishTimes{times: []time.Duration{0}, scale: maxTimescale + 1, found: true})
+	sess := dialRedirectServer(t, ctx, "moqt", startRedirectServer(t, mux, nil), nil, NewTrackMux(0))
+
+	_, err := sess.Subscribe(ctx, "/live", "t", nil)
+
+	var subErr *SubscribeError
+	require.ErrorAs(t, err, &subErr)
+	assert.Equal(t, SubscribeErrorCodeInternal, subErr.SubscribeErrorCode())
+}

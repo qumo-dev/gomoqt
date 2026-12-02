@@ -1215,7 +1215,13 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 		func() { sess.removeTrackWriter(SubscribeID(sm.SubscribeID)) },
 	)
 	track.redirectAllowed = sess.redirectAllowed
-	track.scale = sess.publishScale(handler, TrackName(sm.TrackName))
+	scale, err := sess.publishScale(handler, TrackName(sm.TrackName))
+	if err != nil {
+		sess.logError("subscribe", fmt.Errorf("track %q: %w", sm.TrackName, err))
+		cancelStreamWithError(stream, transport.StreamErrorCode(SubscribeErrorCodeInternal))
+		return
+	}
+	track.scale = scale
 	trackCtx, cancelTrack := sess.streamContext(stream)
 	track.ctx = context.WithValue(trackCtx, biStreamTypeCtxKey, message.StreamTypeSubscribe)
 	sess.addTrackWriter(SubscribeID(sm.SubscribeID), track)
@@ -1239,14 +1245,15 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 }
 
 // publishScale is the timescale a track's frames are sent in: the one TRACK_INFO
-// answers, which its handler decides.
-func (sess *Session) publishScale(handler TrackHandler, name TrackName) timescale {
+// answers, which its handler decides. It fails for a track whose TRACK_INFO is
+// refused for its values, which is then not served either.
+func (sess *Session) publishScale(handler TrackHandler, name TrackName) (timescale, error) {
 	if provider, ok := handler.(TrackInfoProvider); ok {
 		if info, found := provider.TrackInfo(name); found {
-			return timescale(info.Timescale)
+			return timescale(info.Timescale), info.validate()
 		}
 	}
-	return 0
+	return 0, nil
 }
 
 // handleTrackStream decodes a TRACK message and responds with the track's
@@ -1282,8 +1289,8 @@ func (sess *Session) handleTrackStream(stream transport.Stream) {
 		info = i
 	}
 
-	if info.MaxAge < 0 || info.Timescale > maxTimescale {
-		sess.logError("track info", fmt.Errorf("track %q: MaxAge %v or timescale %d cannot be sent", tm.TrackName, info.MaxAge, info.Timescale))
+	if err := info.validate(); err != nil {
+		sess.logError("track info", fmt.Errorf("track %q: %w", tm.TrackName, err))
 		cancelStreamWithError(stream, transport.StreamErrorCode(SubscribeErrorCodeInternal))
 		return
 	}
@@ -1416,7 +1423,13 @@ func (sess *Session) handleFetchStream(stream transport.Stream) {
 	group := newGroupWriter(stream, req.GroupSequence, nil)
 	group.frameStart, group.frameEnd = req.frameStart, req.frameEnd
 	_, trackHandler := sess.mux.TrackHandler(req.BroadcastPath)
-	group.codec.scale = sess.publishScale(trackHandler, req.TrackName)
+	scale, err := sess.publishScale(trackHandler, req.TrackName)
+	if err != nil {
+		sess.logError("fetch", fmt.Errorf("track %q: %w", req.TrackName, err))
+		cancelStreamWithError(stream, transport.StreamErrorCode(InternalGroupErrorCode))
+		return
+	}
+	group.codec.scale = scale
 
 	stop := context.AfterFunc(req.Context(), func() {
 		// Cancel the stream when the context is done

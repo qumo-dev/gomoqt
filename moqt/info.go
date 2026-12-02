@@ -30,6 +30,17 @@ type PublishInfo struct {
 	Timescale uint64
 }
 
+// validate reports why a track's properties cannot be sent in TRACK_INFO.
+func (pi PublishInfo) validate() error {
+	if pi.MaxAge < 0 {
+		return errNegativeMaxAge
+	}
+	if pi.Timescale > maxTimescale {
+		return fmt.Errorf("moqt: timescale %d is finer than a nanosecond", pi.Timescale)
+	}
+	return nil
+}
+
 func (pi PublishInfo) String() string {
 	return fmt.Sprintf("{ priority: %d, max_age: %s, timescale: %d }", pi.Priority, pi.MaxAge, pi.Timescale)
 }
