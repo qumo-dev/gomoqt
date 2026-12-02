@@ -3,14 +3,22 @@ package moqt
 import (
 	"errors"
 	"io"
+	"math"
+	"sync"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
 )
 
-// frameHeaderSize reserves room in the frame buffer for the wire prefix:
-// a Timestamp Delta varint (up to 8 bytes) followed by a Message Length
-// varint (up to 8 bytes).
-const frameHeaderSize = 16
+// frameWriteChunk is the most of a frame that encode copies to write it
+// together with its wire prefix: a few packets, so that a short frame takes one
+// write and a long one does not start with a packet holding the prefix alone.
+const frameWriteChunk = 4 * 1024
+
+// frameWriteBuffers holds the buffers encode assembles that first write in.
+var frameWriteBuffers = sync.Pool{New: func() any {
+	b := make([]byte, 0, frameWriteChunk)
+	return &b
+}}
 
 // frameReadChunk is the least a frame's buffer grows by while its payload is
 // read, so a large frame is read in a few doubling steps.
@@ -26,6 +34,9 @@ const frameReadChunk = 64 * 1024
 //	dst.Reset()
 //	dst.Timestamp = src.Timestamp
 //	dst.Write(src.Body())
+//
+// Writing a frame to a group does not change it, so one frame may be written
+// to several groups at once, as long as nothing modifies it meanwhile.
 type Frame struct {
 	// Timestamp is the frame's presentation timestamp, expressed in the
 	// track's Timescale (units per second, carried in TRACK_INFO).
@@ -33,9 +44,7 @@ type Frame struct {
 	// on the same group stream; the first frame is delta-encoded from 0.
 	Timestamp uint64
 
-	buf    []byte
-	header [frameHeaderSize]byte
-	body   []byte
+	body []byte
 }
 
 // NewFrame creates a new Frame with the specified payload capacity.
@@ -61,14 +70,9 @@ func (f *Frame) Body() []byte {
 	return f.body
 }
 
+// init moves the payload to a new buffer of the given capacity.
 func (f *Frame) init(cap int) {
-	f.buf = make([]byte, frameHeaderSize+cap)
-	body := f.buf[frameHeaderSize:frameHeaderSize]
-	if f.body != nil {
-		body = body[:len(f.body)]
-		copy(body, f.body)
-	}
-	f.body = body
+	f.body = append(make([]byte, 0, cap), f.body...)
 }
 
 // append appends bytes to the frame payload and grows the buffer when needed.
@@ -94,8 +98,9 @@ func (f *Frame) Cap() int {
 }
 
 // encode writes the frame in MOQ format: zigzag timestamp delta relative to
-// prevTimestamp, varint length, then payload. The prefix is encoded into the
-// header area of the frame buffer to minimize allocations and writes.
+// prevTimestamp, varint length, then payload. It only reads the frame: the
+// prefix depends on the stream it is written to, and a blocked Write holds on to
+// its buffer, so neither may live in a frame several streams share.
 func (f *Frame) encode(w io.Writer, prevTimestamp uint64) error {
 	// The timestamp delta is zigzag-mapped then varint-encoded, which only
 	// fits a 62-bit value. A delta outside [-2^61, 2^61-1] would overflow the
@@ -108,20 +113,29 @@ func (f *Frame) encode(w io.Writer, prevTimestamp uint64) error {
 		maxFrameTimestampDelta = int64(1)<<61 - 1
 		minFrameTimestampDelta = -int64(1) << 61
 	)
+	if f.Timestamp > math.MaxInt64 {
+		// It would wrap to a negative timestamp, which no receiver accepts.
+		return ErrTimestampOutOfRange
+	}
 	signed := int64(f.Timestamp) - int64(prevTimestamp)
 	if signed > maxFrameTimestampDelta || signed < minFrameTimestampDelta {
 		return ErrTimestampOutOfRange
 	}
 	delta := message.ZigzagEncode(signed)
-	l := uint64(len(f.body))
 
-	prefix, _ := message.WriteVarint(f.header[:0], delta)
-	prefix, _ = message.WriteMessageLength(prefix, l)
-
-	start := frameHeaderSize - len(prefix)
-	copy(f.buf[start:], prefix)
-	end := frameHeaderSize + len(f.body)
-	_, err := w.Write(f.buf[start:end])
+	buf := frameWriteBuffers.Get().(*[]byte)
+	defer frameWriteBuffers.Put(buf)
+	b, _ := message.WriteVarint((*buf)[:0], delta)
+	b, _ = message.WriteMessageLength(b, uint64(len(f.body)))
+	n := min(len(f.body), cap(b)-len(b))
+	b = append(b, f.body[:n]...)
+	if _, err := w.Write(b); err != nil {
+		return err
+	}
+	if n == len(f.body) {
+		return nil
+	}
+	_, err := w.Write(f.body[n:])
 	return err
 }
 
@@ -168,7 +182,6 @@ func (f *Frame) decode(src io.Reader, prevTimestamp uint64) error {
 	f.body = f.body[:0]
 	for remaining := int(num); remaining > 0; {
 		if len(f.body) == cap(f.body) {
-			// init keeps the frame invariant that f.body is a subslice of f.buf.
 			f.init(min(len(f.body)+remaining, max(frameReadChunk, 2*cap(f.body))))
 		}
 		start := len(f.body)

@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`Frame.WriteTo` reports the bytes written by a write that failed partway**, as `io.WriterTo` asks, instead of 0.
+- **One `Frame` can be written to several groups at once (`moqt`).** The wire prefix was built in the frame's own buffer, so a frame shared by subscribers whose timestamp deltas differ (a group started partway) could reach one of them with the other's prefix.
+- **`GroupWriter.WriteFrame` refuses a `Timestamp` above the largest int64** with `ErrTimestampOutOfRange`; it was sent as a negative one, which the receiver rejects.
 - **moq-web: a truncated SUBSCRIBE, SUBSCRIBE_UPDATE, FETCH or GROUP field is a decode error.** It used to decode as `NaN`, which a Max Age check could turn into a thrown `RangeError` on the publisher. These messages also reject trailing bytes now.
 
 ## [v0.29.1] - 2026-11-17
