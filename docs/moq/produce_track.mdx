@@ -203,7 +203,7 @@ If any groups belong to the track, they will be closed automatically with an err
 
 ## Track Info
 
-A subscriber can ask about a track's immutable publisher properties — priority, max age, and timescale — via `Session.TrackInfo`, without subscribing to it. By default, `TrackMux` answers TRACK_INFO requests with zero-valued properties (zero priority, no retention, `DefaultTimescale`: microseconds).
+A subscriber can ask about a track's immutable publisher properties — priority, ordering preference, max latency, and timescale — via `Session.TrackInfo`, without subscribing to it. By default, `TrackMux` answers TRACK_INFO requests with zero-valued properties (zero priority, unordered, no retention, `DefaultTimescale`).
 
 To advertise real properties, implement `TrackInfoProvider` on your `TrackHandler`:
 
@@ -224,18 +224,20 @@ func (h *trackHandler) TrackInfo(name moqt.TrackName) (moqt.PublishInfo, bool) {
 	return moqt.PublishInfo{
 		Priority:  128,
 		MaxAge:    2 * time.Second,
-		Timescale: 90_000, // how precisely frame timestamps are sent
+		Timescale: 90_000, // units of Frame.Timestamp on this track
 	}, true
 }
 ```
 
-`Frame.Timestamp` is a `time.Duration`, whatever the timescale: the conversion happens when a frame is sent or read. Compute each timestamp from its position rather than adding up an interval, which accumulates its rounding. `moqt.MediaTime` does it for a media clock:
+`Frame.Timestamp` is a number of the track's `Timescale` units, which a relay passes on as it is. To work in time, convert at the edges with `moqt.MediaTime` (ticks to a `time.Duration`) and `moqt.MediaTicks` (the inverse), computing each timestamp from its position rather than adding up an interval, which accumulates rounding:
 
 ```go
-	frame.Timestamp = moqt.MediaTime(sample, 48_000)      // audio sample number
-	frame.Timestamp = moqt.MediaTime(rtpTimestamp, 90_000) // RTP video clock
-	frame.Timestamp = moqt.MediaTime(n*1001, 30_000)       // frame n at 29.97 fps
+	frame.Timestamp = moqt.MediaTicks(elapsed, info.Timescale)
+	at := moqt.MediaTime(frame.Timestamp, info.Timescale)
+	frame.Timestamp = n * 1001 * 3 // frame n at 29.97 fps, with Timescale 90000
 ```
+
+A zero `Timescale` is `DefaultTimescale` for both. A subscriber that needs the timescale asks for it with `Session.TrackInfo`.
 
 TRACK_INFO is intentionally out-of-band from the catalog: catalog fields (`msf.Track`) describe *content*, while `PublishInfo` carries *transport scheduling* hints, and the two live in different layers by design — `msf.Track` has no `Priority` field to source it from.
 
@@ -258,4 +260,4 @@ func (b *broadcast) TrackInfo(name moqt.TrackName) (moqt.PublishInfo, bool) {
 // mux.Publish(ctx, "/broadcast_path", &broadcast{Broadcast: msfBroadcast, info: infoByTrack})
 ```
 
-`msf.Track` has spec-defined `TargetLatency`/`Timescale` fields that already carry the same meaning as `PublishInfo.MaxAge`/`Timescale`, so a wrapper can forward those from the catalog (`TargetLatency` is in milliseconds: multiply it by `time.Millisecond`). `Priority` has no catalog equivalent to source from — they are tracked in [issue #420](https://github.com/qumo-dev/gomoqt/issues/420) as a possible future vendor extension to the catalog.
+`msf.Track` has spec-defined `TargetLatency`/`Timescale` fields that already carry the same meaning as `PublishInfo.MaxAge`/`Timescale`, so a wrapper can forward those straight from the catalog. `Priority` has no catalog equivalent to source from — they are tracked in [issue #420](https://github.com/qumo-dev/gomoqt/issues/420) as a possible future vendor extension to the catalog.

@@ -26,3 +26,19 @@ func TestPublishInfo_String(t *testing.T) {
 	assert.NotContains(t, result, "ordered")
 	assert.Contains(t, result, "timescale: 90000")
 }
+
+func TestPublishInfo_TimescaleOrDefault(t *testing.T) {
+	tests := map[string]struct {
+		info     PublishInfo
+		expected uint64
+	}{
+		"zero value defaults to 1000": {info: PublishInfo{}, expected: DefaultTimescale},
+		"explicit timescale is kept":  {info: PublishInfo{Timescale: 48000}, expected: 48000},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, tt.info.timescaleOrDefault())
+		})
+	}
+}

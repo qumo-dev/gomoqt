@@ -43,8 +43,10 @@ type GroupWriter struct {
 	frameStart uint64
 	frameEnd   uint64
 
-	// codec encodes the group's frames, in the track's timescale.
-	codec frameCodec
+	// prevTimestamp is the previous frame's timestamp on this stream,
+	// used to delta-encode the next frame (the first frame is encoded
+	// relative to 0).
+	prevTimestamp uint64
 
 	// ages, when set, tracks the timestamps of the track's groups to expire
 	// the ones the subscriber's Max Age leaves behind.
@@ -65,25 +67,35 @@ func (sgs *GroupWriter) WriteFrame(frame *Frame) error {
 	if frame == nil {
 		return nil
 	}
-	// Refused before Max Age sees it: a timestamp that cannot be sent would
-	// otherwise skew the expiry of the track's other groups.
-	if _, ok := sgs.codec.scale.units(frame.Timestamp); !ok {
-		return ErrTimestampOutOfRange
+	idx := sgs.frameIndex
+	skip := idx < sgs.frameStart || (sgs.frameEnd != 0 && idx >= sgs.frameEnd)
+	// Refused before Max Age sees it, as encode would refuse it: a timestamp
+	// that cannot be sent would otherwise skew the expiry of the track's other
+	// groups. A refused frame is not counted. A skipped frame is not encoded, so
+	// only its own range matters.
+	prev := sgs.prevTimestamp
+	if skip {
+		prev = frame.Timestamp
+	}
+	if _, err := timestampDelta(frame.Timestamp, prev); err != nil {
+		return err
 	}
 
 	if sgs.ages != nil {
 		sgs.ages.observe(sgs, frame.Timestamp)
 	}
 
-	idx := sgs.frameIndex
-	if idx < sgs.frameStart || (sgs.frameEnd != 0 && idx >= sgs.frameEnd) {
+	if skip {
 		sgs.frameIndex++
 		return nil
 	}
 
-	if err := sgs.codec.encode(sgs.stream, frame); err != nil {
+	err := frame.encode(sgs.stream, sgs.prevTimestamp)
+	if err != nil {
 		return err
 	}
+
+	sgs.prevTimestamp = frame.Timestamp
 	sgs.frameIndex++
 
 	return nil

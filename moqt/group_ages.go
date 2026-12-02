@@ -1,6 +1,7 @@
 package moqt
 
 import (
+	"math/bits"
 	"slices"
 	"sync"
 	"time"
@@ -23,6 +24,8 @@ type groupAges struct {
 	// config returns the subscriber's current config, whose MaxAge is the
 	// budget.
 	config func() *SubscribeConfig
+	// timescale converts the budget to timestamp units.
+	timescale uint64
 
 	mu sync.Mutex
 	// groups holds, in ascending sequence, the groups still open and the
@@ -33,7 +36,7 @@ type groupAges struct {
 	// latest is the highest sequence that has presented a frame, and newest
 	// the timestamp of its most recent frame.
 	latest    GroupSequence
-	newest    time.Duration
+	newest    uint64
 	hasLatest bool
 }
 
@@ -41,7 +44,7 @@ type groupAges struct {
 type groupAge struct {
 	seq GroupSequence
 	// first is the timestamp of the group's first frame, once hasFirst.
-	first    time.Duration
+	first    uint64
 	hasFirst bool
 	// writer is the group's open stream, nil once it has ended.
 	writer *GroupWriter
@@ -77,7 +80,7 @@ func (a *groupAges) closed(w *GroupWriter) {
 
 // observe records a frame w is writing at timestamp ts, and resets every
 // other group the frame leaves expired. It allocates nothing.
-func (a *groupAges) observe(w *GroupWriter, ts time.Duration) {
+func (a *groupAges) observe(w *GroupWriter, ts uint64) {
 	var expired [4]*GroupWriter
 	n := 0
 
@@ -102,7 +105,7 @@ func (a *groupAges) observe(w *GroupWriter, ts time.Duration) {
 	}
 
 	maxAge := a.config().MaxAge
-	reach, hasReach := time.Duration(0), false
+	reach, hasReach := uint64(0), false
 	// Walk down from the newest group, carrying the first timestamp of the
 	// group above, its successor, as the reach of the one below. A successor
 	// with no frame yet leaves the group without a reach.
@@ -128,13 +131,19 @@ func (a *groupAges) observe(w *GroupWriter, ts time.Duration) {
 }
 
 // expired reports whether a group whose reach is reach is at least maxAge
-// behind the newest frame. Caller MUST hold a.mu.
-func (a *groupAges) expired(reach, maxAge time.Duration) bool {
+// old, relative to the newest frame. Caller MUST hold a.mu.
+func (a *groupAges) expired(reach uint64, maxAge time.Duration) bool {
 	if a.newest < reach {
 		// Timestamps went backwards; nothing proves the group is behind.
 		return false
 	}
-	return a.newest-reach >= maxAge
+	age := a.newest - reach
+	// age / timescale >= maxAge in seconds, compared in 128 bits so neither
+	// product overflows. maxAge comes from the wire, whole unsigned
+	// milliseconds, so it is not negative.
+	ahi, alo := bits.Mul64(age, uint64(time.Second))
+	bhi, blo := bits.Mul64(uint64(max(maxAge, 0)), a.timescale)
+	return ahi > bhi || (ahi == bhi && alo >= blo)
 }
 
 // find returns the index of seq in a.groups, or where it would be inserted.

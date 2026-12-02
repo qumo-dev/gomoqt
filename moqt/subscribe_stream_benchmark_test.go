@@ -63,7 +63,7 @@ func BenchmarkReceiveSubscribeStream_WriteDrop(b *testing.B) {
 func BenchmarkSendSubscribeStream_UpdateSubscribe(b *testing.B) {
 	cfg := &SubscribeConfig{
 		Priority: TrackPriority(3),
-		MaxAge:   1000 * time.Millisecond,
+		MaxAge:   time.Second,
 	}
 	substr := &sendSubscribeStream{stream: discardStream()}
 

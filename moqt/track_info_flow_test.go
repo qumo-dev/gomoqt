@@ -33,14 +33,6 @@ func TestSession_TrackInfo(t *testing.T) {
 			response: message.TrackInfoMessage{Timescale: 0},
 			wantErr:  true,
 		},
-		"finest timescale": {
-			response: message.TrackInfoMessage{Timescale: 1_000_000_000},
-			expected: &PublishInfo{Timescale: 1_000_000_000},
-		},
-		"timescale finer than a nanosecond is refused": {
-			response: message.TrackInfoMessage{Timescale: 1_000_000_001},
-			wantErr:  true,
-		},
 	}
 
 	for name, tt := range tests {
@@ -123,9 +115,7 @@ func TestSession_HandleTrackStream(t *testing.T) {
 		},
 		"negative max age resets the stream": {
 			register: func(mux *TrackMux) {
-				b := NewBroadcast()
-				require.NoError(t, b.RegisterWithInfo("video", PublishInfo{MaxAge: -time.Second}, TrackHandlerFunc(func(tw *TrackWriter) {})))
-				mux.Publish(context.Background(), "/live/alice", b)
+				mux.Publish(context.Background(), "/live/alice", fakeInfoHandler{info: PublishInfo{MaxAge: -time.Second}})
 			},
 			path:      "/live/alice",
 			track:     "video",
@@ -175,3 +165,12 @@ func TestSession_HandleTrackStream(t *testing.T) {
 		})
 	}
 }
+
+// fakeInfoHandler serves no track and answers TRACK_INFO with info for any name.
+type fakeInfoHandler struct{ info PublishInfo }
+
+var _ TrackInfoProvider = fakeInfoHandler{}
+
+func (fakeInfoHandler) ServeTrack(*TrackWriter) {}
+
+func (h fakeInfoHandler) TrackInfo(TrackName) (PublishInfo, bool) { return h.info, true }

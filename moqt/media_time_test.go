@@ -31,36 +31,45 @@ func TestMediaTime(t *testing.T) {
 			assert.Equal(t, tt.want, MediaTime(tt.n, tt.rate))
 		})
 	}
-	assert.Panics(t, func() { MediaTime(1, 0) }, "a rate of 0")
+	assert.Equal(t, time.Second, MediaTime(DefaultTimescale, 0), "a rate of 0 is DefaultTimescale")
 }
 
-// A relay reads wire units into a Duration and writes them again: they must come
-// out as they went in.
-func TestTimescale_UnitsSurviveADuration(t *testing.T) {
-	for _, s := range []timescale{0, 1, 1000, 30_000, 44_100, 48_000, 90_000, 999_999_937, timescale(maxTimescale)} {
-		largest, ok := s.units(math.MaxInt64)
-		require.True(t, ok)
+func TestMediaTicks(t *testing.T) {
+	tests := map[string]struct {
+		d    time.Duration
+		rate uint64
+		want uint64
+	}{
+		"zero":                     {d: 0, rate: 90_000, want: 0},
+		"negative is 0":            {d: -time.Second, rate: 90_000, want: 0},
+		"20 s at 90 kHz":           {d: 20 * time.Second, rate: 90_000, want: 1_800_000},
+		"rounds to the nearest":    {d: time.Second / 30, rate: 1000, want: 33},
+		"half a tick rounds up":    {d: 500 * time.Microsecond, rate: 1000, want: 1},
+		"product past 64 bits":     {d: 1000 * time.Hour, rate: 90_000, want: 324_000_000_000},
+		"saturates past a uint64":  {d: math.MaxInt64, rate: math.MaxUint64, want: math.MaxUint64},
+		"largest at a nanosecond":  {d: math.MaxInt64, rate: 1_000_000_000, want: math.MaxInt64},
+		"one tick a second, 1.5 s": {d: 1500 * time.Millisecond, rate: 1, want: 2},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, MediaTicks(tt.d, tt.rate))
+		})
+	}
+	assert.Equal(t, DefaultTimescale, MediaTicks(time.Second, 0), "a rate of 0 is DefaultTimescale")
+}
+
+// Ticks come back unchanged through a Duration at any rate up to 1e9.
+func TestMediaTicks_InvertsMediaTime(t *testing.T) {
+	for _, rate := range []uint64{1, 1000, 30_000, 44_100, 48_000, 90_000, 999_999_937, 1_000_000_000} {
+		largest := MediaTicks(math.MaxInt64, rate)
 		for i := range 10_000 {
-			u := rand.Uint64N(largest)
+			n := rand.Uint64N(largest)
 			if i < 100 {
-				u = min(uint64(i), largest)
+				n = min(uint64(i), largest)
 			}
-			d, ok := s.duration(u)
-			require.True(t, ok, "%d units at %d", u, s)
-			got, ok := s.units(d)
-			require.True(t, ok, "%d units at %d", u, s)
-			require.Equal(t, u, got, "at %d units per second", s)
+			require.Equal(t, n, MediaTicks(MediaTime(n, rate), rate), "%d ticks at %d per second", n, rate)
 		}
 	}
-}
-
-func TestTimescale_OutOfRange(t *testing.T) {
-	_, ok := timescale(1000).units(-1)
-	assert.False(t, ok, "negative")
-	_, ok = timescale(1000).duration(math.MaxUint64)
-	assert.False(t, ok, "more than a uint64 of nanoseconds")
-	_, ok = timescale(maxTimescale).duration(math.MaxInt64 + 1)
-	assert.False(t, ok, "more than a Duration of nanoseconds")
 }
 
 func TestMaxAge_Wire(t *testing.T) {

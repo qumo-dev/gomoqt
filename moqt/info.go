@@ -5,6 +5,10 @@ import (
 	"time"
 )
 
+// DefaultTimescale is the timescale used when a publisher does not specify
+// one: 1000 units per second (millisecond timestamps).
+const DefaultTimescale uint64 = 1000
+
 // PublishInfo holds the immutable publisher properties of a track, as
 // carried by the TRACK_INFO message. Every field is fixed for the lifetime
 // of the track.
@@ -22,12 +26,14 @@ type PublishInfo struct {
 	// The wire carries whole milliseconds: a finer value is truncated. A
 	// track with a negative one is refused.
 	MaxAge time.Duration
-	// Timescale is the precision frame timestamps are sent at, in units per
-	// second: 1000 for milliseconds, 90000 for an RTP video clock, or the
-	// sample rate of audio. Zero is DefaultTimescale. The API carries timestamps
-	// as a time.Duration whatever it is, and the finest is 1e9 (a nanosecond):
-	// a track with a larger one, or a received 0, is refused.
+	// Timescale is the number of timestamp units per second for frame
+	// timestamps on this track. Zero is treated as DefaultTimescale when
+	// publishing; a received Timescale of zero is a protocol violation.
 	Timescale uint64
+}
+
+func (pi PublishInfo) String() string {
+	return fmt.Sprintf("{ priority: %d, max_age: %s, timescale: %d }", pi.Priority, pi.MaxAge, pi.Timescale)
 }
 
 // validate reports why a track's properties cannot be sent in TRACK_INFO.
@@ -35,12 +41,14 @@ func (pi PublishInfo) validate() error {
 	if pi.MaxAge < 0 {
 		return errNegativeMaxAge
 	}
-	if pi.Timescale > maxTimescale {
-		return fmt.Errorf("moqt: timescale %d is finer than a nanosecond", pi.Timescale)
-	}
 	return nil
 }
 
-func (pi PublishInfo) String() string {
-	return fmt.Sprintf("{ priority: %d, max_age: %s, timescale: %d }", pi.Priority, pi.MaxAge, pi.Timescale)
+// timescaleOrDefault returns the configured timescale, substituting
+// DefaultTimescale for the zero value so the wire value is always valid.
+func (pi PublishInfo) timescaleOrDefault() uint64 {
+	if pi.Timescale == 0 {
+		return DefaultTimescale
+	}
+	return pi.Timescale
 }
