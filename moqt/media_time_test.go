@@ -122,34 +122,55 @@ func TestMediaTime_Sub(t *testing.T) {
 // Moving by d and back by -d returns the timestamp when d is a whole number of
 // units and nothing saturates.
 func TestMediaTime_Add_InvertsNegative(t *testing.T) {
-	for _, timescale := range []uint64{1, 1000, 1_000_000, 1_000_000_000} {
-		unit := time.Second / time.Duration(timescale)
-		for range 10_000 {
-			start := NewMediaTime(rand.Uint64N(1<<62), timescale)
-			// At most start's timestamp in units, so going back stops short of 0.
-			units := rand.Uint64N(min(start.Timestamp(), uint64(math.MaxInt64/unit)) + 1)
-			d := time.Duration(units) * unit
-			moved := start.Add(d)
-			require.Equal(t, start, moved.Add(-d), "%v moved by %v", start, d)
-			require.Equal(t, start, start.Add(-d).Add(d), "%v moved by %v", start, -d)
-		}
+	tests := map[string]struct {
+		timescale uint64
+	}{
+		"seconds":      {timescale: 1},
+		"milliseconds": {timescale: 1000},
+		"microseconds": {timescale: 1_000_000},
+		"nanoseconds":  {timescale: 1_000_000_000},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			unit := time.Second / time.Duration(tt.timescale)
+			for range 10_000 {
+				start := NewMediaTime(rand.Uint64N(1<<62), tt.timescale)
+				// At most start's timestamp in units, so going back stops short of 0.
+				units := rand.Uint64N(min(start.Timestamp(), uint64(math.MaxInt64/unit)) + 1)
+				d := time.Duration(units) * unit
+				require.Equal(t, start, start.Add(d).Add(-d), "%v moved by %v", start, d)
+				require.Equal(t, start, start.Add(-d).Add(d), "%v moved by %v", start, -d)
+			}
+		})
 	}
 }
 
 // The time between t and t.Add(d) is d to within half a unit (d is rounded to
 // a unit) and a nanosecond (Sub rounds each Duration).
 func TestMediaTime_Sub_InvertsAdd(t *testing.T) {
-	for _, timescale := range []uint64{1000, 30_000, 44_100, 48_000, 90_000, 1_000_000} {
-		halfUnit := time.Second / time.Duration(timescale) / 2
-		for range 10_000 {
-			start := NewMediaTime(rand.Uint64N(1<<40), timescale)
-			d := time.Duration(rand.Int64N(1<<50) - 1<<49)
-			moved := start.Add(d)
-			if moved.Timestamp() == 0 {
-				continue // stopped at 0
+	tests := map[string]struct {
+		timescale uint64
+	}{
+		"milliseconds":     {timescale: 1000},
+		"30 kHz":           {timescale: 30_000},
+		"44.1 kHz":         {timescale: 44_100},
+		"48 kHz":           {timescale: 48_000},
+		"90 kHz RTP clock": {timescale: 90_000},
+		"microseconds":     {timescale: 1_000_000},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			halfUnit := time.Second / time.Duration(tt.timescale) / 2
+			for range 10_000 {
+				start := NewMediaTime(rand.Uint64N(1<<40), tt.timescale)
+				d := time.Duration(rand.Int64N(1<<50) - 1<<49)
+				moved := start.Add(d)
+				if moved.Timestamp() == 0 {
+					continue // stopped at 0
+				}
+				require.InDelta(t, float64(d), float64(moved.Sub(start)), float64(halfUnit+1), "%d moved by %v", start.Timestamp(), d)
 			}
-			require.InDelta(t, float64(d), float64(moved.Sub(start)), float64(halfUnit+1), "%d at %d moved by %v", start.Timestamp(), timescale, d)
-		}
+		})
 	}
 }
 
@@ -191,14 +212,25 @@ func TestMediaTime_In_RoundTrip(t *testing.T) {
 
 // A later timestamp is never converted to an earlier one.
 func TestMediaTime_In_Monotonic(t *testing.T) {
-	for _, pair := range [][2]uint64{{48_000, 90_000}, {90_000, 48_000}, {30_000, 1000}, {44_100, 1_000_000}, {1_000_000_000, 7}} {
-		for range 10_000 {
-			a := rand.Uint64N(1 << 60)
-			b := a + rand.Uint64N(1000)
-			lo := NewMediaTime(a, pair[0]).In(pair[1]).Timestamp()
-			hi := NewMediaTime(b, pair[0]).In(pair[1]).Timestamp()
-			require.LessOrEqual(t, lo, hi, "%d and %d from %d to %d", a, b, pair[0], pair[1])
-		}
+	tests := map[string]struct {
+		from, to uint64
+	}{
+		"48 kHz to 90 kHz":            {from: 48_000, to: 90_000},
+		"90 kHz to 48 kHz":            {from: 90_000, to: 48_000},
+		"30 kHz to milliseconds":      {from: 30_000, to: 1000},
+		"44.1 kHz to microseconds":    {from: 44_100, to: 1_000_000},
+		"nanoseconds to a coarse one": {from: 1_000_000_000, to: 7},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			for range 10_000 {
+				a := rand.Uint64N(1 << 60)
+				b := a + rand.Uint64N(1000)
+				lo := NewMediaTime(a, tt.from).In(tt.to).Timestamp()
+				hi := NewMediaTime(b, tt.from).In(tt.to).Timestamp()
+				require.LessOrEqual(t, lo, hi, "%d and %d", a, b)
+			}
+		})
 	}
 }
 
@@ -206,46 +238,99 @@ func TestMediaTime_In_Monotonic(t *testing.T) {
 // stream runs, where adding 33.37 ms a frame would drift.
 func TestMediaTime_In_NoDriftOverALongStream(t *testing.T) {
 	tenYears := uint64(10 * 365 * 24 * 3600 * 30_000 / 1001)
-	for _, n := range []uint64{0, 1, 29, 30, 1799, 107_892, tenYears} {
-		got := NewMediaTime(n*1001, 30_000).In(90_000).Timestamp()
-		assert.Equal(t, n*3003, got, "frame %d", n)
+	tests := map[string]struct {
+		frame uint64
+	}{
+		"first frame":          {frame: 0},
+		"second frame":         {frame: 1},
+		"last of the first 30": {frame: 29},
+		"about one second in":  {frame: 30},
+		"about one minute in":  {frame: 1799},
+		"about one hour in":    {frame: 107_892},
+		"ten years in":         {frame: tenYears},
 	}
-	for range 10_000 {
-		n := rand.Uint64N(tenYears)
-		require.Equal(t, n*3003, NewMediaTime(n*1001, 30_000).In(90_000).Timestamp(), "frame %d", n)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.frame*3003, NewMediaTime(tt.frame*1001, 30_000).In(90_000).Timestamp())
+		})
 	}
+	t.Run("random frames", func(t *testing.T) {
+		for range 10_000 {
+			n := rand.Uint64N(tenYears)
+			require.Equal(t, n*3003, NewMediaTime(n*1001, 30_000).In(90_000).Timestamp(), "frame %d", n)
+		}
+	})
 }
 
 // Audio and video timestamps of the same instant meet: AAC frame k (1024
 // samples at 48 kHz) and the video timestamp computed for the same time.
-func TestMediaTime_AudioVideoSync(t *testing.T) {
-	for _, k := range []uint64{0, 1, 375, 1_000_000} {
-		audio := NewMediaTime(k*1024, 48_000)
-		video := MediaTimeOf(audio.Duration(), 90_000)
-		assert.Equal(t, k*1920, video.Timestamp(), "AAC frame %d", k)
-		assert.Equal(t, time.Duration(0), video.Sub(audio), "AAC frame %d", k)
+func TestMediaTimeOf_AudioVideoSync(t *testing.T) {
+	tests := map[string]struct {
+		aacFrame  uint64
+		wantVideo uint64
+	}{
+		"start":              {aacFrame: 0, wantVideo: 0},
+		"first frame":        {aacFrame: 1, wantVideo: 1920},
+		"eight seconds in":   {aacFrame: 375, wantVideo: 720_000},
+		"about six hours in": {aacFrame: 1_000_000, wantVideo: 1_920_000_000},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			audio := NewMediaTime(tt.aacFrame*1024, 48_000)
+			video := MediaTimeOf(audio.Duration(), 90_000)
+			assert.Equal(t, tt.wantVideo, video.Timestamp())
+			assert.Equal(t, time.Duration(0), video.Sub(audio))
+		})
 	}
 }
 
 func TestMediaTime_Timescale(t *testing.T) {
-	assert.Equal(t, DefaultTimescale, MediaTime{}.Timescale(), "the zero MediaTime")
-	assert.Equal(t, DefaultTimescale, NewMediaTime(5, 0).Timescale())
-	assert.Equal(t, uint64(90_000), NewMediaTime(5, 90_000).Timescale())
-	assert.True(t, NewMediaTime(5, 0) == NewMediaTime(5, DefaultTimescale), "a timescale of 0 is stored as the default, so == agrees")
+	tests := map[string]struct {
+		mt   MediaTime
+		want uint64
+	}{
+		"the zero MediaTime": {mt: MediaTime{}, want: DefaultTimescale},
+		"0 is the default":   {mt: NewMediaTime(5, 0), want: DefaultTimescale},
+		"an explicit one":    {mt: NewMediaTime(5, 90_000), want: 90_000},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.mt.Timescale())
+		})
+	}
+}
+
+func TestNewMediaTime_ZeroTimescaleEqualsDefault(t *testing.T) {
+	// 0 is stored as the default, so == agrees with Timescale.
+	assert.True(t, NewMediaTime(5, 0) == NewMediaTime(5, DefaultTimescale))
 }
 
 // Timestamps come back unchanged through a Duration at any timescale up to 1e9.
 func TestMediaTimeOf_InvertsDuration(t *testing.T) {
-	for _, timescale := range []uint64{1, 1000, 30_000, 44_100, 48_000, 90_000, 999_999_937, 1_000_000_000} {
-		largest := MediaTimeOf(math.MaxInt64, timescale).Timestamp()
-		for i := range 10_000 {
-			ts := rand.Uint64N(largest)
-			if i < 100 {
-				ts = min(uint64(i), largest)
+	tests := map[string]struct {
+		timescale uint64
+	}{
+		"seconds":                  {timescale: 1},
+		"milliseconds":             {timescale: 1000},
+		"30 kHz":                   {timescale: 30_000},
+		"44.1 kHz":                 {timescale: 44_100},
+		"48 kHz":                   {timescale: 48_000},
+		"90 kHz RTP clock":         {timescale: 90_000},
+		"a prime near nanoseconds": {timescale: 999_999_937},
+		"nanoseconds":              {timescale: 1_000_000_000},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			largest := MediaTimeOf(math.MaxInt64, tt.timescale).Timestamp()
+			for i := range 10_000 {
+				ts := rand.Uint64N(largest)
+				if i < 100 {
+					ts = min(uint64(i), largest)
+				}
+				d := NewMediaTime(ts, tt.timescale).Duration()
+				require.Equal(t, ts, MediaTimeOf(d, tt.timescale).Timestamp(), "%d", ts)
 			}
-			d := NewMediaTime(ts, timescale).Duration()
-			require.Equal(t, ts, MediaTimeOf(d, timescale).Timestamp(), "%d at %d per second", ts, timescale)
-		}
+		})
 	}
 }
 
