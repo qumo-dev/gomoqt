@@ -513,12 +513,17 @@ func (node *announcingNode) addAnnouncement(announcement *Announcement) bool {
 // prune walks upward from node, removing empty nodes that have no remaining
 // announcements, children, or subscribers. Parent locks are always acquired
 // before child locks.
+//
+// A node already removed is passed over, not a reason to stop: the prune that
+// removed it may have stopped at an ancestor that held an announcement this
+// caller has since removed, and which is now empty.
 func (node *announcingNode) prune() {
 	for cur := node; cur != nil && cur.parent != nil; {
 		parent := cur.parent
 		parent.mu.Lock()
 		cur.mu.Lock()
-		empty := parent.children[cur.prefixSegment] == cur &&
+		removed := cur.removed
+		empty := !removed &&
 			len(cur.announcements) == 0 &&
 			len(cur.children) == 0 &&
 			len(cur.subscriptions) == 0
@@ -528,7 +533,7 @@ func (node *announcingNode) prune() {
 		}
 		cur.mu.Unlock()
 		parent.mu.Unlock()
-		if !empty {
+		if !empty && !removed {
 			return
 		}
 		cur = parent

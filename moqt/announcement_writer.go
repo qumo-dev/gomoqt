@@ -193,6 +193,13 @@ func (aw *AnnouncementWriter) init(announcements map[*Announcement]struct{}) err
 			actives[sfx] = &activeAnnouncement{announcement: ann}
 		}
 
+		// The starts are sent from this list: once actives is aw.actives, an
+		// announcement ending deletes from it under aw.mu.
+		starts := make([]suffix, 0, len(actives))
+		for sfx := range actives {
+			starts = append(starts, sfx)
+		}
+
 		aw.mu.Lock()
 		if aw.closed {
 			err = errAnnouncementWriterClosed
@@ -217,8 +224,14 @@ func (aw *AnnouncementWriter) init(announcements map[*Announcement]struct{}) err
 			return
 		}
 
-		for sfx, active := range actives {
+		for _, sfx := range starts {
 			aw.mu.Lock()
+			active, ok := aw.actives[sfx]
+			if !ok {
+				// The writer closed meanwhile.
+				aw.mu.Unlock()
+				continue
+			}
 			err = aw.startLocked(sfx, active)
 			if err != nil {
 				aw.initErr = err

@@ -2544,6 +2544,31 @@ func TestTrackMux_Announce_SameAnnouncementConcurrently(t *testing.T) {
 	}, 2*time.Second, 5*time.Millisecond)
 }
 
+func TestAnnouncingNode_prune_PassesOverARemovedNode(t *testing.T) {
+	mux := NewTrackMux(0)
+	root := &mux.announcementTree
+	leaf := root.createNode([]prefixSegment{"room", "1"})
+	require.NotNil(t, leaf)
+	room := leaf.parent
+	ann, end := NewAnnouncement(t.Context(), "/room/1/a")
+	defer end()
+	require.True(t, room.addAnnouncement(ann))
+
+	// A first prune removes the leaf but stops at room, which still holds the
+	// announcement.
+	leaf.prune()
+	require.True(t, leaf.removed)
+	require.False(t, room.removed)
+
+	// The announcement's own removal then prunes from the removed leaf.
+	leaf.removeAnnouncement(ann)
+
+	assert.True(t, room.removed, "the emptied ancestor is pruned")
+	root.mu.RLock()
+	defer root.mu.RUnlock()
+	assert.Empty(t, root.children)
+}
+
 func TestTrackMux_Announce_ConcurrentAnnounceAndSubscribe(t *testing.T) {
 	mux := NewTrackMux(0)
 	ctx := t.Context()
