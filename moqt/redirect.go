@@ -26,7 +26,8 @@ const (
 //
 // Set it on Dialer, Server, WebTransportHandler or WebSocketHandler. If nil,
 // Subscribe follows two redirects in a row and returns ErrTooManyRedirects on
-// the third. Whatever it returns, Subscribe stops after ten.
+// the third, fewer than the ten http.Client follows, since each one opens a
+// new subscription. Whatever it returns, Subscribe stops after ten.
 type CheckRedirectFunc func(to Redirect, via []Redirect) error
 
 var (

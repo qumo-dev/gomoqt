@@ -144,10 +144,12 @@ func (mux *TrackMux) HandleFunc(ctx context.Context, pattern string, f func(tw *
 // match, so the order of registration never decides. Handle panics if pattern
 // conflicts with a registered one, matching the same paths or sharing some
 // with neither more specific, such as "/{a}/host" and "/room/{b}".
-// Registering the same pattern again replaces it, as Publish replaces a path:
-// the tracks the old handler serves end with SubscribeErrorCodeNotFound, as
-// they do when ctx ends. A ctx already ended registers
-// nothing.
+// Registering the same pattern again replaces it, as Publish replaces a path,
+// where http.ServeMux would panic: the tracks the old handler serves end with
+// SubscribeErrorCodeNotFound, as they do when ctx ends. A ctx already ended
+// registers nothing. Unlike http.ServeMux, a TrackMux neither cleans paths nor
+// redirects "/tree" to "/tree/": a path is matched as it is, and one nothing
+// serves is refused with SubscribeErrorCodeNotFound.
 //
 // The handler reads the values the pattern's wildcards matched with
 // TrackWriter.PathValue.
