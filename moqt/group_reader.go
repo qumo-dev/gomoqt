@@ -2,8 +2,11 @@ package moqt
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"iter"
+	"os"
+	"sync"
 	"time"
 
 	"github.com/qumo-dev/gomoqt/transport"
@@ -13,6 +16,7 @@ func newGroupReader(sequence GroupSequence, stream transport.ReceiveStream, grou
 	r := &GroupReader{
 		sequence:     sequence,
 		stream:       stream,
+		wake:         make(chan struct{}, 1),
 		groupManager: groupManager,
 	}
 
@@ -31,9 +35,17 @@ type GroupReader struct {
 	stream     transport.ReceiveStream
 	frameCount int64
 
-	// prevTimestamp is the previous frame's timestamp on this stream,
-	// used to resolve the next frame's delta-encoded timestamp.
-	prevTimestamp uint64
+	// codec decodes the group's frames. Its timescale is set from info before
+	// the first frame is read; a nil info leaves the default.
+	codec frameCodec
+	info  *pendingInfo
+
+	// waitMu guards what ends or bounds the wait for info.
+	waitMu    sync.Mutex
+	deadline  time.Time
+	cancelled bool
+	// wake tells the wait that either changed.
+	wake chan struct{}
 
 	groupManager *groupReaderManager
 
@@ -53,11 +65,23 @@ func (s *GroupReader) GroupSequence() GroupSequence {
 // replacing its payload and its Timestamp. On an error, what the frame holds is unspecified.
 // If io.EOF is returned, the group stream has been closed. A reset is a
 // *GroupError.
+//
+// The first call waits for the track's TRACK_INFO, without which timestamps
+// cannot be read, and fails if the publisher does not answer it.
 func (s *GroupReader) ReadFrame(frame *Frame) error {
 	if frame == nil {
 		panic("nil frame")
 	}
-	err := frame.decode(s.stream, s.prevTimestamp)
+	infoErr := s.awaitInfo()
+	if errors.Is(infoErr, os.ErrDeadlineExceeded) {
+		return infoErr
+	}
+	err := s.codec.decode(s.stream, frame)
+	if err == nil {
+		// Without TRACK_INFO the frame's timestamp means nothing. The stream was
+		// read first, for a reset's code or an empty group's end to be reported.
+		err = infoErr
+	}
 	if err != nil {
 		// Any decode error ends the group stream for this reader.
 		if s.stop != nil {
@@ -74,14 +98,54 @@ func (s *GroupReader) ReadFrame(frame *Frame) error {
 		return err
 	}
 
-	s.prevTimestamp = frame.Timestamp
 	s.frameCount++
 
 	return nil
 }
 
+// awaitInfo waits for the track's TRACK_INFO, until the read deadline. A
+// cancelled group does not wait: reading its stream reports the cancellation.
+func (s *GroupReader) awaitInfo() error {
+	for s.info != nil {
+		s.waitMu.Lock()
+		deadline, cancelled := s.deadline, s.cancelled
+		s.waitMu.Unlock()
+		if cancelled {
+			return nil
+		}
+		var expired <-chan time.Time
+		if !deadline.IsZero() {
+			expired = time.After(time.Until(deadline))
+		}
+		select {
+		case <-s.info.done:
+			if s.info.err != nil {
+				return fmt.Errorf("moqt: no TRACK_INFO for the track: %w", s.info.err)
+			}
+			s.codec.scale = timescale(s.info.info.Timescale)
+			s.info = nil
+		case <-expired:
+			return os.ErrDeadlineExceeded
+		case <-s.wake:
+		}
+	}
+	return nil
+}
+
+// wakeWait has awaitInfo look at the deadline and the cancellation again.
+func (s *GroupReader) wakeWait() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
 // CancelRead cancels the group using the provided GroupErrorCode.
 func (s *GroupReader) CancelRead(code GroupErrorCode) {
+	s.waitMu.Lock()
+	s.cancelled = true
+	s.waitMu.Unlock()
+	s.wakeWait()
 	s.stream.CancelRead(transport.StreamErrorCode(code))
 	if s.stop != nil {
 		s.stop()
@@ -94,6 +158,10 @@ func (s *GroupReader) CancelRead(code GroupErrorCode) {
 
 // SetReadDeadline sets the read deadline for read operations.
 func (s *GroupReader) SetReadDeadline(t time.Time) error {
+	s.waitMu.Lock()
+	s.deadline = t
+	s.waitMu.Unlock()
+	s.wakeWait()
 	return s.stream.SetReadDeadline(t)
 }
 

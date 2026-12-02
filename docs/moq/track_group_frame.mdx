@@ -101,7 +101,7 @@ The Frame struct represents the smallest unit of media data. It ensures that dat
 
 ```go
 type Frame struct {
-	Timestamp uint64
+	Timestamp time.Duration
 	// contains filtered or unexported fields
 }
 

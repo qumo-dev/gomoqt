@@ -43,10 +43,8 @@ type GroupWriter struct {
 	frameStart uint64
 	frameEnd   uint64
 
-	// prevTimestamp is the previous frame's timestamp on this stream,
-	// used to delta-encode the next frame (the first frame is encoded
-	// relative to 0).
-	prevTimestamp uint64
+	// codec encodes the group's frames, in the track's timescale.
+	codec frameCodec
 
 	// ages, when set, tracks the timestamps of the track's groups to expire
 	// the ones the subscriber's Max Age leaves behind.
@@ -78,12 +76,9 @@ func (sgs *GroupWriter) WriteFrame(frame *Frame) error {
 		return nil
 	}
 
-	err := frame.encode(sgs.stream, sgs.prevTimestamp)
-	if err != nil {
+	if err := sgs.codec.encode(sgs.stream, frame); err != nil {
 		return err
 	}
-
-	sgs.prevTimestamp = frame.Timestamp
 	sgs.frameIndex++
 
 	return nil

@@ -2,7 +2,9 @@ package moqt
 
 import (
 	"bytes"
+	"math"
 	"testing"
+	"time"
 
 	"github.com/qumo-dev/gomoqt/transport"
 	"github.com/stretchr/testify/assert"
@@ -19,33 +21,33 @@ func agedGroup(tb testing.TB, ages *groupAges, seq GroupSequence) (*GroupWriter,
 	return gw, stream
 }
 
-// writeAt writes an empty frame at timestamp ts.
-func writeAt(tb testing.TB, gw *GroupWriter, ts uint64) {
+// writeAt writes an empty frame at timestamp ms, in milliseconds.
+func writeAt(tb testing.TB, gw *GroupWriter, ms int) {
 	tb.Helper()
 	f := NewFrame(0)
-	f.Timestamp = ts
+	f.Timestamp = time.Duration(ms) * time.Millisecond
 	require.NoError(tb, gw.WriteFrame(f))
 }
 
 func TestGroupAges_Expiry(t *testing.T) {
-	// Timescale 1000: timestamps are milliseconds. Group 1 starts at 0, and
+	// In milliseconds. Group 1 starts at 0, and
 	// group 2's first frame at 100 is group 1's reach.
 	tests := map[string]struct {
-		maxAge      uint64
-		g2Frames    []uint64
+		maxAge      time.Duration
+		g2Frames    []int
 		wantExpired bool
 	}{
-		"age below max age":              {maxAge: 500, g2Frames: []uint64{100, 599}},
-		"age equal to max age expires":   {maxAge: 500, g2Frames: []uint64{100, 600}, wantExpired: true},
-		"age above max age expires":      {maxAge: 500, g2Frames: []uint64{100, 900}, wantExpired: true},
-		"zero max age keeps only latest": {maxAge: 0, g2Frames: []uint64{100}, wantExpired: true},
-		"timestamps going backwards":     {maxAge: 500, g2Frames: []uint64{100, 50}},
+		"age below max age":              {maxAge: 500, g2Frames: []int{100, 599}},
+		"age equal to max age expires":   {maxAge: 500, g2Frames: []int{100, 600}, wantExpired: true},
+		"age above max age expires":      {maxAge: 500, g2Frames: []int{100, 900}, wantExpired: true},
+		"zero max age keeps only latest": {maxAge: 0, g2Frames: []int{100}, wantExpired: true},
+		"timestamps going backwards":     {maxAge: 500, g2Frames: []int{100, 50}},
 	}
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			config := &SubscribeConfig{MaxAge: tt.maxAge}
-			ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
+			config := &SubscribeConfig{MaxAge: tt.maxAge * time.Millisecond}
+			ages := &groupAges{config: func() *SubscribeConfig { return config }}
 
 			g1, s1 := agedGroup(t, ages, 1)
 			writeAt(t, g1, 0)
@@ -68,7 +70,7 @@ func TestGroupAges_Expiry(t *testing.T) {
 
 func TestGroupAges_SuccessorWithoutFrameNeverExpires(t *testing.T) {
 	config := &SubscribeConfig{MaxAge: 0}
-	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
+	ages := &groupAges{config: func() *SubscribeConfig { return config }}
 
 	g1, s1 := agedGroup(t, ages, 1)
 	writeAt(t, g1, 0)
@@ -81,8 +83,8 @@ func TestGroupAges_SuccessorWithoutFrameNeverExpires(t *testing.T) {
 func TestGroupAges_ReachIsTheNextGroupBySequence(t *testing.T) {
 	// Groups 1 and 3 are open; group 2 already closed. Group 1's reach is
 	// group 2's first frame, not group 3's.
-	config := &SubscribeConfig{MaxAge: 1000}
-	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
+	config := &SubscribeConfig{MaxAge: time.Second}
+	ages := &groupAges{config: func() *SubscribeConfig { return config }}
 
 	g1, s1 := agedGroup(t, ages, 1)
 	writeAt(t, g1, 0)
@@ -98,42 +100,26 @@ func TestGroupAges_ReachIsTheNextGroupBySequence(t *testing.T) {
 	assert.Empty(t, s3.CancelWriteCodes(), "the latest group never expires")
 }
 
-func TestGroupAges_Timescale(t *testing.T) {
-	// 90 kHz: 45000 units are 500 ms.
-	config := &SubscribeConfig{MaxAge: 500}
-	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 90_000}
-
-	g1, s1 := agedGroup(t, ages, 1)
-	writeAt(t, g1, 0)
-	g2, _ := agedGroup(t, ages, 2)
-	writeAt(t, g2, 1000)
-	writeAt(t, g2, 1000+44_999)
-	assert.Empty(t, s1.CancelWriteCodes())
-
-	writeAt(t, g2, 1000+45_000)
-	assert.Len(t, s1.CancelWriteCodes(), 1)
-}
-
 func TestGroupAges_HugeMaxAgeDoesNotOverflow(t *testing.T) {
-	config := &SubscribeConfig{MaxAge: 1<<62 - 1}
-	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 90_000}
+	config := &SubscribeConfig{MaxAge: math.MaxInt64}
+	ages := &groupAges{config: func() *SubscribeConfig { return config }}
 
 	g1, s1 := agedGroup(t, ages, 1)
 	writeAt(t, g1, 0)
 	g2, _ := agedGroup(t, ages, 2)
 	writeAt(t, g2, 1)
-	writeAt(t, g2, 1<<61)
+	writeAt(t, g2, 1<<43)
 
 	assert.Empty(t, s1.CancelWriteCodes())
 }
 
 func TestGroupAges_PrunesClosedGroups(t *testing.T) {
 	config := &SubscribeConfig{}
-	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
+	ages := &groupAges{config: func() *SubscribeConfig { return config }}
 
 	for seq := GroupSequence(1); seq <= 100; seq++ {
 		gw, _ := agedGroup(t, ages, seq)
-		writeAt(t, gw, uint64(seq))
+		writeAt(t, gw, int(seq))
 		require.NoError(t, gw.Close())
 	}
 
@@ -143,14 +129,14 @@ func TestGroupAges_PrunesClosedGroups(t *testing.T) {
 }
 
 func TestGroupAges_PrunesClosedGroupsBehindAnOpenOne(t *testing.T) {
-	config := &SubscribeConfig{MaxAge: 1 << 40}
-	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
+	config := &SubscribeConfig{MaxAge: time.Hour}
+	ages := &groupAges{config: func() *SubscribeConfig { return config }}
 	held, _ := agedGroup(t, ages, 1)
 	writeAt(t, held, 1)
 
 	for seq := GroupSequence(2); seq <= 100; seq++ {
 		gw, _ := agedGroup(t, ages, seq)
-		writeAt(t, gw, uint64(seq))
+		writeAt(t, gw, int(seq))
 		require.NoError(t, gw.Close())
 	}
 
@@ -161,7 +147,7 @@ func TestGroupAges_PrunesClosedGroupsBehindAnOpenOne(t *testing.T) {
 
 func TestGroupAges_SuccessorWithoutFrameKeepsGroup(t *testing.T) {
 	config := &SubscribeConfig{}
-	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
+	ages := &groupAges{config: func() *SubscribeConfig { return config }}
 	g1, s1 := agedGroup(t, ages, 1)
 	writeAt(t, g1, 0)
 	agedGroup(t, ages, 2) // open, no frame yet
@@ -175,12 +161,12 @@ func TestGroupAges_SuccessorWithoutFrameKeepsGroup(t *testing.T) {
 func TestGroupWriter_FrameRange(t *testing.T) {
 	tests := map[string]struct {
 		frameStart, frameEnd uint64
-		wantTimestamps       []uint64
+		wantTimestamps       []int
 	}{
-		"whole group":        {wantTimestamps: []uint64{10, 20, 30, 40}},
-		"from frame 2":       {frameStart: 2, wantTimestamps: []uint64{30, 40}},
-		"before frame 2":     {frameEnd: 2, wantTimestamps: []uint64{10, 20}},
-		"frames 1 and 2":     {frameStart: 1, frameEnd: 3, wantTimestamps: []uint64{20, 30}},
+		"whole group":        {wantTimestamps: []int{10, 20, 30, 40}},
+		"from frame 2":       {frameStart: 2, wantTimestamps: []int{30, 40}},
+		"before frame 2":     {frameEnd: 2, wantTimestamps: []int{10, 20}},
+		"frames 1 and 2":     {frameStart: 1, frameEnd: 3, wantTimestamps: []int{20, 30}},
 		"start past the end": {frameStart: 9, wantTimestamps: nil},
 	}
 
@@ -190,20 +176,19 @@ func TestGroupWriter_FrameRange(t *testing.T) {
 			gw := newGroupWriter(stream, 1, nil)
 			gw.frameStart, gw.frameEnd = tt.frameStart, tt.frameEnd
 
-			for _, ts := range []uint64{10, 20, 30, 40} {
+			for _, ts := range []int{10, 20, 30, 40} {
 				writeAt(t, gw, ts)
 			}
 
 			// The first frame sent is delta-encoded from 0, so the stream
 			// decodes on its own.
 			r := bytes.NewReader(stream.Written())
-			var got []uint64
-			prev := uint64(0)
+			var got []int
+			var codec frameCodec
 			for r.Len() > 0 {
 				f := NewFrame(0)
-				require.NoError(t, f.decode(r, prev))
-				prev = f.Timestamp
-				got = append(got, f.Timestamp)
+				require.NoError(t, codec.decode(r, f))
+				got = append(got, int(f.Timestamp.Milliseconds()))
 			}
 			assert.Equal(t, tt.wantTimestamps, got)
 		})

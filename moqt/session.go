@@ -76,6 +76,9 @@ type Session struct {
 
 	subscribeIDCounter atomic.Uint64
 
+	// askInfo is TrackInfo, replaced in tests whose connection answers no TRACK.
+	askInfo func(ctx context.Context, path BroadcastPath, name TrackName) (*PublishInfo, error)
+
 	trackReaders         map[SubscribeID]*TrackReader
 	trackReaderMapLocker sync.RWMutex
 
@@ -211,6 +214,7 @@ func newSession(
 		authHandler:     authHandler,
 		rescopeCh:       make(chan struct{}, 1),
 	}
+	sess.askInfo = sess.TrackInfo
 
 	// When the native-QUIC router has already consumed the peer's Setup Stream
 	// (to learn the request path above Session), seed the peer-probe state from
@@ -587,6 +591,9 @@ func (sess *Session) subscribe(ctx context.Context, path BroadcastPath, name Tra
 	if config == nil {
 		config = &SubscribeConfig{}
 	}
+	if err := config.validate(); err != nil {
+		return nil, err
+	}
 
 	id := sess.nextSubscribeID()
 
@@ -613,7 +620,7 @@ func (sess *Session) subscribe(ctx context.Context, path BroadcastPath, name Tra
 		BroadcastPath:      string(path),
 		TrackName:          string(name),
 		SubscriberPriority: uint8(config.Priority),
-		SubscriberMaxAge:   config.MaxAge,
+		SubscriberMaxAge:   maxAgeToWire(config.MaxAge),
 		GroupStart:         groupStart,
 		GroupEnd:           groupEnd,
 	}.Encode(stream)
@@ -640,6 +647,14 @@ func (sess *Session) subscribe(ctx context.Context, path BroadcastPath, name Tra
 	// Registered before the response is read, because a group stream can
 	// arrive before SUBSCRIBE_OK. Every failure below closes the reader, which
 	// unregisters it and cancels any group stream it already queued.
+	// Asked for at the same time as the subscription, so that it adds no round
+	// trip. It answers for this track alone: a redirect asks again.
+	info := sess.requestInfo(path, name)
+	track.info = info
+	track.onCloseFunc = func() {
+		info.cancel()
+		sess.removeTrackReader(id)
+	}
 	sess.addTrackReader(id, track)
 	subscribed := false
 	defer func() {
@@ -687,6 +702,12 @@ func (sess *Session) subscribe(ctx context.Context, path BroadcastPath, name Tra
 		return nil, fmt.Errorf("moqt: unexpected SUBSCRIBE_DROP message before SUBSCRIBE_OK")
 	}
 	go substr.readSubscribeResponses()
+	go func() {
+		<-info.done
+		if info.err != nil && track.Context().Err() == nil && !errors.Is(info.err, context.Canceled) {
+			track.CloseWithError(SubscribeErrorCodeInternal)
+		}
+	}()
 
 	subscribed = true
 	return track, nil
@@ -808,13 +829,21 @@ func (sess *Session) Fetch(req *FetchRequest) (*GroupReader, error) {
 
 	group := newGroupReader(req.GroupSequence, stream, nil)
 
+	info := sess.requestInfo(req.BroadcastPath, req.TrackName)
+	group.info = info
+
 	// Cancel the stream when the request's context ends first. Once the group
 	// has ended, stop watching, so a long-lived context does not keep every
 	// finished fetch reachable until it ends. The callback cancels the stream
 	// itself rather than through the reader: it may run before stop is set.
-	group.stop = context.AfterFunc(req.Context(), func() {
+	stop := context.AfterFunc(req.Context(), func() {
+		info.cancel()
 		stream.CancelRead(streamCancelled)
 	})
+	group.stop = func() bool {
+		info.cancel()
+		return stop()
+	}
 
 	return group, nil
 }
@@ -1185,12 +1214,7 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 		func() { sess.removeTrackWriter(SubscribeID(sm.SubscribeID)) },
 	)
 	track.redirectAllowed = sess.redirectAllowed
-	// Max Age is measured in the track's own timestamps.
-	if provider, ok := handler.(TrackInfoProvider); ok {
-		if info, found := provider.TrackInfo(TrackName(sm.TrackName)); found {
-			track.ages.timescale = info.timescaleOrDefault()
-		}
-	}
+	track.scale = sess.publishScale(handler, TrackName(sm.TrackName))
 	trackCtx, cancelTrack := sess.streamContext(stream)
 	track.ctx = context.WithValue(trackCtx, biStreamTypeCtxKey, message.StreamTypeSubscribe)
 	sess.addTrackWriter(SubscribeID(sm.SubscribeID), track)
@@ -1211,6 +1235,17 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 	// Ensure the track writer is closed when done
 	track.Close()
 	cancelTrack()
+}
+
+// publishScale is the timescale a track's frames are sent in: the one TRACK_INFO
+// answers, which its handler decides.
+func (sess *Session) publishScale(handler TrackHandler, name TrackName) timescale {
+	if provider, ok := handler.(TrackInfoProvider); ok {
+		if info, found := provider.TrackInfo(name); found {
+			return timescale(info.Timescale)
+		}
+	}
+	return 0
 }
 
 // handleTrackStream decodes a TRACK message and responds with the track's
@@ -1246,10 +1281,16 @@ func (sess *Session) handleTrackStream(stream transport.Stream) {
 		info = i
 	}
 
+	if info.MaxAge < 0 || info.Timescale > maxTimescale {
+		sess.logError("track info", fmt.Errorf("track %q: MaxAge %v or timescale %d cannot be sent", tm.TrackName, info.MaxAge, info.Timescale))
+		cancelStreamWithError(stream, transport.StreamErrorCode(SubscribeErrorCodeInternal))
+		return
+	}
+
 	err := message.TrackInfoMessage{
 		PublisherPriority: uint8(info.Priority),
-		PublisherMaxAge:   info.MaxAge,
-		Timescale:         info.timescaleOrDefault(),
+		PublisherMaxAge:   maxAgeToWire(info.MaxAge),
+		Timescale:         timescale(info.Timescale).orDefault(),
 	}.Encode(stream)
 	if err != nil {
 		sess.logError("failed to encode TRACK_INFO message", err)
@@ -1318,9 +1359,13 @@ func (sess *Session) TrackInfo(ctx context.Context, path BroadcastPath, name Tra
 		return nil, errors.New("moqt: received TRACK_INFO with zero Timescale")
 	}
 
+	if tim.Timescale > maxTimescale {
+		return nil, fmt.Errorf("moqt: timescale %d is finer than a nanosecond", tim.Timescale)
+	}
+
 	return &PublishInfo{
 		Priority:  TrackPriority(tim.PublisherPriority),
-		MaxAge:    tim.PublisherMaxAge,
+		MaxAge:    maxAgeFromWire(tim.PublisherMaxAge),
 		Timescale: tim.Timescale,
 	}, nil
 }
@@ -1369,6 +1414,8 @@ func (sess *Session) handleFetchStream(stream transport.Stream) {
 
 	group := newGroupWriter(stream, req.GroupSequence, nil)
 	group.frameStart, group.frameEnd = req.frameStart, req.frameEnd
+	_, trackHandler := sess.mux.TrackHandler(req.BroadcastPath)
+	group.codec.scale = sess.publishScale(trackHandler, req.TrackName)
 
 	stop := context.AfterFunc(req.Context(), func() {
 		// Cancel the stream when the context is done

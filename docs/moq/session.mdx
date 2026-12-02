@@ -120,8 +120,8 @@ fmt.Printf("bytes received=%d\n", stats.BytesReceived)
 ## Track Info
 
 `Session.TrackInfo` opens a Track Stream and requests a track's immutable
-publisher properties (TRACK_INFO) — priority, ordering preference, max
-latency, and the `Timescale` needed to interpret frame timestamps — without
+publisher properties (TRACK_INFO) — priority, max
+age, and the `Timescale` its frame timestamps are sent in — without
 subscribing to it. The returned properties are fixed for the lifetime of the
 track and should be cached by the caller.
 
