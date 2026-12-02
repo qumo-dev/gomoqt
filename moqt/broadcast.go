@@ -51,6 +51,9 @@ func (b *Broadcast) RegisterWithInfo(name TrackName, info PublishInfo, handler T
 	if err := validateTrackHandler(handler); err != nil {
 		return err
 	}
+	if err := info.validate(); err != nil {
+		return err
+	}
 
 	entry := newTrackHandlerEntry(handler)
 	entry.info = info

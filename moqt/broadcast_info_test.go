@@ -8,6 +8,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBroadcast_RegisterWithInfo_RefusesNegativeMaxAge(t *testing.T) {
+	err := NewBroadcast().RegisterWithInfo("video", PublishInfo{MaxAge: -time.Second}, TrackHandlerFunc(func(*TrackWriter) {}))
+
+	assert.ErrorIs(t, err, errNegativeMaxAge)
+}
+
 func TestBroadcast_RegisterWithInfo_AndTrackInfo(t *testing.T) {
 	b := NewBroadcast()
 

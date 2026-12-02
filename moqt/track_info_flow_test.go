@@ -115,9 +115,7 @@ func TestSession_HandleTrackStream(t *testing.T) {
 		},
 		"negative max age resets the stream": {
 			register: func(mux *TrackMux) {
-				b := NewBroadcast()
-				require.NoError(t, b.RegisterWithInfo("video", PublishInfo{MaxAge: -time.Second}, TrackHandlerFunc(func(tw *TrackWriter) {})))
-				mux.Publish(context.Background(), "/live/alice", b)
+				mux.Publish(context.Background(), "/live/alice", fakeInfoHandler{info: PublishInfo{MaxAge: -time.Second}})
 			},
 			path:      "/live/alice",
 			track:     "video",
@@ -167,3 +165,12 @@ func TestSession_HandleTrackStream(t *testing.T) {
 		})
 	}
 }
+
+// fakeInfoHandler serves no track and answers TRACK_INFO with info for any name.
+type fakeInfoHandler struct{ info PublishInfo }
+
+var _ TrackInfoProvider = fakeInfoHandler{}
+
+func (fakeInfoHandler) ServeTrack(*TrackWriter) {}
+
+func (h fakeInfoHandler) TrackInfo(TrackName) (PublishInfo, bool) { return h.info, true }

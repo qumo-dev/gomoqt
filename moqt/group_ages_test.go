@@ -86,6 +86,24 @@ func TestGroupAges_RefusedTimestampIsNotObserved(t *testing.T) {
 	assert.Len(t, s1.CancelWriteCodes(), 1, "group 2 starts at 500 ms, not at the refused timestamp, so group 1 is a second old")
 }
 
+// A timestamp below the largest int64 can still be refused, for a delta no
+// frame carries; it must not reach Max Age either.
+func TestGroupAges_RefusedDeltaIsNotObserved(t *testing.T) {
+	config := &SubscribeConfig{MaxAge: time.Second}
+	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}
+	g1, s1 := agedGroup(t, ages, 1)
+	writeAt(t, g1, 0)
+	g2, _ := agedGroup(t, ages, 2)
+	writeAt(t, g2, 1)
+	f := NewFrame(0)
+	f.Timestamp = 1 << 62
+
+	err := g2.WriteFrame(f)
+
+	assert.ErrorIs(t, err, ErrTimestampOutOfRange)
+	assert.Empty(t, s1.CancelWriteCodes(), "group 1 is a millisecond old")
+}
+
 func TestGroupAges_SuccessorWithoutFrameNeverExpires(t *testing.T) {
 	config := &SubscribeConfig{MaxAge: 0}
 	ages := &groupAges{config: func() *SubscribeConfig { return config }, timescale: 1000}

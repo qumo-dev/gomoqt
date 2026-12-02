@@ -14,12 +14,10 @@ import (
 //
 // Computing each time from its tick keeps the error below a nanosecond, where
 // adding up an interval such as time.Second/48000 accumulates it. A result past
-// the largest Duration is the largest Duration. A rate of 0 panics.
+// the largest Duration is the largest Duration. A rate of 0 is
+// DefaultTimescale, as a PublishInfo's zero Timescale is.
 func MediaTime(n, rate uint64) time.Duration {
-	if rate == 0 {
-		panic("moqt: MediaTime with a rate of 0")
-	}
-	ns, ok := mulDivRound(n, uint64(time.Second), rate)
+	ns, ok := mulDivRound(n, uint64(time.Second), PublishInfo{Timescale: rate}.timescaleOrDefault())
 	if !ok || ns > math.MaxInt64 {
 		return math.MaxInt64
 	}
@@ -29,17 +27,16 @@ func MediaTime(n, rate uint64) time.Duration {
 // MediaTicks returns d in ticks of a clock of rate ticks per second, rounded to
 // the nearest: the inverse of MediaTime, as frame.Timestamp =
 // MediaTicks(elapsed, info.Timescale). A negative d is 0, and a result past the
-// largest uint64 is the largest uint64. A rate of 0 panics.
+// largest uint64 is the largest uint64. A rate of 0 is DefaultTimescale. A
+// frame timestamp cannot exceed the largest int64, which only rates above 1e9
+// reach.
 //
 // For rates up to 1e9, MediaTicks(MediaTime(n, rate), rate) is n.
 func MediaTicks(d time.Duration, rate uint64) uint64 {
-	if rate == 0 {
-		panic("moqt: MediaTicks with a rate of 0")
-	}
 	if d <= 0 {
 		return 0
 	}
-	t, ok := mulDivRound(uint64(d), rate, uint64(time.Second))
+	t, ok := mulDivRound(uint64(d), PublishInfo{Timescale: rate}.timescaleOrDefault(), uint64(time.Second))
 	if !ok {
 		return math.MaxUint64
 	}

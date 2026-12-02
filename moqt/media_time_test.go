@@ -31,7 +31,7 @@ func TestMediaTime(t *testing.T) {
 			assert.Equal(t, tt.want, MediaTime(tt.n, tt.rate))
 		})
 	}
-	assert.Panics(t, func() { MediaTime(1, 0) }, "a rate of 0")
+	assert.Equal(t, time.Second, MediaTime(DefaultTimescale, 0), "a rate of 0 is DefaultTimescale")
 }
 
 func TestMediaTicks(t *testing.T) {
@@ -55,7 +55,7 @@ func TestMediaTicks(t *testing.T) {
 			assert.Equal(t, tt.want, MediaTicks(tt.d, tt.rate))
 		})
 	}
-	assert.Panics(t, func() { MediaTicks(time.Second, 0) }, "a rate of 0")
+	assert.Equal(t, DefaultTimescale, MediaTicks(time.Second, 0), "a rate of 0 is DefaultTimescale")
 }
 
 // Ticks come back unchanged through a Duration at any rate up to 1e9.

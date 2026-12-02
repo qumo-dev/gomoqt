@@ -97,29 +97,30 @@ func (f *Frame) Cap() int {
 	return cap(f.body)
 }
 
+// timestampDelta returns the delta a frame at ts carries after one at prev, or
+// ErrTimestampOutOfRange when no frame can carry it: a timestamp above the
+// largest int64 would wrap to a negative one, and a delta outside
+// [-2^61, 2^61-1] does not fit the zigzag varint's 62 bits (WriteVarint would
+// panic). A relay re-publishing a crafted upstream's timestamps can reach both.
+func timestampDelta(ts, prev uint64) (int64, error) {
+	if ts > math.MaxInt64 {
+		return 0, ErrTimestampOutOfRange
+	}
+	signed := int64(ts) - int64(prev)
+	if signed > 1<<61-1 || signed < -1<<61 {
+		return 0, ErrTimestampOutOfRange
+	}
+	return signed, nil
+}
+
 // encode writes the frame in MOQ format: zigzag timestamp delta relative to
 // prevTimestamp, varint length, then payload. It only reads the frame: the
 // prefix depends on the stream it is written to, and a blocked Write holds on to
 // its buffer, so neither may live in a frame several streams share.
 func (f *Frame) encode(w io.Writer, prevTimestamp uint64) error {
-	// The timestamp delta is zigzag-mapped then varint-encoded, which only
-	// fits a 62-bit value. A delta outside [-2^61, 2^61-1] would overflow the
-	// varint and panic inside WriteVarint. That cannot be produced by a
-	// well-formed local publisher, but a relay re-publishing frames whose
-	// timestamps were reconstructed from a malicious/crafted upstream can
-	// drive the uint64→int64 cast into wraparound. Reject it explicitly
-	// rather than crashing the process on untrusted input.
-	const (
-		maxFrameTimestampDelta = int64(1)<<61 - 1
-		minFrameTimestampDelta = -int64(1) << 61
-	)
-	if f.Timestamp > math.MaxInt64 {
-		// It would wrap to a negative timestamp, which no receiver accepts.
-		return ErrTimestampOutOfRange
-	}
-	signed := int64(f.Timestamp) - int64(prevTimestamp)
-	if signed > maxFrameTimestampDelta || signed < minFrameTimestampDelta {
-		return ErrTimestampOutOfRange
+	signed, err := timestampDelta(f.Timestamp, prevTimestamp)
+	if err != nil {
+		return err
 	}
 	delta := message.ZigzagEncode(signed)
 
@@ -135,7 +136,7 @@ func (f *Frame) encode(w io.Writer, prevTimestamp uint64) error {
 	if n == len(f.body) {
 		return nil
 	}
-	_, err := w.Write(f.body[n:])
+	_, err = w.Write(f.body[n:])
 	return err
 }
 

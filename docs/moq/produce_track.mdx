@@ -237,7 +237,7 @@ func (h *trackHandler) TrackInfo(name moqt.TrackName) (moqt.PublishInfo, bool) {
 	frame.Timestamp = n * 1001 * 3 // frame n at 29.97 fps, with Timescale 90000
 ```
 
-A subscriber that needs the timescale asks for it with `Session.TrackInfo`.
+A zero `Timescale` is `DefaultTimescale` for both. A subscriber that needs the timescale asks for it with `Session.TrackInfo`.
 
 TRACK_INFO is intentionally out-of-band from the catalog: catalog fields (`msf.Track`) describe *content*, while `PublishInfo` carries *transport scheduling* hints, and the two live in different layers by design — `msf.Track` has no `Priority` field to source it from.
 

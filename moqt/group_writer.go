@@ -2,7 +2,6 @@ package moqt
 
 import (
 	"context"
-	"math"
 	"time"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
@@ -68,18 +67,25 @@ func (sgs *GroupWriter) WriteFrame(frame *Frame) error {
 	if frame == nil {
 		return nil
 	}
-	// Refused before Max Age sees it: a timestamp no frame can carry would
-	// otherwise skew the expiry of the track's other groups.
-	if frame.Timestamp > math.MaxInt64 {
-		return ErrTimestampOutOfRange
+	idx := sgs.frameIndex
+	skip := idx < sgs.frameStart || (sgs.frameEnd != 0 && idx >= sgs.frameEnd)
+	// Refused before Max Age sees it, as encode would refuse it: a timestamp
+	// that cannot be sent would otherwise skew the expiry of the track's other
+	// groups. A refused frame is not counted. A skipped frame is not encoded, so
+	// only its own range matters.
+	prev := sgs.prevTimestamp
+	if skip {
+		prev = frame.Timestamp
+	}
+	if _, err := timestampDelta(frame.Timestamp, prev); err != nil {
+		return err
 	}
 
 	if sgs.ages != nil {
 		sgs.ages.observe(sgs, frame.Timestamp)
 	}
 
-	idx := sgs.frameIndex
-	if idx < sgs.frameStart || (sgs.frameEnd != 0 && idx >= sgs.frameEnd) {
+	if skip {
 		sgs.frameIndex++
 		return nil
 	}
