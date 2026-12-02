@@ -51,6 +51,7 @@ func NewTrackMux(id uint64) *TrackMux {
 		},
 		// Pre-allocate with reasonable capacity to reduce map growth
 		trackHandlerIndex: make(map[BroadcastPath]*announcedTrackHandler, 16),
+		routeLens:         make(map[int]int),
 	}
 }
 
@@ -85,6 +86,11 @@ type TrackMux struct {
 
 	mu                sync.RWMutex
 	trackHandlerIndex map[BroadcastPath]*announcedTrackHandler
+	// routeLens counts the paths in trackHandlerIndex by length.
+	// coveringAnnouncements tries only prefixes of those lengths, so its cost
+	// does not grow with the prefix, which is peer input and may hold
+	// thousands of segments.
+	routeLens map[int]int
 
 	announcementTree announcingNode
 }
@@ -97,6 +103,10 @@ func (mux *TrackMux) PublishFunc(ctx context.Context, path BroadcastPath, f func
 
 // Publish registers the handler for the given track path on the TrackMux.
 // The handler remains active until the provided context is canceled.
+//
+// The path is announced as a route (moq-lite-06 §5.1.1), but the handler
+// serves only that path: a subscription to a path beneath it is refused with
+// SubscribeErrorCodeNotFound.
 func (mux *TrackMux) Publish(ctx context.Context, path BroadcastPath, handler TrackHandler) {
 	if ctx == nil {
 		panic("[TrackMux] nil context")
@@ -121,6 +131,9 @@ func (mux *TrackMux) registerHandler(ann *Announcement, handler TrackHandler) *a
 	mux.mu.Lock()
 	announced, ok := mux.trackHandlerIndex[path]
 	mux.trackHandlerIndex[path] = newHandler
+	if !ok {
+		mux.routeLens[len(path)]++
+	}
 	mux.mu.Unlock()
 
 	// Cleanup old handler outside lock
@@ -137,6 +150,9 @@ func (mux *TrackMux) removeHandler(handler *announcedTrackHandler) {
 	defer mux.mu.Unlock()
 	if ath, ok := mux.trackHandlerIndex[path]; ok && ath == handler {
 		delete(mux.trackHandlerIndex, path)
+		if mux.routeLens[len(path)]--; mux.routeLens[len(path)] == 0 {
+			delete(mux.routeLens, len(path))
+		}
 	}
 }
 
@@ -167,9 +183,21 @@ func (mux *TrackMux) Announce(announcement *Announcement, handler TrackHandler) 
 		nodes = make([]*announcingNode, 0, len(prefixSegments)+1)
 	}
 	nodes = append(nodes, current)
+	// root is never pruned.
+	_ = current.addAnnouncement(announcement)
+walk:
 	for _, seg := range prefixSegments {
-		current = current.getChild(seg)
-		nodes = append(nodes, current)
+		for {
+			child := current.getChild(seg)
+			if child == nil {
+				break walk
+			}
+			if child.addAnnouncement(announcement) {
+				current = child
+				nodes = append(nodes, current)
+				break
+			}
+		}
 	}
 
 	// Reserve a subscription slice to reuse across nodes and avoid allocations
@@ -177,7 +205,6 @@ func (mux *TrackMux) Announce(announcement *Announcement, handler TrackHandler) 
 	subs := subsArray[:0]
 
 	for _, node := range nodes {
-		node.addAnnouncement(announcement)
 		subs = node.notify(announcement, subs)
 	}
 
@@ -188,8 +215,7 @@ func (mux *TrackMux) Announce(announcement *Announcement, handler TrackHandler) 
 	// (moq-lite-06 §5.1.1). Those requests sit in the subtree under the
 	// announced path: below the node named by its last segment, or, for a
 	// path ending in "/", below the node the loop above ended at, whose own
-	// requests it has already notified. A broadcast path rarely has a
-	// subtree, so this is usually a single map miss.
+	// requests it has already notified.
 	dir := current
 	if last != "" {
 		current.mu.RLock()
@@ -211,8 +237,11 @@ func (mux *TrackMux) Announce(announcement *Announcement, handler TrackHandler) 
 	})
 }
 
-// TrackHandler returns the Announcement and associated TrackHandler for the specified
-// broadcast path. If no handler is found, it returns nil and NotFoundTrackHandler.
+// TrackHandler returns the Announcement and TrackHandler that serve path: the
+// handler published at path itself. A handler serves only the path it is
+// published at, never a path beneath it, although the announcement is a route
+// on the wire. If path is not published, it returns nil and
+// NotFoundTrackHandler.
 func (mux *TrackMux) TrackHandler(path BroadcastPath) (*Announcement, TrackHandler) {
 	ath := mux.findTrackHandler(path)
 	if ath == nil {
@@ -221,28 +250,20 @@ func (mux *TrackMux) TrackHandler(path BroadcastPath) (*Announcement, TrackHandl
 	return ath.Announcement, ath.TrackHandler
 }
 
+// findTrackHandler returns the handler published at path, or nil when it
+// cannot serve: without an active announcement, without a handler, or a
+// typed-nil handler function.
 func (mux *TrackMux) findTrackHandler(path BroadcastPath) *announcedTrackHandler {
-	// Fast path: single RLock with minimal work under lock
 	mux.mu.RLock()
 	ath := mux.trackHandlerIndex[path]
 	mux.mu.RUnlock()
 
-	// Quick validation: check if path is valid and handler exists
-	// Combine nil check with length check to reduce branches
-	if ath == nil || len(path) == 0 || path[0] != '/' {
+	if ath == nil || ath.Announcement == nil || !ath.IsActive() || ath.TrackHandler == nil {
 		return nil
 	}
-
-	// Validate handler is usable
-	if ath.Announcement == nil || ath.TrackHandler == nil {
-		return nil
-	}
-
-	// Rare case: treat typed-nil handler functions as absent
 	if hf, ok := ath.TrackHandler.(TrackHandlerFunc); ok && hf == nil {
 		return nil
 	}
-
 	return ath
 }
 
@@ -287,33 +308,48 @@ func (mux *TrackMux) serveAnnouncements(aw *AnnouncementWriter) {
 	// the caller (e.g. session) decide when to close the stream.
 
 	// Register the handler on the routing tree (protect children with per-leafNode lock)
-	leafNode := mux.announcementTree.createNode(prefixSegments(aw.prefix))
+	var leafNode *announcingNode
+	var actives map[*Announcement]struct{}
+	var ch chan *Announcement
+	for {
+		// A node pruned on the way, or the leaf pruned before it is locked, is
+		// created again.
+		leafNode = mux.announcementTree.createNode(prefixSegments(aw.prefix))
+		if leafNode == nil {
+			continue
+		}
+		leafNode.mu.Lock()
+		if leafNode.removed {
+			leafNode.mu.Unlock()
+			continue
+		}
 
-	leafNode.mu.Lock()
+		// Snapshot current active announcements
+		actives = make(map[*Announcement]struct{})
+		for ann := range leafNode.announcements {
+			actives[ann] = struct{}{}
+		}
 
-	// Snapshot current active announcements
-	actives := make(map[*Announcement]struct{})
-	for ann := range leafNode.announcements {
-		actives[ann] = struct{}{}
+		// Channel to receive announcements
+		ch = make(chan *Announcement, 8) // TODO: configurable buffer size
+		if leafNode.subscriptions == nil {
+			leafNode.subscriptions = make(map[*AnnouncementWriter](chan *Announcement))
+		}
+		leafNode.subscriptions[aw] = ch
+		leafNode.mu.Unlock()
+		break
 	}
-
-	// Channel to receive announcements
-	ch := make(chan *Announcement, 8) // TODO: configurable buffer size
-	if leafNode.subscriptions == nil {
-		leafNode.subscriptions = make(map[*AnnouncementWriter](chan *Announcement))
-	}
-	leafNode.subscriptions[aw] = ch
-	leafNode.mu.Unlock()
 
 	defer func() {
 		leafNode.mu.Lock()
 		delete(leafNode.subscriptions, aw)
 		leafNode.mu.Unlock()
+		leafNode.prune()
 	}()
 
 	// Routes at or above the prefix cover it too, and present clamped to it
 	// (moq-lite-06 §5.1.1). They are found by exact path, one lookup per
-	// level of the prefix. Taken after subscribing, so one announced in
+	// published path length. Taken after subscribing, so one announced in
 	// between arrives on ch as well, which the writer ignores as a repeat.
 	mux.coveringAnnouncements(aw.prefix, actives)
 
@@ -340,22 +376,20 @@ func (mux *TrackMux) serveAnnouncements(aw *AnnouncementWriter) {
 	}
 }
 
-// coveringAnnouncements adds to dst the active announcements whose path is at
-// or above pfx: the root, then each of pfx's leading segments, both without
-// and with its trailing "/" ("/a" and "/a/" for "/a/b/"). pfx ends in "/".
+// coveringAnnouncements adds to dst the active announcements whose path is
+// pfx or a route above it ("/a/b", "/a/", "/a", "/" for "/a/b/"). It tries
+// only lengths a published path has so its cost does not grow with pfx.
 func (mux *TrackMux) coveringAnnouncements(pfx prefix, dst map[*Announcement]struct{}) {
 	mux.mu.RLock()
 	defer mux.mu.RUnlock()
-	add := func(path string) {
-		if ath := mux.trackHandlerIndex[BroadcastPath(path)]; ath != nil && ath.IsActive() {
-			dst[ath.Announcement] = struct{}{}
+	for n := range mux.routeLens {
+		// pfx[:n] is pfx itself, which ends in "/", or a route above it when
+		// it ends a segment there.
+		if n > len(pfx) || (pfx[n-1] != '/' && pfx[n] != '/') {
+			continue
 		}
-	}
-	add("/")
-	for i := 1; i < len(pfx); i++ {
-		if pfx[i] == '/' {
-			add(pfx[:i])
-			add(pfx[:i+1])
+		if ath := mux.trackHandlerIndex[BroadcastPath(pfx[:n])]; ath != nil && ath.IsActive() {
+			dst[ath.Announcement] = struct{}{}
 		}
 	}
 }
@@ -391,6 +425,7 @@ func (node *announcingNode) notify(announcement *Announcement, buf []awChan) []a
 			node.mu.Lock()
 			delete(node.subscriptions, ac.aw)
 			node.mu.Unlock()
+			node.prune()
 			// Close the AW to signal the writer to cleanup and close its channel.
 			go func(a *AnnouncementWriter) {
 				_ = a.CloseWithError(AnnounceErrorCodeInternal)
@@ -429,6 +464,8 @@ type announcingNode struct {
 	subscriptions map[*AnnouncementWriter](chan *Announcement)
 
 	announcements map[*Announcement]struct{}
+
+	removed bool
 }
 
 func (node *announcingNode) getChild(seg prefixSegment) *announcingNode {
@@ -443,6 +480,10 @@ func (node *announcingNode) getChild(seg prefixSegment) *announcingNode {
 
 	// Slow path: create new child with write lock
 	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.removed {
+		return nil
+	}
 	// Double-check after acquiring write lock (another goroutine might have created it)
 	if child = node.children[seg]; child == nil {
 		child = &announcingNode{
@@ -454,40 +495,72 @@ func (node *announcingNode) getChild(seg prefixSegment) *announcingNode {
 		}
 		node.children[seg] = child
 	}
-	node.mu.Unlock()
 	return child
 }
 
-// addAnnouncement adds an announcement to the tree by traversing from parent to child nodes.
-func (node *announcingNode) addAnnouncement(announcement *Announcement) {
+// addAnnouncement adds an announcement to node unless node has already been
+// pruned from its parent.
+func (node *announcingNode) addAnnouncement(announcement *Announcement) bool {
 	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.removed {
+		return false
+	}
 	node.announcements[announcement] = struct{}{}
-	node.mu.Unlock()
+	return true
 }
 
-// removeAnnouncement removes an announcement from the tree by traversing from child to parent nodes.
+// prune walks upward from node, removing empty nodes that have no remaining
+// announcements, children, or subscribers. Parent locks are always acquired
+// before child locks.
+//
+// A node already removed is passed over, not a reason to stop: the prune that
+// removed it may have stopped at an ancestor that held an announcement this
+// caller has since removed, and which is now empty.
+func (node *announcingNode) prune() {
+	for cur := node; cur != nil && cur.parent != nil; {
+		parent := cur.parent
+		parent.mu.Lock()
+		cur.mu.Lock()
+		removed := cur.removed
+		empty := !removed &&
+			len(cur.announcements) == 0 &&
+			len(cur.children) == 0 &&
+			len(cur.subscriptions) == 0
+		if empty {
+			cur.removed = true
+			delete(parent.children, cur.prefixSegment)
+		}
+		cur.mu.Unlock()
+		parent.mu.Unlock()
+		if !empty && !removed {
+			return
+		}
+		cur = parent
+	}
+}
+
+// removeAnnouncement removes announcement from node and every ancestor node,
+// then prunes any now-empty nodes that also have no active subscribers.
 func (node *announcingNode) removeAnnouncement(announcement *Announcement) {
-	node.mu.Lock()
-	delete(node.announcements, announcement)
-	shouldRemove := len(node.announcements) == 0 && len(node.children) == 0
-	node.mu.Unlock()
-
-	if shouldRemove && node.parent != nil {
-		node.parent.mu.Lock()
-		delete(node.parent.children, node.prefixSegment)
-		node.parent.mu.Unlock()
-		node.parent.removeAnnouncement(announcement)
+	for cur := node; cur != nil; cur = cur.parent {
+		cur.mu.Lock()
+		delete(cur.announcements, announcement)
+		cur.mu.Unlock()
 	}
+	node.prune()
 }
 
+// createNode returns the node at segments beneath node, creating the missing
+// ones, or nil if one on the way was pruned meanwhile.
 func (node *announcingNode) createNode(segments []prefixSegment) *announcingNode {
-	if len(segments) == 0 {
-		return node
+	cur := node
+	for _, seg := range segments {
+		if cur = cur.getChild(seg); cur == nil {
+			return nil
+		}
 	}
-
-	child := node.getChild(segments[0])
-
-	return child.createNode(segments[1:])
+	return cur
 }
 
 func isValidPath(path BroadcastPath) bool {

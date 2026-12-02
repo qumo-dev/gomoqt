@@ -330,6 +330,29 @@ Deno.test("TrackMux - serveTrack", async (t) => {
 			);
 		},
 	);
+
+	await t.step("does not hand a handler a path beneath its own", async () => {
+		const trackMux = new TrackMux();
+		const handler = new MockTrackHandler();
+		const [ctx, cancelFunc] = withCancelCause(background());
+		await trackMux.announce(new Announcement("/live", ctx.done()), handler);
+		const closeWithErrorCalls: number[] = [];
+		const trackWriter = {
+			broadcastPath: "/live/alice",
+			trackName: "video",
+			async closeWithError(code: number): Promise<void> {
+				closeWithErrorCalls.push(code);
+			},
+			async close(): Promise<void> {},
+		} as unknown as TrackWriter;
+
+		await trackMux.serveTrack(trackWriter);
+
+		assertEquals(handler.calls.length, 0);
+		assertEquals(closeWithErrorCalls, [SubscribeErrorCode.TrackNotFound]);
+		assertEquals(trackMux.trackInfo("/live/alice", "video"), undefined);
+		cancelFunc(undefined);
+	});
 });
 
 Deno.test("TrackMux - serveAnnouncement", async (t) => {

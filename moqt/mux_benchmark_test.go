@@ -751,3 +751,18 @@ func BenchmarkTrackMux_CPUProfileOptimization(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkTrackMux_coveringAnnouncements_LongPrefix measures listing the
+// routes above a long peer prefix, which tries only the published lengths.
+func BenchmarkTrackMux_coveringAnnouncements_LongPrefix(b *testing.B) {
+	mux := NewTrackMux(0)
+	mux.PublishFunc(b.Context(), "/live", func(*TrackWriter) {})
+	pfx := "/live/" + strings.Repeat("a/", 30_000)
+	got := make(map[*Announcement]struct{}, 1)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		mux.coveringAnnouncements(pfx, got)
+		clear(got)
+	}
+}

@@ -74,6 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One `Frame` can be written to several groups at once (`moqt`).** The wire prefix was built in the frame's own buffer, so a frame shared by subscribers whose timestamp deltas differ (a group started partway) could reach one of them with the other's prefix.
 - **`GroupWriter.WriteFrame` refuses a `Timestamp` above the largest int64** with `ErrTimestampOutOfRange`; it was sent as a negative one, which the receiver rejects.
 - **`golang.org/x/net` is raised past GO-2026-5026**, which `moqt` reaches. This repository builds with Go 1.27.4 (`toolchain`), for the fixes in the standard library; the `go` directive stays at 1.27.0, so build your application with a fixed Go.
+- **`AnnouncementWriter` no longer crashes with a concurrent map write when an announcement ends while its initial ANNOUNCE_STARTs are still being sent (`moqt`).**
+- **`TrackMux` keeps announcement subscribers attached and clears ended announcements from ancestor nodes (`moqt`).** Ending the last announcement beneath a subscribed prefix used to detach the node from the announcement tree while subscribers were still active, dropping subsequent announcements; ending an announcement when siblings remained also left ended entries in ancestor nodes.
 - **moq-web: a truncated SUBSCRIBE, SUBSCRIBE_UPDATE, FETCH or GROUP field is a decode error.** It used to decode as `NaN`, which a Max Age check could turn into a thrown `RangeError` on the publisher. These messages also reject trailing bytes now.
 
 ## [v0.29.1] - 2026-11-17
