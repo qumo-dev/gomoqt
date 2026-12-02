@@ -229,11 +229,11 @@ func (h *trackHandler) TrackInfo(name moqt.TrackName) (moqt.PublishInfo, bool) {
 }
 ```
 
-`Frame.Timestamp` is a number of the track's `Timescale` units, which a relay passes on as it is. To work in time, convert at the edges with `moqt.MediaTime` (ticks to a `time.Duration`) and `moqt.MediaTicks` (the inverse), computing each timestamp from its position rather than adding up an interval, which accumulates rounding:
+`Frame.Timestamp` is a number of the track's `Timescale` units, which a relay passes on as it is. To work in time, convert at the edges with `moqt.TimestampDuration` (a timestamp to a `time.Duration`) and `moqt.DurationTimestamp` (the inverse), computing each timestamp from its position rather than adding up an interval, which accumulates rounding:
 
 ```go
-	frame.Timestamp = moqt.MediaTicks(elapsed, info.Timescale)
-	at := moqt.MediaTime(frame.Timestamp, info.Timescale)
+	frame.Timestamp = moqt.DurationTimestamp(elapsed, info.Timescale)
+	at := moqt.TimestampDuration(frame.Timestamp, info.Timescale)
 	frame.Timestamp = n * 1001 * 3 // frame n at 29.97 fps, with Timescale 90000
 ```
 

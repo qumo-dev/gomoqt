@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMediaTime(t *testing.T) {
+func TestTimestampDuration(t *testing.T) {
 	tests := map[string]struct {
 		n, rate uint64
 		want    time.Duration
@@ -28,13 +28,13 @@ func TestMediaTime(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.want, MediaTime(tt.n, tt.rate))
+			assert.Equal(t, tt.want, TimestampDuration(tt.n, tt.rate))
 		})
 	}
-	assert.Equal(t, time.Second, MediaTime(DefaultTimescale, 0), "a rate of 0 is DefaultTimescale")
+	assert.Equal(t, time.Second, TimestampDuration(DefaultTimescale, 0), "a rate of 0 is DefaultTimescale")
 }
 
-func TestMediaTicks(t *testing.T) {
+func TestDurationTimestamp(t *testing.T) {
 	tests := map[string]struct {
 		d    time.Duration
 		rate uint64
@@ -52,22 +52,22 @@ func TestMediaTicks(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.want, MediaTicks(tt.d, tt.rate))
+			assert.Equal(t, tt.want, DurationTimestamp(tt.d, tt.rate))
 		})
 	}
-	assert.Equal(t, DefaultTimescale, MediaTicks(time.Second, 0), "a rate of 0 is DefaultTimescale")
+	assert.Equal(t, DefaultTimescale, DurationTimestamp(time.Second, 0), "a rate of 0 is DefaultTimescale")
 }
 
 // Ticks come back unchanged through a Duration at any rate up to 1e9.
-func TestMediaTicks_InvertsMediaTime(t *testing.T) {
+func TestDurationTimestamp_InvertsTimestampDuration(t *testing.T) {
 	for _, rate := range []uint64{1, 1000, 30_000, 44_100, 48_000, 90_000, 999_999_937, 1_000_000_000} {
-		largest := MediaTicks(math.MaxInt64, rate)
+		largest := DurationTimestamp(math.MaxInt64, rate)
 		for i := range 10_000 {
 			n := rand.Uint64N(largest)
 			if i < 100 {
 				n = min(uint64(i), largest)
 			}
-			require.Equal(t, n, MediaTicks(MediaTime(n, rate), rate), "%d ticks at %d per second", n, rate)
+			require.Equal(t, n, DurationTimestamp(TimestampDuration(n, rate), rate), "%d ticks at %d per second", n, rate)
 		}
 	}
 }
