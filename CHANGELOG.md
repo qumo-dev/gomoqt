@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `Broadcast.removeTrack` throws the `ValidationError` and changes nothing when another track still depends on the track.
   - `validateTrack`, `asRecord`, `decodeText` and `zodSchemaError` are no longer exported; `mod.ts` lists its exports explicitly.
 - **`Frame.Reset` also clears `Timestamp` (breaking).** It returns the frame to the state `NewFrame` made it in; set `Timestamp` after `Reset`. `Clone` copies it; `Write` and `WriteTo` concern the payload alone, now documented.
+- **quic-go `v0.66.0`, with `github.com/okdaichi/webtransport-go` `v0.13.0-okdaichi.6` (`moqt`).** quic-go changed `http3.HTTPStreamer.HTTPStream` again, so the two go together: a consumer that raises quic-go alone does not build.
 
 ### Added
 
@@ -68,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`Frame.WriteTo` reports the bytes written by a write that failed partway**, as `io.WriterTo` asks, instead of 0.
 - **One `Frame` can be written to several groups at once (`moqt`).** The wire prefix was built in the frame's own buffer, so a frame shared by subscribers whose timestamp deltas differ (a group started partway) could reach one of them with the other's prefix.
 - **`GroupWriter.WriteFrame` refuses a `Timestamp` above the largest int64** with `ErrTimestampOutOfRange`; it was sent as a negative one, which the receiver rejects.
+- **`golang.org/x/net` is raised past GO-2026-5026**, which `moqt` reaches. This repository builds with Go 1.27.4 (`toolchain`), for the fixes in the standard library; the `go` directive stays at 1.27.0, so build your application with a fixed Go.
 - **moq-web: a truncated SUBSCRIBE, SUBSCRIBE_UPDATE, FETCH or GROUP field is a decode error.** It used to decode as `NaN`, which a Max Age check could turn into a thrown `RangeError` on the publisher. These messages also reject trailing bytes now.
 
 ## [v0.29.1] - 2026-11-17
