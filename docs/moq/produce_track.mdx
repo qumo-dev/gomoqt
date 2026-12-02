@@ -229,15 +229,16 @@ func (h *trackHandler) TrackInfo(name moqt.TrackName) (moqt.PublishInfo, bool) {
 }
 ```
 
-`Frame.Timestamp` is a number of the track's `Timescale` units, which a relay passes on as it is. To work in time, convert at the edges with the track's `moqt.Timescale`: `Duration` turns a timestamp into a `time.Duration`, and `Timestamp` the inverse, computing each timestamp from its position rather than adding up an interval, which accumulates rounding:
+`Frame.Timestamp` is a number of the track's `Timescale` units, which a relay passes on as it is. To work in time, convert at the edges with `moqt.MediaTime`, a timestamp together with its timescale. It computes each conversion in 128 bits and rounds once, so a timestamp computed from its position does not drift the way adding up an interval does:
 
 ```go
-	frame.Timestamp = info.Timescale.Timestamp(elapsed)
-	at := info.Timescale.Duration(frame.Timestamp)
-	frame.Timestamp = n * 1001 * 3 // frame n at 29.97 fps, with Timescale 90000
+	frame.Timestamp = moqt.MediaTimeOf(elapsed, info.Timescale).Timestamp()           // a time.Duration as a timestamp
+	at := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Duration()                // a timestamp as a time.Duration
+	frame.Timestamp = moqt.NewMediaTime(n*1001, 30_000).In(info.Timescale).Timestamp() // frame n at 29.97 fps
+	us := moqt.NewMediaTime(rtpTimestamp, 48_000).In(1_000_000).Timestamp()           // another timescale
 ```
 
-A zero `Timescale` is `DefaultTimescale` for both. A subscriber that needs the timescale asks for it with `Session.TrackInfo`.
+A zero timescale is `DefaultTimescale`. A subscriber that needs the timescale asks for it with `Session.TrackInfo`.
 
 TRACK_INFO is intentionally out-of-band from the catalog: catalog fields (`msf.Track`) describe *content*, while `PublishInfo` carries *transport scheduling* hints, and the two live in different layers by design — `msf.Track` has no `Priority` field to source it from.
 

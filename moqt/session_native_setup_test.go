@@ -316,7 +316,7 @@ func TestSession_TrackInfo_WithDeadline(t *testing.T) {
 	defer cancel()
 	info, err := sess.TrackInfo(ctx, "/p", "t")
 	require.NoError(t, err)
-	assert.Equal(t, Timescale(1000), info.Timescale)
+	assert.Equal(t, uint64(1000), info.Timescale)
 }
 
 // TestSession_HandleSetupStream_MalformedSetup covers the decode-error →
