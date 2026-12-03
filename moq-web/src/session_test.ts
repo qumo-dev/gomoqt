@@ -94,10 +94,10 @@ async function peerSetupUniStream(
 	return { type: UniStreamTypes.SetupStreamType, data };
 }
 
-// readerOver returns a read function serving data, then `end` in place of more.
 /** What an accepted stream carries; a silent one sends nothing until the session closes. */
 type AcceptedStreamData = { type: number; data: Uint8Array; silent?: boolean };
 
+// readerOver returns a read function serving data, then `end` in place of more.
 function readerOver(
 	data: Uint8Array,
 	end: Error,
