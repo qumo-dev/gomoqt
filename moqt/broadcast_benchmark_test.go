@@ -178,38 +178,12 @@ func setupBroadcastServer(b *testing.B, ctx context.Context) (*Server, string) {
 }
 
 // setupBroadcastServerWithFrameSize starts a real QUIC/WebTransport broadcast
-// server. The Server's default WebTransport handler upgrades any dialed path to
-// a MOQ session (#179); the session Handler just keeps the connection alive
-// while DefaultMux routes incoming subscribes to the published track
-// (Server.TrackMux is nil, so sessions use DefaultMux, where PublishFunc
-// registers below). The previous version built a separate net/http server and
-// never wired the handler into the QUIC server, so it 404'd and the benchmark
-// silently reported 0 frames/op.
+// server whose publisher writes one frameSize frame per group at ~30fps.
 func setupBroadcastServerWithFrameSize(b *testing.B, ctx context.Context, frameSize int) (*Server, string) {
 	b.Helper()
 
-	// Grab a free UDP port for the QUIC listener.
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		b.Fatalf("failed to find available port: %v", err)
-	}
-	addr := pc.LocalAddr().String()
-	_ = pc.Close()
-
-	server := &Server{
-		Addr: addr,
-		TLSConfig: &tls.Config{
-			NextProtos:         []string{NextProtoH3, NextProtoMOQ},
-			Certificates:       []tls.Certificate{generateTestCert(b)},
-			InsecureSkipVerify: true,
-		},
-		QUICConfig: &quic.Config{Allow0RTT: true, EnableDatagrams: true},
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Handler:    HandleFunc(func(sess *Session) { <-sess.Context().Done() }),
-	}
-
-	// Publish the broadcast track on DefaultMux.
-	PublishFunc(ctx, "/server.broadcast", func(tw *TrackWriter) {
+	mux := NewTrackMux(0)
+	mux.PublishFunc(ctx, "/server.broadcast", func(tw *TrackWriter) {
 		frame := NewFrame(frameSize)
 		ticker := time.NewTicker(33 * time.Millisecond) // ~30fps
 		defer ticker.Stop()
@@ -237,9 +211,41 @@ func setupBroadcastServerWithFrameSize(b *testing.B, ctx context.Context, frameS
 		}
 	})
 
+	return startBenchServer(b, mux)
+}
+
+// startBenchServer serves mux over real QUIC/WebTransport on a free loopback
+// port and returns the server and a URL to dial. The Server's default
+// WebTransport handler upgrades any dialed path to a MOQ session; the session
+// Handler only keeps the connection alive while mux routes subscribes. Each
+// server gets its own TrackMux, not DefaultMux, which other tests mutate.
+func startBenchServer(tb testing.TB, mux *TrackMux) (*Server, string) {
+	tb.Helper()
+
+	// Grab a free UDP port for the QUIC listener.
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		tb.Fatalf("failed to find available port: %v", err)
+	}
+	addr := pc.LocalAddr().String()
+	_ = pc.Close()
+
+	server := &Server{
+		Addr: addr,
+		TLSConfig: &tls.Config{
+			NextProtos:         []string{NextProtoH3, NextProtoMOQ},
+			Certificates:       []tls.Certificate{generateTestCert(tb)},
+			InsecureSkipVerify: true,
+		},
+		QUICConfig: &quic.Config{Allow0RTT: true, EnableDatagrams: true},
+		TrackMux:   mux,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Handler:    HandleFunc(func(sess *Session) { <-sess.Context().Done() }),
+	}
+
 	go func() {
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, ErrServerClosed) {
-			b.Logf("server error: %v", err)
+			tb.Logf("server error: %v", err)
 		}
 	}()
 

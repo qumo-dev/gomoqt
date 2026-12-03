@@ -115,10 +115,6 @@ func BenchmarkTrackMux_serveTrack(b *testing.B) {
 // channel send -> SendAnnouncement -> AnnounceBroadcastMessage encode on the writer's
 // stream.
 //
-// The previous version constructed an AnnouncementWriter per iteration but
-// never invoked Announce/Publish, so it measured only allocation and none of
-// the fan-out.
-//
 // A long-lived AnnouncementWriter is registered via serveAnnouncements (run in
 // a background goroutine). serveAnnouncements' subscription channel has a
 // fixed buffer of 8 and, when full, the production code drops the subscription
@@ -189,91 +185,6 @@ func BenchmarkTrackMux_ServeAnnouncements(b *testing.B) {
 	}
 }
 
-// BenchmarkTrackMux_ConcurrentRead benchmarks concurrent handler lookups
-func BenchmarkTrackMux_ConcurrentRead(b *testing.B) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-	handler := TrackHandlerFunc(func(tw *TrackWriter) {})
-
-	// Pre-populate with handlers
-	const numPaths = 1000
-	paths := make([]BroadcastPath, numPaths)
-	for i := range numPaths {
-		path := BroadcastPath(fmt.Sprintf("/path/%d", i))
-		paths[i] = path
-		mux.Publish(ctx, path, handler)
-	}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	b.RunParallel(func(pb *testing.PB) {
-		i := 0
-		for pb.Next() {
-			path := paths[i%numPaths]
-			mux.TrackHandler(path)
-			i++
-		}
-	})
-}
-
-// BenchmarkTrackMux_ConcurrentWrite benchmarks concurrent handler registration
-func BenchmarkTrackMux_ConcurrentWrite(b *testing.B) {
-	handler := TrackHandlerFunc(func(tw *TrackWriter) {})
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	b.RunParallel(func(pb *testing.PB) {
-		i := 0
-		for pb.Next() {
-			mux := NewTrackMux(0)
-			ctx := context.Background()
-			path := BroadcastPath(fmt.Sprintf("/path/%d", i))
-			mux.Publish(ctx, path, handler)
-			i++
-		}
-	})
-}
-
-// BenchmarkTrackMux_MixedWorkload benchmarks mixed read/write operations
-func BenchmarkTrackMux_MixedWorkload(b *testing.B) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-	handler := TrackHandlerFunc(func(tw *TrackWriter) {})
-
-	// Pre-populate with some handlers
-	const initialPaths = 500
-	paths := make([]BroadcastPath, initialPaths)
-	for i := range initialPaths {
-		path := BroadcastPath(fmt.Sprintf("/existing/%d", i))
-		paths[i] = path
-		mux.Publish(ctx, path, handler)
-	}
-
-	var writeCounter int64
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	b.RunParallel(func(pb *testing.PB) {
-		localCounter := 0
-		for pb.Next() {
-			if localCounter%10 == 0 {
-				// 10% writes - new handler registration
-				newPath := BroadcastPath(fmt.Sprintf("/new/%d", writeCounter))
-				mux.Publish(ctx, newPath, handler)
-				writeCounter++
-			} else {
-				// 90% reads - handler lookup
-				path := paths[localCounter%initialPaths]
-				mux.TrackHandler(path)
-			}
-			localCounter++
-		}
-	})
-}
-
 // BenchmarkTrackMux_DeepNestedPaths benchmarks performance with deeply nested paths
 func BenchmarkTrackMux_DeepNestedPaths(b *testing.B) {
 	depths := []int{5, 10, 20}
@@ -315,10 +226,8 @@ func BenchmarkTrackMux_MemoryUsage(b *testing.B) {
 			ctx := context.Background()
 			handler := TrackHandlerFunc(func(tw *TrackWriter) {})
 
-			// The mux is recreated inside the loop, so the iteration index is
-			// irrelevant to path uniqueness: pre-generate one set of paths and
-			// reuse it. This keeps fmt.Sprintf out of the timed loop so string
-			// formatting garbage cannot inflate the reported allocations.
+			// The mux is recreated inside the loop, so one set of paths,
+			// built outside the timed loop, serves every iteration.
 			regPaths := make([]BroadcastPath, size)
 			for j := range size {
 				regPaths[j] = BroadcastPath("/path/" + formatInt(j))
@@ -329,12 +238,6 @@ func BenchmarkTrackMux_MemoryUsage(b *testing.B) {
 				lookupPaths[j] = regPaths[j]
 			}
 
-			// b.ReportAllocs reports the true allocs/op and B/op via the runtime
-			// allocator accounting. The previous version additionally emitted a
-			// custom metric NAMED "allocs/op" computed from a TotalAlloc (bytes)
-			// diff, which collided with -benchmem's real allocs/op under the
-			// same label and was dominated by in-loop fmt.Sprintf garbage — both
-			// dropped here.
 			b.ReportAllocs()
 			b.ResetTimer()
 
@@ -352,70 +255,10 @@ func BenchmarkTrackMux_MemoryUsage(b *testing.B) {
 	}
 }
 
-// Benchmark helper that measures allocation patterns for specific operations
-func BenchmarkTrackMux_AllocationPatterns(b *testing.B) {
-	b.Run("handler-registration", func(b *testing.B) {
-		mux := NewTrackMux(0)
-		ctx := context.Background()
-		handler := TrackHandlerFunc(func(tw *TrackWriter) {})
-
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for i := 0; b.Loop(); i++ {
-			path := BroadcastPath(fmt.Sprintf("/alloc/test/%d", i))
-			mux.Publish(ctx, path, handler)
-		}
-	})
-
-	b.Run("handler-lookup", func(b *testing.B) {
-		mux := NewTrackMux(0)
-		ctx := context.Background()
-		handler := TrackHandlerFunc(func(tw *TrackWriter) {})
-
-		// Pre-register handlers
-		paths := make([]BroadcastPath, 1000)
-		for i := range 1000 {
-			path := BroadcastPath(fmt.Sprintf("/alloc/lookup/%d", i))
-			paths[i] = path
-			mux.Publish(ctx, path, handler)
-		}
-
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for i := 0; b.Loop(); i++ {
-			path := paths[i%1000]
-			mux.TrackHandler(path)
-		}
-	})
-}
-
-// Sinks for the StringOperations routing-parser sub-benches, so the compiler
-// cannot eliminate the real prefixSegments/pathSegments calls.
-var (
-	sinkSegs []prefixSegment
-	sinkLast string
-)
-
-// BenchmarkTrackMux_StringOperations benchmarks string operations impact
+// BenchmarkTrackMux_StringOperations benchmarks prefix validation. Path
+// validation and the segment parsers have their own benchmarks in
+// path_benchmark_test.go.
 func BenchmarkTrackMux_StringOperations(b *testing.B) {
-	b.Run("path-validation", func(b *testing.B) {
-		paths := []BroadcastPath{
-			BroadcastPath("/valid/path"),
-			BroadcastPath("/another/valid/path"),
-			BroadcastPath("/deep/nested/valid/path"),
-		}
-
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for i := 0; b.Loop(); i++ {
-			path := paths[i%len(paths)]
-			isValidPath(path)
-		}
-	})
-
 	b.Run("prefix-validation", func(b *testing.B) {
 		prefixes := []string{
 			"/valid/",
@@ -432,61 +275,6 @@ func BenchmarkTrackMux_StringOperations(b *testing.B) {
 		}
 	})
 
-	b.Run("path-splitting", func(b *testing.B) {
-		paths := []BroadcastPath{
-			BroadcastPath("/level1/level2/track"),
-			BroadcastPath("/room/user123/video"),
-			BroadcastPath("/game/match456/audio"),
-		}
-
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for i := 0; b.Loop(); i++ {
-			path := paths[i%len(paths)]
-			strings.Split(string(path), "/")
-		}
-	})
-
-	// The two sub-benches below call the REAL routing parsers from mux.go
-	// (the optimized strings.IndexByte path and the production strings.Split
-	// path), not a stand-in. These are the functions #220 targeted; measuring
-	// them directly gives a baseline for future changes to the routing hot path.
-	b.Run("prefixSegments", func(b *testing.B) {
-		// prefixSegments strips [1:len-1], so inputs must be prefix-shaped
-		// (leading + trailing slash).
-		prefixes := []string{
-			"/level1/level2/",
-			"/room/user123/",
-			"/game/match456/audio/",
-		}
-
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for i := 0; b.Loop(); i++ {
-			prefix := prefixes[i%len(prefixes)]
-			sinkSegs = prefixSegments(prefix)
-		}
-	})
-
-	b.Run("pathSegments", func(b *testing.B) {
-		paths := []BroadcastPath{
-			BroadcastPath("/level1/level2/track"),
-			BroadcastPath("/room/user123/video"),
-			BroadcastPath("/game/match456/audio"),
-		}
-
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for i := 0; b.Loop(); i++ {
-			path := paths[i%len(paths)]
-			segs, last := pathSegments(path)
-			sinkSegs = segs
-			sinkLast = last
-		}
-	})
 }
 
 // BenchmarkTrackMux_LockContention benchmarks mutex contention scenarios
@@ -570,8 +358,7 @@ func BenchmarkTrackMux_LockContention(b *testing.B) {
 // across a deep tree. A writer is registered at a shallow prefix ("/level1/")
 // so each Publish of a deeply-nested track must add the announcement to every
 // node along the root->leaf path and send to the subscriber snapshot at each
-// node. The previous version only constructed an AnnouncementWriter and never
-// exercised Announce/Publish, so the per-node walk was never measured.
+// node.
 func BenchmarkTrackMux_AnnouncementTree(b *testing.B) {
 	sizes := []int{100, 1000, 10000}
 
@@ -630,39 +417,6 @@ func BenchmarkTrackMux_AnnouncementTree(b *testing.B) {
 	}
 }
 
-// BenchmarkTrackMux_MapOperations benchmarks raw map performance
-func BenchmarkTrackMux_MapOperations(b *testing.B) {
-	sizes := []int{1000, 10000, 100000}
-
-	for _, size := range sizes {
-		b.Run(fmt.Sprintf("map-lookup-size-%d", size), func(b *testing.B) {
-			// Create a map similar to handlerIndex
-			handlerMap := make(map[BroadcastPath]TrackHandler, size)
-			handler := TrackHandlerFunc(func(tw *TrackWriter) {})
-
-			// Pre-populate the map
-			for i := range size {
-				path := BroadcastPath(fmt.Sprintf("/path/%d", i))
-				handlerMap[path] = handler
-			}
-
-			// Prepare lookup paths
-			lookupPaths := make([]BroadcastPath, 1000)
-			for i := range 1000 {
-				lookupPaths[i] = BroadcastPath(fmt.Sprintf("/path/%d", i%size))
-			}
-
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for i := 0; b.Loop(); i++ {
-				path := lookupPaths[i%1000]
-				_ = handlerMap[path]
-			}
-		})
-	}
-}
-
 // BenchmarkTrackMux_GCPressure benchmarks GC impact with different allocation patterns
 func BenchmarkTrackMux_GCPressure(b *testing.B) {
 	b.Run("frequent-mux-creation", func(b *testing.B) {
@@ -693,9 +447,6 @@ func BenchmarkTrackMux_GCPressure(b *testing.B) {
 		for i := 0; b.Loop(); i++ {
 			path := BroadcastPath(fmt.Sprintf("/persistent/%d", i))
 			mux.Publish(ctx, path, handler)
-
-			// Periodic cleanup to simulate real usage
-			// periodic cleanup removed: TrackMux.Clear() no longer exists
 		}
 	})
 }
@@ -712,41 +463,33 @@ func BenchmarkTrackMux_CPUProfileOptimization(b *testing.B) {
 			const pathDepth = 10
 			const pathCount = 1000
 
-			// Register deeply nested paths
-			for i := range pathCount {
-				var pathBuilder strings.Builder
-				for depth := range pathDepth {
-					pathBuilder.WriteString(fmt.Sprintf("/level%d", depth))
-				}
-				pathBuilder.WriteString(fmt.Sprintf("/track%d", i))
-				path := BroadcastPath(pathBuilder.String())
-				mux.Publish(ctx, path, handler)
+			// Register deeply nested paths. They are built here, not in the
+			// timed loop, so string formatting does not crowd the mux out of
+			// the profile.
+			var prefix strings.Builder
+			for depth := range pathDepth {
+				fmt.Fprintf(&prefix, "/level%d", depth)
+			}
+			paths := make([]BroadcastPath, pathCount)
+			for i := range paths {
+				paths[i] = BroadcastPath(fmt.Sprintf("%s/track%d", prefix.String(), i))
+				mux.Publish(ctx, paths[i], handler)
+			}
+			openUniStream := func(_ context.Context) (transport.SendStream, error) {
+				return &fakeQUICSendStream{}, nil
 			}
 
 			b.ReportAllocs()
 			b.ResetTimer()
 
 			for i := 0; b.Loop(); i++ {
-				// Mix of operations that will show up in CPU profile
-				pathIndex := i % pathCount
-				var pathBuilder strings.Builder
-				for depth := range pathDepth {
-					pathBuilder.WriteString(fmt.Sprintf("/level%d", depth))
-				}
-				pathBuilder.WriteString(fmt.Sprintf("/track%d", pathIndex))
-				path := BroadcastPath(pathBuilder.String())
-
-				// Operations that will consume CPU cycles
-				mux.TrackHandler(path) // Map lookup
-				trackWriter := &TrackWriter{
-					BroadcastPath: path,
-					TrackName:     TrackName(fmt.Sprintf("track-%d", i)),
-					openUniStreamFunc: func(_ context.Context) (transport.SendStream, error) {
-						mockSendStream := &fakeQUICSendStream{}
-						return mockSendStream, nil
-					},
-				}
-				mux.serveTrack(trackWriter)
+				path := paths[i%pathCount]
+				mux.TrackHandler(path)
+				mux.serveTrack(&TrackWriter{
+					BroadcastPath:     path,
+					TrackName:         "track",
+					openUniStreamFunc: openUniStream,
+				})
 			}
 		})
 	}

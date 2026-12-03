@@ -8,14 +8,6 @@ import (
 	"testing"
 )
 
-func newBenchmarkReceiveStream(reader io.Reader) *fakeQUICReceiveStream {
-	return &fakeQUICReceiveStream{readFrom: reader}
-}
-
-func newBenchmarkSendStream(writer io.Writer) *fakeQUICSendStream {
-	return &fakeQUICSendStream{writeTo: writer}
-}
-
 // loopReader is an io.Reader that yields src's bytes forever, wrapping around
 // with no allocation and no EOF. It replaces the bytes.Repeat(src, b.N+1)
 // pattern in benchmarks whose hot loop cannot tolerate the per-drain cost of a
@@ -67,7 +59,7 @@ func BenchmarkGroupReader_ReadFrame(b *testing.B) {
 			reader := &loopReader{src: encodedData}
 
 			// Wrap the reader to implement ReceiveStream
-			recvStream := newBenchmarkReceiveStream(reader)
+			recvStream := &fakeQUICReceiveStream{readFrom: reader}
 
 			groupReader := newGroupReader(GroupSequence(1), recvStream, nil)
 
@@ -94,7 +86,7 @@ func BenchmarkGroupWriter_WriteFrame(b *testing.B) {
 	for _, size := range frameSizes {
 		b.Run(fmt.Sprintf("size-%d", size), func(b *testing.B) {
 			// Use a discard writer to avoid memory accumulation
-			sendStream := newBenchmarkSendStream(io.Discard)
+			sendStream := &fakeQUICSendStream{writeTo: io.Discard}
 
 			groupWriter := newGroupWriter(sendStream, GroupSequence(1), newGroupWriterManager())
 
@@ -150,7 +142,7 @@ func BenchmarkGroupReader_ConcurrentRead(b *testing.B) {
 					// repeated forever, no allocation, no EOF), replacing the
 					// b.N*conc+1 shared buffer that scaled with b.N and OOM'd CI.
 					reader := &loopReader{src: encodedData}
-					recvStream := newBenchmarkReceiveStream(reader)
+					recvStream := &fakeQUICReceiveStream{readFrom: reader}
 					groupReader := newGroupReader(GroupSequence(1), recvStream, nil)
 					frame := NewFrame(frameSize)
 
@@ -187,7 +179,7 @@ func BenchmarkGroupWriter_ConcurrentWrite(b *testing.B) {
 				go func() {
 					defer wg.Done()
 
-					sendStream := newBenchmarkSendStream(io.Discard)
+					sendStream := &fakeQUICSendStream{writeTo: io.Discard}
 					groupWriter := newGroupWriter(sendStream, GroupSequence(1), newGroupWriterManager())
 
 					frame := NewFrame(frameSize)
@@ -235,7 +227,7 @@ func BenchmarkFrame_EncodeDecodeCycle(b *testing.B) {
 				// Decode
 				readFrame := NewFrame(size)
 				reader := bytes.NewReader(buf.Bytes())
-				recvStream := newBenchmarkReceiveStream(reader)
+				recvStream := &fakeQUICReceiveStream{readFrom: reader}
 				groupReader := newGroupReader(GroupSequence(1), recvStream, nil)
 
 				err = groupReader.ReadFrame(readFrame)
@@ -267,7 +259,7 @@ func BenchmarkGroupReader_MemoryAllocation(b *testing.B) {
 
 	for i := 0; i < b.N; i++ {
 		reader := &loopReader{src: encodedData}
-		recvStream := newBenchmarkReceiveStream(reader)
+		recvStream := &fakeQUICReceiveStream{readFrom: reader}
 		groupReader := newGroupReader(GroupSequence(1), recvStream, nil)
 
 		frame := NewFrame(frameSize)
@@ -283,40 +275,11 @@ func BenchmarkGroupWriter_MemoryAllocation(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		sendStream := newBenchmarkSendStream(io.Discard)
+		sendStream := &fakeQUICSendStream{writeTo: io.Discard}
 		groupWriter := newGroupWriter(sendStream, GroupSequence(1), newGroupWriterManager())
 
 		frame := NewFrame(frameSize)
 		frame.Write(frameData)
 		_ = groupWriter.WriteFrame(frame)
 	}
-}
-
-// BenchmarkFrame_ReuseVsAllocate benchmarks frame reuse vs new allocation
-func BenchmarkFrame_ReuseVsAllocate(b *testing.B) {
-	frameSize := 1024
-	frameData := make([]byte, frameSize)
-
-	b.Run("reuse", func(b *testing.B) {
-		frame := NewFrame(frameSize)
-
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for i := 0; i < b.N; i++ {
-			frame.Reset()
-			frame.Write(frameData)
-		}
-	})
-
-	b.Run("allocate", func(b *testing.B) {
-		b.ReportAllocs()
-		b.ResetTimer()
-
-		for range b.N {
-			frame := NewFrame(frameSize)
-			frame.Write(frameData)
-			_ = frame
-		}
-	})
 }

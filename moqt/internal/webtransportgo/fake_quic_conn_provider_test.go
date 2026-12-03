@@ -6,13 +6,13 @@ import (
 
 var _ quicConnProvider = (*fakeQUICConnProvider)(nil)
 
-// fakeQUICConnProvider implements both transport.StreamConn and quicConnProvider
-// to test the ServeQUICConn happy path.
+// fakeQUICConnProvider implements both transport.StreamConn and
+// quicConnProvider, handing over a nil *quic.Conn: a real one needs a real
+// QUIC connection.
 type fakeQUICConnProvider struct {
 	fakeStreamConn
-	qc *quicgo.Conn
 }
 
 func (f *fakeQUICConnProvider) QUICConn() *quicgo.Conn {
-	return f.qc
+	return nil
 }

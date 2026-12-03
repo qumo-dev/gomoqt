@@ -2,6 +2,7 @@ package message_test
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
@@ -11,8 +12,7 @@ import (
 
 func TestProbeMessage_EncodeDecode(t *testing.T) {
 	tests := map[string]struct {
-		input   message.ProbeMessage
-		wantErr bool
+		input message.ProbeMessage
 	}{
 		"valid_message": {
 			input: message.ProbeMessage{Bitrate: 1000000, RTT: 50},
@@ -30,62 +30,35 @@ func TestProbeMessage_EncodeDecode(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			var buf bytes.Buffer
+			require.NoError(t, tc.input.Encode(&buf))
 
-			// Encode
-			err := tc.input.Encode(&buf)
-			if tc.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-
-			// Decode
 			var decoded message.ProbeMessage
-			err = decoded.Decode(&buf)
-			require.NoError(t, err)
+			require.NoError(t, decoded.Decode(&buf))
 
-			// Compare fields
-			assert.Equal(t, tc.input, decoded, "decoded message should match input")
+			assert.Equal(t, tc.input, decoded)
 		})
 	}
 }
 
 func TestProbeMessage_DecodeErrors(t *testing.T) {
 	tests := map[string]struct {
-		data    []byte
-		wantErr bool
+		data []byte
+		want error
 	}{
-		"empty_reader": {
-			data:    []byte{},
-			wantErr: true,
-		},
-		"truncated_length": {
-			data:    []byte{0xff}, // incomplete varint for length
-			wantErr: true,
-		},
-		"truncated_bitrate": {
-			data:    []byte{0x02, 0xff}, // length=2 but bitrate incomplete
-			wantErr: true,
-		},
-		"extra_data": {
-			data:    []byte{0x02, 0xe8, 0x07, 0xff}, // length=2, bitrate=1000, extra=0xff
-			wantErr: true,
-		},
+		"empty_reader":      {data: []byte{}, want: io.EOF},
+		"truncated_length":  {data: []byte{0xff}, want: io.ErrUnexpectedEOF},
+		"truncated_body":    {data: []byte{0x02, 0x05}, want: io.ErrUnexpectedEOF},
+		"truncated_bitrate": {data: []byte{0x01, 0x40}, want: io.EOF},
+		"missing_rtt":       {data: []byte{0x01, 0x05}, want: io.EOF},
+		"extra_data":        {data: []byte{0x03, 0x05, 0x05, 0xff}, want: message.ErrMessageTooShort},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			buf := bytes.NewReader(tc.data)
 			var pm message.ProbeMessage
-			err := pm.Decode(buf)
-			if tc.wantErr {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
+			err := pm.Decode(bytes.NewReader(tc.data))
+			assert.ErrorIs(t, err, tc.want)
 		})
 	}
 }

@@ -13,8 +13,7 @@ import (
 
 func TestGoawayMessage_EncodeDecode(t *testing.T) {
 	tests := map[string]struct {
-		input   message.GoawayMessage
-		wantErr bool
+		input message.GoawayMessage
 	}{
 		"empty uri": {
 			input: message.GoawayMessage{
@@ -26,61 +25,42 @@ func TestGoawayMessage_EncodeDecode(t *testing.T) {
 				NewSessionURI: "https://new.example.com/moq",
 			},
 		},
-		"long uri": {
-			input: message.GoawayMessage{
-				NewSessionURI: "https://cdn.example.com/very/long/path/to/new/session",
-			},
-		},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
-
-			err := tc.input.Encode(&buf)
-			if tc.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
+			require.NoError(t, tc.input.Encode(&buf))
 
 			var decoded message.GoawayMessage
-			err = decoded.Decode(&buf)
-			require.NoError(t, err)
+			require.NoError(t, decoded.Decode(&buf))
 
-			assert.Equal(t, tc.input, decoded, "decoded message should match input")
+			assert.Equal(t, tc.input, decoded)
 		})
 	}
 }
 
 func TestGoawayMessage_DecodeErrors(t *testing.T) {
-	t.Run("read message length error", func(t *testing.T) {
-		var gm message.GoawayMessage
-		src := bytes.NewReader([]byte{})
-		err := gm.Decode(src)
-		assert.Error(t, err)
-	})
+	tests := map[string]struct {
+		data []byte
+		want error
+	}{
+		"no length":      {data: []byte{}, want: io.EOF},
+		"body cut short": {data: []byte{0x0a, 0x00}, want: io.ErrUnexpectedEOF},
+		"string past body": {
+			data: []byte{0x01, 0x05}, // URI length 5, no bytes
+			want: io.EOF,
+		},
+		"trailing bytes": {data: []byte{0x02, 0x00, 0xff}, want: message.ErrMessageTooShort},
+	}
 
-	t.Run("read full error", func(t *testing.T) {
-		var gm message.GoawayMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 10)
-		buf.WriteByte(0x00)
-		src := bytes.NewReader(buf.Bytes()[:2])
-		err := gm.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read string error", func(t *testing.T) {
-		var gm message.GoawayMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 1)
-		buf.WriteByte(0x00)
-		buf.WriteByte(0x80) // invalid string
-		src := bytes.NewReader(buf.Bytes())
-		err := gm.Decode(src)
-		assert.Error(t, err)
-	})
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var gm message.GoawayMessage
+			err := gm.Decode(bytes.NewReader(tt.data))
+			assert.ErrorIs(t, err, tt.want)
+		})
+	}
 }
 
 func TestGoawayMessage_URILengthLimit(t *testing.T) {

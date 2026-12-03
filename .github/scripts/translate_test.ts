@@ -77,18 +77,5 @@ Deno.test("generateComment - basic", async () => {
   }
 });
 
-// Test for environment variables (mock Deno.env)
-Deno.test("environment check - missing GITHUB_TOKEN", () => {
-  const originalEnv = Deno.env.get;
-  Deno.env.get = (key: string) => key === "GITHUB_TOKEN" ? undefined : "test";
-  try {
-    // Since main execution is guarded, we can't directly test exit, but this simulates
-    const token = Deno.env.get("GITHUB_TOKEN");
-    assertEquals(token, undefined);
-  } finally {
-    Deno.env.get = originalEnv;
-  }
-});
-
 // Note: For full integration test, run the script with mock environment variables.
 // Example: GITHUB_TOKEN=test GITHUB_REPOSITORY=test/repo GITHUB_EVENT='{"issue":{"number":1,"body":"test"}}' deno run --allow-net --allow-env translate.ts

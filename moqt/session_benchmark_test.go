@@ -267,9 +267,7 @@ func BenchmarkSession_ContextCancellation(b *testing.B) {
 		cancel()
 
 		// CloseWithError blocks on s.wg.Wait(), draining stream-handling
-		// goroutines synchronously, so no ad-hoc sleep is needed. A bare
-		// time.Sleep here previously dominated ns/op and made the result
-		// measure wall-clock jitter rather than the close path.
+		// goroutines synchronously, so no sleep is needed.
 		_ = session.CloseWithError(NoError, "benchmark complete")
 	}
 }
