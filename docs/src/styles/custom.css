@@ -9,14 +9,16 @@
   --sl-color-bg-sidebar: #111111;
   --sl-color-hairline-shade: #222222;
 
-  /* Easy to scan: smaller headings than Starlight's defaults (h2 is 2.2rem
-     there), a slightly wider column, and more room between sections. */
-  --sl-content-width: 48rem;
-  --sl-text-h1: 2.25rem;
-  --sl-text-h2: 1.5rem;
-  --sl-text-h3: 1.25rem;
-  --sl-text-h4: 1.0625rem;
-  --sl-text-h5: 1rem;
+  /* Easy to scan: body text a step larger than Starlight's 16px, headings
+     smaller than its defaults (h2 is 2.2rem there), a slightly wider column,
+     and more room between sections. */
+  --sl-content-width: 50rem;
+  --sl-text-code: 0.9rem;
+  --sl-text-h1: 2.5rem;
+  --sl-text-h2: 1.75rem;
+  --sl-text-h3: 1.375rem;
+  --sl-text-h4: 1.1875rem;
+  --sl-text-h5: 1.0625rem;
 }
 :root[data-theme="light"] {
   --sl-color-accent-low: #d1fae5;
@@ -26,6 +28,12 @@
   --sl-color-bg-nav: #ffffff;
   --sl-color-bg-sidebar: #ffffff;
   --sl-color-hairline-shade: #eeeeee;
+}
+
+/* Page text a step larger than Starlight's 16px. Its --sl-text-base also
+   sizes the UI, so the larger size goes on the content only. */
+.sl-markdown-content {
+  font-size: 1.0625rem;
 }
 
 /* The rule spans the column: Starlight wraps each h2 (and its anchor link)
@@ -45,5 +53,16 @@
   color: var(--sl-color-gray-2);
 }
 .sl-markdown-content table {
-  font-size: var(--sl-text-sm);
+  font-size: 0.96rem;
+}
+
+/* The sidebar and the page outline at a readable size (Starlight: 14px). */
+.sidebar-content a,
+starlight-toc a {
+  font-size: 0.95rem;
+}
+
+/* Inline code relative to the text around it (Starlight's is fixed small). */
+.sl-markdown-content :not(pre) > code {
+  font-size: 0.875em;
 }
