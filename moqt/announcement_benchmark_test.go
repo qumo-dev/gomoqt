@@ -194,9 +194,9 @@ func BenchmarkAnnouncement_StopFunc(b *testing.B) {
 func BenchmarkAnnouncement_MemoryAllocation(b *testing.B) {
 	b.ReportAllocs()
 	ctx := context.Background()
+	path := BroadcastPath("/test/path")
 
-	for i := 0; i < b.N; i++ {
-		path := BroadcastPath(fmt.Sprintf("/test/path/%d", i))
+	for range b.N {
 		ann, end := NewAnnouncement(ctx, path)
 
 		// Register some handlers

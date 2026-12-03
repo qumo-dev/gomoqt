@@ -50,30 +50,11 @@ func BenchmarkIsValidPath(b *testing.B) {
 	for _, tc := range testCases {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
-			b.ResetTimer()
 
-			for i := 0; i < b.N; i++ {
-				_ = isValidPath(tc.path)
-			}
-		})
-	}
-}
-
-// BenchmarkBroadcastPath_String benchmarks BroadcastPath string conversion
-func BenchmarkBroadcastPath_String(b *testing.B) {
-	paths := []BroadcastPath{
-		"/short",
-		"/medium/length/path",
-		"/very/long/broadcast/path/with/many/segments/for/testing",
-	}
-
-	for _, path := range paths {
-		b.Run(string(path), func(b *testing.B) {
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for i := 0; i < b.N; i++ {
-				_ = string(path)
+			// b.Loop keeps this inlinable, side-effect-free call from being
+			// optimized away.
+			for b.Loop() {
+				isValidPath(tc.path)
 			}
 		})
 	}

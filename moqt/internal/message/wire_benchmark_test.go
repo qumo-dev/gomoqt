@@ -543,7 +543,7 @@ var varintMagnitudes = []struct {
 	val  uint64
 }{
 	{"0", 0},
-	{"127", 127},             // maxVarInt1 (1-byte)
+	{"127", 127},             // 2-byte (the 1-byte maximum is 63)
 	{"16383", 16383},         // maxVarInt2 (2-byte)
 	{"1<<21", 1 << 21},       // inside 4-byte bucket
 	{"1<<28", 1 << 28},       // inside 4-byte bucket
@@ -553,26 +553,12 @@ var varintMagnitudes = []struct {
 func BenchmarkWriteMessageLength(b *testing.B) {
 	for _, tc := range varintMagnitudes {
 		b.Run(tc.name, func(b *testing.B) {
-			// Determine the encoded width purely for SetBytes.
-			n := 0
-			switch {
-			case tc.val <= 127:
-				n = 1
-			case tc.val <= 16383:
-				n = 2
-			case tc.val <= (1<<32 - 1):
-				n = 4
-			default:
-				n = 8
-			}
-			// Reuse one constant-capacity destination across iterations (reset
-			// to [:0]), mirroring the internal BenchmarkWriteVarint. The original
-			// allocated a fresh make([]byte, 0, n) each iteration and attributed
-			// that harness slice to WriteMessageLength; reusing the destination
-			// isolates the function's own cost. The capacity is a fixed 8
-			// (covers the widest varint) rather than exactly n: an exact-cap
-			// destination perturbs escape analysis for the 1-byte case under
-			// this external test package and reports a phantom alloc.
+			_, n := message.WriteMessageLength(nil, tc.val)
+			// Reuse one destination across iterations (reset to [:0]) so the
+			// harness slice is not attributed to WriteMessageLength. Its
+			// capacity is a fixed 8 (the widest varint) rather than exactly n:
+			// an exact-cap destination perturbs escape analysis for the 1-byte
+			// case under this external test package and reports a phantom alloc.
 			dst := make([]byte, 0, 8)
 
 			b.ReportAllocs()
@@ -588,25 +574,12 @@ func BenchmarkWriteMessageLength(b *testing.B) {
 }
 
 // BenchmarkReadMessageLength reads a message-length varint from a
-// bytes.Reader of pre-encoded bytes. This isolates the hot path that the
-// open optimization PRs target (~2 allocs/frame on main).
+// bytes.Reader of pre-encoded bytes: the length prefix read before every
+// message body.
 func BenchmarkReadMessageLength(b *testing.B) {
 	for _, tc := range varintMagnitudes {
 		b.Run(tc.name, func(b *testing.B) {
-			// Pre-encode the varint once.
-			n := 0
-			switch {
-			case tc.val <= 127:
-				n = 1
-			case tc.val <= 16383:
-				n = 2
-			case tc.val <= (1<<32 - 1):
-				n = 4
-			default:
-				n = 8
-			}
-			encoded := make([]byte, 0, n)
-			encoded, _ = message.WriteMessageLength(encoded, tc.val)
+			encoded, _ := message.WriteMessageLength(nil, tc.val)
 			// Tile the encoded varint so the reader never drains mid-bench.
 			repeating := tile(encoded)
 			reader := bytes.NewReader(repeating)
@@ -626,36 +599,5 @@ func BenchmarkReadMessageLength(b *testing.B) {
 				}
 			}
 		})
-	}
-}
-
-// BenchmarkReadMessageLength_MaxUint62_NoBody isolates the DoS-relevant
-// worst case: an untrusted peer advertises the largest legal message length
-// (uint62 max, an 8-byte varint). ReadMessageLength itself only reads the
-// varint header; the Decode methods then attempt to allocate a body of that
-// size. This benchmark measures ONLY the header read so that future changes
-// can be checked for both perf and validation behavior without actually
-// materializing a multi-exabyte buffer.
-//
-// No validation logic is added here — measurement only.
-func BenchmarkReadMessageLength_MaxUint62_NoBody(b *testing.B) {
-	encoded := make([]byte, 0, 8)
-	encoded, _ = message.WriteMessageLength(encoded, maxUint62)
-	repeating := tile(encoded)
-	reader := bytes.NewReader(repeating)
-
-	b.ReportAllocs()
-	b.SetBytes(int64(len(encoded)))
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
-		_, err := message.ReadMessageLength(reader)
-		if err != nil {
-			if err == io.EOF {
-				reader.Reset(repeating)
-				continue
-			}
-			b.Fatal(err)
-		}
 	}
 }

@@ -147,31 +147,6 @@ func BenchmarkFrame_WriteTo(b *testing.B) {
 	}
 }
 
-// BenchmarkFrame_EncodeOptimized benchmarks an optimized encode path
-func BenchmarkFrame_EncodeOptimized(b *testing.B) {
-	sizes := []int{64, 256, 1024, 4096, 16384, 65536}
-
-	for _, size := range sizes {
-		b.Run(formatSize(size), func(b *testing.B) {
-			frame := NewFrame(size)
-			data := make([]byte, size)
-			frame.Write(data)
-
-			// Pre-allocate buffer to avoid reallocation
-			buf := bytes.NewBuffer(make([]byte, 0, size+8))
-
-			b.SetBytes(int64(size))
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for i := 0; i < b.N; i++ {
-				buf.Reset()
-				_ = frame.encode(buf, 0)
-			}
-		})
-	}
-}
-
 func formatSize(size int) string {
 	if size < 1024 {
 		return formatInt(size) + "B"
