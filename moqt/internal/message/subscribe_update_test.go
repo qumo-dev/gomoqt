@@ -2,6 +2,7 @@ package message_test
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
@@ -11,8 +12,7 @@ import (
 
 func TestSubscribeUpdateMessage_EncodeDecode(t *testing.T) {
 	tests := map[string]struct {
-		input   message.SubscribeUpdateMessage
-		wantErr bool
+		input message.SubscribeUpdateMessage
 	}{
 		"valid message": {
 			input: message.SubscribeUpdateMessage{
@@ -44,91 +44,34 @@ func TestSubscribeUpdateMessage_EncodeDecode(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
+			require.NoError(t, tc.input.Encode(&buf))
 
-			// Encode
-			err := tc.input.Encode(&buf)
-			if tc.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-
-			// Decode
 			var decoded message.SubscribeUpdateMessage
-			err = decoded.Decode(&buf)
-			require.NoError(t, err)
+			require.NoError(t, decoded.Decode(&buf))
 
-			// Compare all fields
-			assert.Equal(t, tc.input, decoded, "decoded message should match input")
+			assert.Equal(t, tc.input, decoded)
 		})
 	}
 }
 
 func TestSubscribeUpdateMessage_DecodeErrors(t *testing.T) {
-	t.Run("read message length error", func(t *testing.T) {
-		var sum message.SubscribeUpdateMessage
-		src := bytes.NewReader([]byte{})
-		err := sum.Decode(src)
-		assert.Error(t, err)
-	})
+	tests := map[string]struct {
+		data []byte
+		want error
+	}{
+		"no length":           {data: []byte{}, want: io.EOF},
+		"body cut short":      {data: []byte{0x0a, 0x00}, want: io.ErrUnexpectedEOF},
+		"no priority":         {data: []byte{0x00}, want: message.ErrMessageTooShort},
+		"max age cut short":   {data: []byte{0x02, 0x01, 0x40}, want: io.EOF},
+		"frame end cut short": {data: []byte{0x06, 0x01, 0x00, 0x00, 0x00, 0x00, 0x40}, want: io.EOF},
+		"trailing bytes":      {data: []byte{0x07, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff}, want: message.ErrMessageTooShort},
+	}
 
-	t.Run("read full error", func(t *testing.T) {
-		var sum message.SubscribeUpdateMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 10)
-		buf.WriteByte(0x00)
-		src := bytes.NewReader(buf.Bytes()[:2])
-		err := sum.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read varint error for track priority", func(t *testing.T) {
-		var sum message.SubscribeUpdateMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 1)
-		buf.WriteByte(0x00)
-		buf.WriteByte(0x80) // invalid varint
-		src := bytes.NewReader(buf.Bytes())
-		err := sum.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read varint error for min group sequence", func(t *testing.T) {
-		var sum message.SubscribeUpdateMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 2)
-		buf.WriteByte(0x00)
-		buf.WriteByte(0x01) // track priority
-		buf.WriteByte(0x80) // invalid varint
-		src := bytes.NewReader(buf.Bytes())
-		err := sum.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read varint error for max group sequence", func(t *testing.T) {
-		var sum message.SubscribeUpdateMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 3)
-		buf.WriteByte(0x00)
-		buf.WriteByte(0x01) // track priority
-		buf.WriteByte(0x01) // min group sequence
-		buf.WriteByte(0x80) // invalid varint
-		src := bytes.NewReader(buf.Bytes())
-		err := sum.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("extra data", func(t *testing.T) {
-		var sum message.SubscribeUpdateMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x04) // length varint = 4
-		buf.WriteByte(0x01) // track priority
-		buf.WriteByte(0x01) // min group sequence
-		buf.WriteByte(0x01) // max group sequence
-		buf.WriteByte(0x00) // extra (fills to 4 bytes)
-		src := bytes.NewReader(buf.Bytes())
-		err := sum.Decode(src)
-		assert.Error(t, err)
-		assert.Error(t, err)
-	})
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var sum message.SubscribeUpdateMessage
+			err := sum.Decode(bytes.NewReader(tt.data))
+			assert.ErrorIs(t, err, tt.want)
+		})
+	}
 }

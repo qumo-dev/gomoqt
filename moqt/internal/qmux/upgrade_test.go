@@ -373,14 +373,13 @@ func TestUpgrader_Accepts(t *testing.T) {
 // A write deadline drops a connection whose peer has stopped reading, so
 // that closing it does not wait for the peer.
 func TestMessageConn_SetWriteDeadline(t *testing.T) {
-	url, sessions := newUpgradeServer(t, &Upgrader{Protocols: []string{testProtocol}})
+	// The server waits for transport parameters that never come.
+	url, _ := newUpgradeServer(t, &Upgrader{Protocols: []string{testProtocol}})
 	ctx := testContext(t)
 	ws, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{Version + "." + testProtocol}})
 	require.NoError(t, err)
 	defer func() { _ = ws.CloseNow() }() // not actionable: the test is over
 	mc := newMessageConn(ws, &qmuxgo.Config{}, addr("local"), addr("remote"))
-	// The server waits for transport parameters that never come.
-	_ = sessions
 
 	require.NoError(t, mc.SetWriteDeadline(time.Now().Add(20*time.Millisecond)))
 

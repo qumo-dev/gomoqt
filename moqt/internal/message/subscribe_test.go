@@ -2,6 +2,7 @@ package message_test
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
@@ -11,8 +12,7 @@ import (
 
 func TestSubscribeMessage_EncodeDecode(t *testing.T) {
 	tests := map[string]struct {
-		input   message.SubscribeMessage
-		wantErr bool
+		input message.SubscribeMessage
 	}{
 		"valid message": {
 			input: message.SubscribeMessage{
@@ -41,161 +41,56 @@ func TestSubscribeMessage_EncodeDecode(t *testing.T) {
 				FrameEnd:           31,
 			},
 		},
-		"nil parameters": {
-			input: message.SubscribeMessage{
-				SubscribeID:        1,
-				BroadcastPath:      "path",
-				SubscriberPriority: 1,
-			},
-		},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
+			require.NoError(t, tc.input.Encode(&buf))
 
-			// Encode
-			err := tc.input.Encode(&buf)
-			if tc.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-
-			// Decode
 			var decoded message.SubscribeMessage
-			err = decoded.Decode(&buf)
-			require.NoError(t, err)
+			require.NoError(t, decoded.Decode(&buf))
 
-			// Compare all fields
-			assert.Equal(t, tc.input, decoded, "decoded message should match input")
+			assert.Equal(t, tc.input, decoded)
 		})
 	}
 }
 
 func TestSubscribeMessage_DecodeErrors(t *testing.T) {
-	t.Run("read message length error", func(t *testing.T) {
-		var s message.SubscribeMessage
-		src := bytes.NewReader([]byte{})
-		err := s.Decode(src)
-		assert.Error(t, err)
-	})
+	tests := map[string]struct {
+		data []byte
+		want error
+	}{
+		"no length":              {data: []byte{}, want: io.EOF},
+		"body cut short":         {data: []byte{0x0a, 0x00}, want: io.ErrUnexpectedEOF},
+		"subscribe id cut short": {data: []byte{0x01, 0x40}, want: io.EOF},
+		"broadcast path past body": {
+			data: []byte{0x02, 0x01, 0x05}, // path length 5, no bytes
+			want: io.EOF,
+		},
+		"track name past body": {
+			data: []byte{0x04, 0x01, 0x01, 'a', 0x05}, // name length 5, no bytes
+			want: io.EOF,
+		},
+		"no priority": {
+			data: []byte{0x05, 0x01, 0x01, 'a', 0x01, 'b'},
+			want: message.ErrMessageTooShort,
+		},
+		"max age cut short": {
+			data: []byte{0x07, 0x01, 0x01, 'a', 0x01, 'b', 0x01, 0x40},
+			want: io.EOF,
+		},
+		"trailing bytes": {
+			data: []byte{0x0c, 0x01, 0x01, 'a', 0x01, 'b', 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff},
+			want: message.ErrMessageTooShort,
+		},
+	}
 
-	t.Run("read full error", func(t *testing.T) {
-		var s message.SubscribeMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 10)
-		buf.WriteByte(0x00)
-		src := bytes.NewReader(buf.Bytes()[:2])
-		err := s.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read varint error for subscribe id", func(t *testing.T) {
-		var s message.SubscribeMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 1)
-		buf.WriteByte(0x00)
-		buf.WriteByte(0x80) // invalid varint
-		src := bytes.NewReader(buf.Bytes())
-		err := s.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read string error for broadcast path", func(t *testing.T) {
-		var s message.SubscribeMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 3)
-		buf.WriteByte(0x00)
-		buf.WriteByte(0x01) // subscribe id
-		buf.WriteByte(0x80) // invalid string
-		src := bytes.NewReader(buf.Bytes())
-		err := s.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read string error for track name", func(t *testing.T) {
-		var s message.SubscribeMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 5)
-		buf.WriteByte(0x00)
-		buf.WriteByte(0x01) // subscribe id
-		buf.WriteByte(0x01) // broadcast path length 1
-		buf.WriteByte('a')
-		buf.WriteByte(0x80) // invalid string for track name
-		src := bytes.NewReader(buf.Bytes())
-		err := s.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read varint error for track priority", func(t *testing.T) {
-		var s message.SubscribeMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 7)
-		buf.WriteByte(0x00)
-		buf.WriteByte(0x01) // subscribe id
-		buf.WriteByte(0x01) // broadcast path length 1
-		buf.WriteByte('a')
-		buf.WriteByte(0x01) // track name length 1
-		buf.WriteByte('b')
-		buf.WriteByte(0x80) // invalid varint for track priority
-		src := bytes.NewReader(buf.Bytes())
-		err := s.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read varint error for min group sequence", func(t *testing.T) {
-		var s message.SubscribeMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 8)
-		buf.WriteByte(0x00)
-		buf.WriteByte(0x01) // subscribe id
-		buf.WriteByte(0x01) // broadcast path length 1
-		buf.WriteByte('a')
-		buf.WriteByte(0x01) // track name length 1
-		buf.WriteByte('b')
-		buf.WriteByte(0x01) // track priority
-		buf.WriteByte(0x80) // invalid varint for min group sequence
-		src := bytes.NewReader(buf.Bytes())
-		err := s.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read varint error for max group sequence", func(t *testing.T) {
-		var s message.SubscribeMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 9)
-		buf.WriteByte(0x00)
-		buf.WriteByte(0x01) // subscribe id
-		buf.WriteByte(0x01) // broadcast path length 1
-		buf.WriteByte('a')
-		buf.WriteByte(0x01) // track name length 1
-		buf.WriteByte('b')
-		buf.WriteByte(0x01) // track priority
-		buf.WriteByte(0x01) // min group sequence
-		buf.WriteByte(0x80) // invalid varint for max group sequence
-		src := bytes.NewReader(buf.Bytes())
-		err := s.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("extra data", func(t *testing.T) {
-		var s message.SubscribeMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x0A) // length varint = 10
-		buf.WriteByte(0x01) // subscribe id
-		buf.WriteByte(0x01) // broadcast path length 1
-		buf.WriteByte('a')
-		buf.WriteByte(0x01) // track name length 1
-		buf.WriteByte('b')
-		buf.WriteByte(0x01) // track priority
-		buf.WriteByte(0x01) // min group sequence
-		buf.WriteByte(0x01) // max group sequence
-		buf.WriteByte(0xFF) // extra byte 1 (total message 9 + 1 extra = 10)
-		buf.WriteByte(0xFF) // extra byte 2 (need 10 bytes in the buffer for ReadFull)
-		src := bytes.NewReader(buf.Bytes())
-		err := s.Decode(src)
-		assert.Error(t, err)
-		assert.Error(t, err)
-	})
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var s message.SubscribeMessage
+			err := s.Decode(bytes.NewReader(tt.data))
+			assert.ErrorIs(t, err, tt.want)
+		})
+	}
 }

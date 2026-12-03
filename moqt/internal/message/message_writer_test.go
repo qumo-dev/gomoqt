@@ -1,109 +1,92 @@
 package message
 
 import (
-	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestWriteVarint(t *testing.T) {
-	tests := []struct {
+	tests := map[string]struct {
 		input    uint64
 		expected []byte
-		n        int
 	}{
-		{0, []byte{0}, 1},
-		{1, []byte{1}, 1},
-		{maxVarInt1, []byte{0x3f}, 1},
-		{maxVarInt1 + 1, []byte{0x40, 0x40}, 2},
-		{maxVarInt2, []byte{0x7f, 0xff}, 2},
-		{maxVarInt2 + 1, []byte{0x80, 0x00, 0x40, 0x00}, 4},
-		{maxVarInt4, []byte{0xbf, 0xff, 0xff, 0xff}, 4},
-		{maxVarInt4 + 1, []byte{0xc0, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00}, 8},
-		{maxVarInt8, []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, 8},
+		"zero":            {input: 0, expected: []byte{0}},
+		"one":             {input: 1, expected: []byte{1}},
+		"max varint1":     {input: maxVarInt1, expected: []byte{0x3f}},
+		"max varint1 + 1": {input: maxVarInt1 + 1, expected: []byte{0x40, 0x40}},
+		"max varint2":     {input: maxVarInt2, expected: []byte{0x7f, 0xff}},
+		"max varint2 + 1": {input: maxVarInt2 + 1, expected: []byte{0x80, 0x00, 0x40, 0x00}},
+		"max varint4":     {input: maxVarInt4, expected: []byte{0xbf, 0xff, 0xff, 0xff}},
+		"max varint4 + 1": {input: maxVarInt4 + 1, expected: []byte{0xc0, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00}},
+		"max varint8":     {input: maxVarInt8, expected: []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}},
 	}
 
-	for _, tt := range tests {
-		result, n := WriteVarint([]byte{}, tt.input)
-		if n != tt.n {
-			t.Errorf("WriteVarint(%d) n = %d, want %d", tt.input, n, tt.n)
-		}
-		if !reflect.DeepEqual(result, tt.expected) {
-			t.Errorf("WriteVarint(%d) = %v, want %v", tt.input, result, tt.expected)
-		}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			result, n := WriteVarint([]byte{}, tt.input)
+			assert.Equal(t, tt.expected, result)
+			assert.Equal(t, len(tt.expected), n)
+		})
 	}
 }
 
-func TestWriteVarintPanic(t *testing.T) {
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("WriteVarint should panic for large values")
-		}
-	}()
-	WriteVarint([]byte{}, maxVarInt8+1)
+func TestWriteVarint_Panic(t *testing.T) {
+	assert.Panics(t, func() {
+		WriteVarint([]byte{}, maxVarInt8+1)
+	})
 }
 
 func TestWriteBytes(t *testing.T) {
-	tests := []struct {
-		dest     []byte
-		b        []byte
+	tests := map[string]struct {
+		input    []byte
 		expected []byte
-		n        int
 	}{
-		{[]byte{}, []byte{}, []byte{0}, 1},
-		{[]byte{}, []byte{1, 2, 3}, []byte{3, 1, 2, 3}, 4},
+		"empty":     {input: []byte{}, expected: []byte{0}},
+		"non-empty": {input: []byte{1, 2, 3}, expected: []byte{3, 1, 2, 3}},
 	}
 
-	for _, tt := range tests {
-		result, n := WriteBytes(tt.dest, tt.b)
-		if n != tt.n {
-			t.Errorf("WriteBytes n = %d, want %d", n, tt.n)
-		}
-		if !reflect.DeepEqual(result, tt.expected) {
-			t.Errorf("WriteBytes = %v, want %v", result, tt.expected)
-		}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			result, n := WriteBytes([]byte{}, tt.input)
+			assert.Equal(t, tt.expected, result)
+			assert.Equal(t, len(tt.expected), n)
+		})
 	}
 }
 
 func TestWriteString(t *testing.T) {
-	tests := []struct {
-		dest     []byte
-		s        string
+	tests := map[string]struct {
+		input    string
 		expected []byte
-		n        int
 	}{
-		{[]byte{}, "", []byte{0}, 1},
-		{[]byte{}, "abc", []byte{3, 'a', 'b', 'c'}, 4},
+		"empty":     {input: "", expected: []byte{0}},
+		"non-empty": {input: "abc", expected: []byte{3, 'a', 'b', 'c'}},
 	}
 
-	for _, tt := range tests {
-		result, n := WriteString(tt.dest, tt.s)
-		if n != tt.n {
-			t.Errorf("WriteString n = %d, want %d", n, tt.n)
-		}
-		if !reflect.DeepEqual(result, tt.expected) {
-			t.Errorf("WriteString = %v, want %v", result, tt.expected)
-		}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			result, n := WriteString([]byte{}, tt.input)
+			assert.Equal(t, tt.expected, result)
+			assert.Equal(t, len(tt.expected), n)
+		})
 	}
 }
 
 func TestWriteStringArray(t *testing.T) {
-	tests := []struct {
-		dest     []byte
-		arr      []string
+	tests := map[string]struct {
+		input    []string
 		expected []byte
-		n        int
 	}{
-		{[]byte{}, []string{}, []byte{0}, 1},
-		{[]byte{}, []string{"a", "bc"}, []byte{2, 1, 'a', 2, 'b', 'c'}, 6},
+		"empty":     {input: []string{}, expected: []byte{0}},
+		"non-empty": {input: []string{"a", "bc"}, expected: []byte{2, 1, 'a', 2, 'b', 'c'}},
 	}
 
-	for _, tt := range tests {
-		result, n := WriteStringArray(tt.dest, tt.arr)
-		if n != tt.n {
-			t.Errorf("WriteStringArray n = %d, want %d", n, tt.n)
-		}
-		if !reflect.DeepEqual(result, tt.expected) {
-			t.Errorf("WriteStringArray = %v, want %v", result, tt.expected)
-		}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			result, n := WriteStringArray([]byte{}, tt.input)
+			assert.Equal(t, tt.expected, result)
+			assert.Equal(t, len(tt.expected), n)
+		})
 	}
 }

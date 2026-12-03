@@ -39,23 +39,25 @@ func TestUpgrader_Upgrade_ProtocolMismatch(t *testing.T) {
 }
 
 func TestUpgrader_hasMatchingProtocol(t *testing.T) {
-	t.Run("empty application protocols", func(t *testing.T) {
-		u := &Upgrader{}
-		assert.False(t, u.hasMatchingProtocol([]string{`"moq-lite-06"`}))
-	})
+	tests := map[string]struct {
+		supported []string
+		header    string
+		expected  bool
+	}{
+		"empty application protocols":      {supported: nil, header: `"moq-lite-06"`},
+		"invalid structured header syntax": {supported: []string{"moq-lite-06"}, header: `invalid,,,///`},
+		"non-string items in list":         {supported: []string{"moq-lite-06"}, header: `12345`},
+		"matching protocol found": {
+			supported: []string{"moq-lite-06"},
+			header:    `"moq-lite-04", "moq-lite-06"`,
+			expected:  true,
+		},
+	}
 
-	t.Run("invalid structured header syntax", func(t *testing.T) {
-		u := &Upgrader{ApplicationProtocols: []string{"moq-lite-06"}}
-		assert.False(t, u.hasMatchingProtocol([]string{`invalid,,,///`}))
-	})
-
-	t.Run("non-string items in list", func(t *testing.T) {
-		u := &Upgrader{ApplicationProtocols: []string{"moq-lite-06"}}
-		assert.False(t, u.hasMatchingProtocol([]string{`12345`}))
-	})
-
-	t.Run("matching protocol found", func(t *testing.T) {
-		u := &Upgrader{ApplicationProtocols: []string{"moq-lite-06"}}
-		assert.True(t, u.hasMatchingProtocol([]string{`"moq-lite-04", "moq-lite-06"`}))
-	})
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			u := &Upgrader{ApplicationProtocols: tt.supported}
+			assert.Equal(t, tt.expected, u.hasMatchingProtocol([]string{tt.header}))
+		})
+	}
 }
