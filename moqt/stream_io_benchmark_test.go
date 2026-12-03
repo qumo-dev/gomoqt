@@ -96,8 +96,8 @@ func BenchmarkStreamIo_RealQUIC(b *testing.B) {
 // (Write does real work) but is NOT real-QUIC throughput.
 //
 // The counting wrapper is interposed between the GroupWriter and the sink so
-// that write-count per frame and the write-size histogram are reported as
-// custom metrics. This characterizes the one-stream-per-group and
+// that write-count per frame is reported as a
+// custom metric. This characterizes the one-stream-per-group and
 // two-header-writes hypotheses:
 //
 //   - group open = 2 separate Write calls (stream-type varint + group message),

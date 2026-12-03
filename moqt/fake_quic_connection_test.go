@@ -276,14 +276,6 @@ func (m *fakeStreamConn) CloseWithError(code transport.ConnErrorCode, reason str
 	return closeErr
 }
 
-// SetBytesSent overwrites the BytesSent the connection reports, for tests that
-// drive traffic growth on their own schedule rather than per sample.
-func (m *fakeStreamConn) SetBytesSent(n uint64) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.stats.BytesSent = n
-}
-
 // OpenCalls returns how many times a bidirectional stream open was requested.
 func (m *fakeStreamConn) OpenCalls() int {
 	m.mu.Lock()
