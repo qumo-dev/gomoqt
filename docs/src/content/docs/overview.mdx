@@ -7,15 +7,26 @@ description: "What gomoqt is made of: the Go packages, the TypeScript client, an
 (Media over QUIC) for Go servers and clients, with a TypeScript client for the browser
 that speaks the same protocol and API.
 
-## Packages
+## Go packages
 
-| Package | Language | What it is for | Guide | Reference |
-| :--- | :--- | :--- | :--- | :--- |
-| `moqt` | Go | Servers, clients (`Dialer`), sessions, tracks, groups and frames: the protocol itself | [MoQ](/moq/overview/) | [pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt) |
-| `msf` | Go | MOQT Streaming Format: catalogs, catalog deltas and media timelines on top of `moqt` | [MSF](/msf/overview/) | [pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/msf) |
-| `transport` | Go | The stream and connection interfaces a QUIC or WebTransport implementation plugs into | | [pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/transport) |
-| `@qumo/moq` | TypeScript | The browser (and Deno) client, over WebTransport or QMux over WebSocket | [Install](/install/ts/) | [JSR](https://jsr.io/@qumo/moq) |
-| `@qumo/moq/msf` | TypeScript | MSF for the browser, matching the Go `msf` package | [MSF](/msf/overview/) | [JSR](https://jsr.io/@qumo/moq/doc/msf) |
+One module, `github.com/qumo-dev/gomoqt` ([install](/install/go/)):
+
+| Import path | What it is for | Guide | Reference |
+| :--- | :--- | :--- | :--- |
+| `github.com/qumo-dev/gomoqt/moqt` | Servers, clients (`Dialer`), sessions, tracks, groups and frames: the protocol itself | [MoQ](/moq/overview/) | [pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt) |
+| `github.com/qumo-dev/gomoqt/msf` | MOQT Streaming Format: catalogs, catalog deltas and media timelines on top of `moqt` | [MSF](/msf/overview/) | [pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/msf) |
+| `github.com/qumo-dev/gomoqt/transport` | The stream and connection interfaces a QUIC or WebTransport implementation plugs into | | [pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/transport) |
+
+## TypeScript package
+
+One package on JSR, `@qumo/moq` ([install](/install/ts/)), for the browser and Deno:
+
+| Import | What it is for | Guide | Reference |
+| :--- | :--- | :--- | :--- |
+| `@qumo/moq` | The client: sessions, tracks, groups and frames, over WebTransport or QMux over WebSocket | [MoQ](/moq/overview/) | [JSR](https://jsr.io/@qumo/moq) |
+| `@qumo/moq/msf` | MSF, matching the Go `msf` package | [MSF](/msf/overview/) | [JSR](https://jsr.io/@qumo/moq/doc/msf) |
+
+## Examples
 
 Runnable code lives in the repository: [`examples/`](https://github.com/qumo-dev/gomoqt/tree/main/examples)
 (broadcast, echo, native QUIC) and [`cmd/interop`](https://github.com/qumo-dev/gomoqt/tree/main/cmd/interop),
