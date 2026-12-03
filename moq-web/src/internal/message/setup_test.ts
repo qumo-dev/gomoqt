@@ -1,4 +1,5 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertInstanceOf } from "@std/assert";
+import { EOFError } from "@okdaichi/golikejs/io";
 import { ProbeLevels, SetupMessage } from "./setup.ts";
 import { Buffer } from "@okdaichi/golikejs/bytes";
 
@@ -67,6 +68,6 @@ Deno.test("SetupMessage - encode/decode roundtrip", async (t) => {
 		const buffer = Buffer.make(0);
 		const decoded = new SetupMessage({});
 		const err = await decoded.decode(buffer);
-		assertEquals(err !== undefined, true);
+		assertInstanceOf(err, EOFError);
 	});
 });

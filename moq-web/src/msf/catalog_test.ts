@@ -319,8 +319,9 @@ Deno.test("validateCatalog checks packagingMetadata syntax", async (t) => {
 			problem: `packagingMetadata entry "a= 1" must not contain whitespace or a second '='`,
 		},
 		{
-			metadata: "a= 1",
-			problem: `packagingMetadata entry "a= 1" must not contain whitespace or a second '='`,
+			metadata: "a=\u00a01",
+			problem:
+				`packagingMetadata entry "a=\u00a01" must not contain whitespace or a second '='`,
 		},
 		{
 			metadata: "streamMapping=track",

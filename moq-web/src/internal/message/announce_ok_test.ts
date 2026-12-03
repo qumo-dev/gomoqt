@@ -1,4 +1,5 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertInstanceOf } from "@std/assert";
+import { EOFError } from "@okdaichi/golikejs/io";
 import { AnnounceOkMessage } from "./announce_ok.ts";
 import { Buffer } from "@okdaichi/golikejs/bytes";
 
@@ -26,6 +27,6 @@ Deno.test("AnnounceOkMessage - encode/decode roundtrip", async (t) => {
 		const buffer = Buffer.make(0);
 		const decoded = new AnnounceOkMessage({});
 		const err = await decoded.decode(buffer);
-		assertEquals(err !== undefined, true);
+		assertInstanceOf(err, EOFError);
 	});
 });

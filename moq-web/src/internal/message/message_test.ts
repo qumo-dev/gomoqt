@@ -1,5 +1,4 @@
-import { assertEquals, assertRejects, assertThrows } from "@std/assert";
-import { spy } from "@std/testing/mock";
+import { assertEquals, assertInstanceOf, assertRejects, assertThrows } from "@std/assert";
 import {
 	MAX_BYTES_LENGTH,
 	MessageDecoder,
@@ -142,17 +141,13 @@ Deno.test("message utilities", async (t) => {
 	await t.step("writeStringArray - writes string array", async () => {
 		const buffer = Buffer.make(50);
 
-		const arr = ["hello", "world"];
-		const [n, err] = await writeStringArray(buffer, arr);
+		const [n, err] = await writeStringArray(buffer, ["hello", "world"]);
+		assertEquals(n, 13);
 		assertEquals(err, undefined);
-		assertEquals(n > 0, true);
-
-		// Read back to verify
-		const readBuffer = Buffer.make(50);
-		await readBuffer.write(buffer.bytes());
-		const [readArr, , readErr] = await readStringArray(readBuffer);
-		assertEquals(readErr, undefined);
-		assertEquals(readArr, arr);
+		assertEquals(
+			buffer.bytes(),
+			new Uint8Array([2, 5, 104, 101, 108, 108, 111, 5, 119, 111, 114, 108, 100]),
+		);
 	});
 
 	await t.step("readVarint - reads single byte varint", async () => {
@@ -186,39 +181,10 @@ Deno.test("message utilities", async (t) => {
 	});
 
 	await t.step("readVarint - reads eight byte varint", async () => {
-		const writtenData: Uint8Array[] = [];
-		const writerMock = {
-			write: spy(async (p: Uint8Array) => {
-				writtenData.push(new Uint8Array(p));
-				return [p.length, undefined] as [number, Error | undefined];
-			}),
-		};
-		await writeVarint(writerMock, 4294967296);
-		const allData = new Uint8Array(
-			writtenData.reduce((a, b) => a + b.length, 0),
-		);
-		let off = 0;
-		for (const d of writtenData) {
-			allData.set(d, off);
-			off += d.length;
-		}
-		let readOffset = 0;
-		const reader = {
-			id: 0n,
-			read: spy(async (p: Uint8Array) => {
-				if (readOffset >= allData.length) {
-					return [0, new EOFError()] as [number, Error | undefined];
-				}
-				const n = Math.min(p.length, allData.length - readOffset);
-				p.set(allData.subarray(readOffset, readOffset + n));
-				readOffset += n;
-				return [n, undefined] as [number, Error | undefined];
-			}),
-			cancel: spy(async (_code: number) => {}),
-			closed: () => new Promise<void>(() => {}),
-		};
+		const buffer = Buffer.make(10);
+		await writeVarint(buffer, 4294967296);
 
-		const [value, n, err] = await readVarint(reader);
+		const [value, n, err] = await readVarint(buffer);
 		assertEquals(value, 4294967296);
 		assertEquals(n, 8);
 		assertEquals(err, undefined);
@@ -238,39 +204,10 @@ Deno.test("message utilities", async (t) => {
 	});
 
 	await t.step("readBytes - rejects too large length", async () => {
-		const writtenData: Uint8Array[] = [];
-		const writerMock = {
-			write: spy(async (p: Uint8Array) => {
-				writtenData.push(new Uint8Array(p));
-				return [p.length, undefined] as [number, Error | undefined];
-			}),
-		};
-		await writeVarint(writerMock, MAX_BYTES_LENGTH + 1);
-		const allData = new Uint8Array(
-			writtenData.reduce((a, b) => a + b.length, 0),
-		);
-		let off = 0;
-		for (const d of writtenData) {
-			allData.set(d, off);
-			off += d.length;
-		}
-		let readOffset = 0;
-		const reader = {
-			id: 0n,
-			read: spy(async (p: Uint8Array) => {
-				if (readOffset >= allData.length) {
-					return [0, new EOFError()] as [number, Error | undefined];
-				}
-				const n = Math.min(p.length, allData.length - readOffset);
-				p.set(allData.subarray(readOffset, readOffset + n));
-				readOffset += n;
-				return [n, undefined] as [number, Error | undefined];
-			}),
-			cancel: spy(async (_code: number) => {}),
-			closed: () => new Promise<void>(() => {}),
-		};
+		const buffer = Buffer.make(10);
+		await writeVarint(buffer, MAX_BYTES_LENGTH + 1);
 
-		const [result, _n, err] = await readBytes(reader);
+		const [result, _n, err] = await readBytes(buffer);
 		assertEquals(result.length, 0);
 		assertEquals(err?.message, "Bytes length exceeds maximum limit");
 	});
@@ -332,21 +269,10 @@ Deno.test("message utilities", async (t) => {
 	});
 
 	await t.step("parseVarint - parses eight byte varint", async () => {
-		const writtenData: Uint8Array[] = [];
-		const writerMock = {
-			write: spy(async (p: Uint8Array) => {
-				writtenData.push(new Uint8Array(p));
-				return [p.length, undefined] as [number, Error | undefined];
-			}),
-		};
-		await writeVarint(writerMock, 4294967296);
-		const buf = new Uint8Array(writtenData.reduce((a, b) => a + b.length, 0));
-		let off = 0;
-		for (const d of writtenData) {
-			buf.set(d, off);
-			off += d.length;
-		}
-		const [value, n] = parseVarint(buf, 0);
+		const buffer = Buffer.make(10);
+		await writeVarint(buffer, 4294967296);
+
+		const [value, n] = parseVarint(buffer.bytes(), 0);
 		assertEquals(value, 4294967296);
 		assertEquals(n, 8);
 	});
@@ -386,7 +312,6 @@ Deno.test("message utilities", async (t) => {
 		assertEquals(n, 13);
 	});
 
-	// Additional tests for 100% coverage
 	await t.step(
 		"readVarint - returns error when remaining bytes fail",
 		async () => {
@@ -397,7 +322,7 @@ Deno.test("message utilities", async (t) => {
 			const [value, n, err] = await readVarint(buffer);
 			assertEquals(value, 0);
 			assertEquals(n, 1);
-			assertEquals(err !== undefined, true);
+			assertInstanceOf(err, EOFError);
 		},
 	);
 
@@ -405,9 +330,9 @@ Deno.test("message utilities", async (t) => {
 		"writeStringArray - returns error when writeVarint fails",
 		async () => {
 			const writer = {
-				write: spy(async (_p: Uint8Array) => {
+				write: async (_p: Uint8Array) => {
 					return [0, new Error("Write error")] as [number, Error | undefined];
-				}),
+				},
 			};
 			const [n, err] = await writeStringArray(writer, ["test"]);
 			assertEquals(n, 0);
@@ -420,7 +345,7 @@ Deno.test("message utilities", async (t) => {
 		async () => {
 			let callCount = 0;
 			const writer = {
-				write: spy(async (p: Uint8Array) => {
+				write: async (p: Uint8Array) => {
 					callCount++;
 					// First call succeeds (writeVarint for count), second fails (writeString)
 					if (callCount === 1) {
@@ -430,7 +355,7 @@ Deno.test("message utilities", async (t) => {
 						number,
 						Error | undefined,
 					];
-				}),
+				},
 			};
 			const [n, err] = await writeStringArray(writer, ["test"]);
 			assertEquals(n > 0, true); // At least the count was written
@@ -446,7 +371,7 @@ Deno.test("message utilities", async (t) => {
 		const [result, n, err] = await readBytes(buffer);
 		assertEquals(result.length, 0);
 		assertEquals(n > 0, true);
-		assertEquals(err !== undefined, true);
+		assertInstanceOf(err, EOFError);
 	});
 
 	await t.step(
@@ -459,7 +384,7 @@ Deno.test("message utilities", async (t) => {
 			const [result, n, err] = await readStringArray(buffer);
 			assertEquals(result.length, 0);
 			assertEquals(n > 0, true);
-			assertEquals(err !== undefined, true);
+			assertInstanceOf(err, EOFError);
 		},
 	);
 
@@ -515,7 +440,7 @@ Deno.test("message utilities", async (t) => {
 		const [result, n, err] = await readBytes(buffer);
 		assertEquals(result.length, 0);
 		assertEquals(n, 0);
-		assertEquals(err !== undefined, true);
+		assertInstanceOf(err, EOFError);
 	});
 
 	await t.step("readString - returns error when readBytes fails", async () => {
@@ -523,7 +448,7 @@ Deno.test("message utilities", async (t) => {
 		const [result, n, err] = await readString(buffer);
 		assertEquals(result, "");
 		assertEquals(n, 0);
-		assertEquals(err !== undefined, true);
+		assertInstanceOf(err, EOFError);
 	});
 
 	await t.step(
@@ -533,7 +458,7 @@ Deno.test("message utilities", async (t) => {
 			const [result, n, err] = await readStringArray(buffer);
 			assertEquals(result.length, 0);
 			assertEquals(n, 0);
-			assertEquals(err !== undefined, true);
+			assertInstanceOf(err, EOFError);
 		},
 	);
 });
@@ -591,16 +516,6 @@ Deno.test("MessageEncoder", async (t) => {
 		const [, n0] = parseVarint(out, 0);
 		const [got] = parseString(out, n0);
 		assertEquals(got, big);
-	});
-
-	await t.step("encodes a value requiring an 8-byte varint", () => {
-		const e = new MessageEncoder();
-		const v = 2 ** 40;
-		e.varint(v);
-		const out = e.frame();
-		const [, n0] = parseVarint(out, 0);
-		const [got] = parseVarint(out, n0);
-		assertEquals(got, v);
 	});
 
 	await t.step("round-trips uint8 and a string array", () => {
