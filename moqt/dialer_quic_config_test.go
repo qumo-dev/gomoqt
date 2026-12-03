@@ -21,20 +21,20 @@ func TestWebTransportQUICConfig(t *testing.T) {
 		given *quic.Config
 		want  *quic.Config
 	}{
-		"nil is an empty configuration with both on": {
+		"nil is an empty configuration with all three on": {
 			given: nil,
-			want:  &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true},
+			want:  &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, RequireStreamCreditRelease: true},
 		},
 		"the caller's settings are kept": {
 			given: &quic.Config{MaxIdleTimeout: time.Minute, InitialPacketSize: 1200},
 			want: &quic.Config{
 				MaxIdleTimeout: time.Minute, InitialPacketSize: 1200,
-				EnableDatagrams: true, EnableStreamResetPartialDelivery: true,
+				EnableDatagrams: true, EnableStreamResetPartialDelivery: true, RequireStreamCreditRelease: true,
 			},
 		},
 		"already on": {
-			given: &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true},
-			want:  &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true},
+			given: &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, RequireStreamCreditRelease: true},
+			want:  &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, RequireStreamCreditRelease: true},
 		},
 	}
 	for name, tt := range tests {

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.30.1] - 2026-12-03
+
+### Fixed
+
+- **WebTransport session close hang (`moqt`):** Updated `github.com/okdaichi/webtransport-go` to `v0.13.0-okdaichi.7`, which aborts the `WT_SESSION_GONE` wait on `CancelRead`/`CancelWrite` (`quic-go/webtransport-go#374`) so closing a WebTransport session no longer hangs when streams are canceled right before teardown. Enabled `RequireStreamCreditRelease` on WebTransport QUIC configs as required by `webtransport-go` `#385`.
+
 ## [v0.30.0] - 2026-12-03
 
 > **Breaking: moq-lite-06 (`moqt` and `moq-web`).** Both packages now speak [draft-lcurley-moq-lite-06](https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html) and nothing earlier: the ALPN token and WebTransport protocol are `moq-lite-06`, so a peer still on `moq-lite-05` fails to negotiate. Several messages changed shape on the wire, every error code was renumbered, and the subscription API loses its ordering flag. Also breaking: `Grant` patterns are routes with `{name}` segments, `TrackInfoProvider.TrackInfo` takes the broadcast path, and `CheckRedirect`'s `via` starts with the initial subscription; `TrackMux.Handle` adds path patterns, and `Server.Shutdown` now returns when its context ends.

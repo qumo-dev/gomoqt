@@ -407,6 +407,7 @@ func TestServer_ListenAndServe_ConfiguresDefaultsBeforeListen(t *testing.T) {
 	assert.NotNil(t, gotQUIC)
 	assert.True(t, gotQUIC.EnableDatagrams)
 	assert.True(t, gotQUIC.EnableStreamResetPartialDelivery)
+	assert.True(t, gotQUIC.RequireStreamCreditRelease)
 	// Ensure original server TLS config was not modified in place.
 	assert.Len(t, s.TLSConfig.NextProtos, 0)
 }
@@ -1109,6 +1110,7 @@ func TestServer_ListenAndServeTLS_ConfiguresDefaults(t *testing.T) {
 	assert.NotNil(t, gotQUIC)
 	assert.True(t, gotQUIC.EnableDatagrams)
 	assert.True(t, gotQUIC.EnableStreamResetPartialDelivery)
+	assert.True(t, gotQUIC.RequireStreamCreditRelease)
 }
 
 func TestNewWebTransportServer(t *testing.T) {
