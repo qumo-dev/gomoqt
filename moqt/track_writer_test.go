@@ -103,6 +103,18 @@ func TestTrackWriter_Close(t *testing.T) {
 	assert.Nil(t, group)
 }
 
+func TestTrackWriter_Close_EndsOpenGroups(t *testing.T) {
+	sender, opened := newRangeTestWriter(t, &SubscribeConfig{})
+	_, err := sender.OpenGroup(context.Background())
+	require.NoError(t, err)
+
+	require.NoError(t, sender.Close())
+
+	stream := (*opened)[0]
+	assert.ErrorIs(t, stream.Context().Err(), context.Canceled, "the open group's stream is closed")
+	assert.Empty(t, stream.CancelWriteCodes(), "the open group ends cleanly, not reset")
+}
+
 func TestTrackWriter_CloseWithError(t *testing.T) {
 	var groupStreams []*fakeQUICSendStream
 	open := func(context.Context) (transport.SendStream, error) {
