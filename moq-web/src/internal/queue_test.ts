@@ -25,6 +25,19 @@ Deno.test("internal/queue - basic enqueue/dequeue and close behavior", async (t)
 		q.close();
 	});
 
+	await t.step("falsy items are dequeued, not skipped", async () => {
+		const q = new Queue<number | string | boolean>();
+		await q.enqueue(0);
+		await q.enqueue("");
+		await q.enqueue(false);
+		q.close();
+
+		assertEquals(await q.dequeue(), 0);
+		assertEquals(await q.dequeue(), "");
+		assertEquals(await q.dequeue(), false);
+		assertEquals(await q.dequeue(), undefined);
+	});
+
 	await t.step("wait for items when empty", async () => {
 		const q = new Queue<number>();
 

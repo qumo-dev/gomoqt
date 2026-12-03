@@ -63,8 +63,8 @@ interface MockWebTransportSessionInit {
 	// openStreamEnds, per opened stream, is the error its reads return once its
 	// data is read, in place of EOF; a reset, for example.
 	openStreamEnds?: (Error | undefined)[];
-	acceptStreamData?: Array<{ type: number; data: Uint8Array }>;
-	acceptUniStreamData?: Array<{ type: number; data: Uint8Array }>;
+	acceptStreamData?: AcceptedStreamData[];
+	acceptUniStreamData?: AcceptedStreamData[];
 	closedPromise?: Promise<WebTransportCloseInfo>;
 	protocol?: string;
 	stats?: MockTransportStats;
@@ -93,6 +93,9 @@ async function peerSetupUniStream(
 	});
 	return { type: UniStreamTypes.SetupStreamType, data };
 }
+
+/** What an accepted stream carries; a silent one sends nothing until the session closes. */
+type AcceptedStreamData = { type: number; data: Uint8Array; silent?: boolean };
 
 // readerOver returns a read function serving data, then `end` in place of more.
 function readerOver(
@@ -129,10 +132,10 @@ export class MockWebTransportSession implements StreamConn {
 	#openStreamEnds: (Error | undefined)[];
 	#openStreamIndex = 0;
 	#openStreamWrittenData: Uint8Array[][] = [];
-	#acceptStreamData: Array<{ type: number; data: Uint8Array }>;
+	#acceptStreamData: AcceptedStreamData[];
 	#acceptStreamIndex = 0;
 	#acceptStreamWrittenData: Uint8Array[][] = [];
-	#acceptUniStreamData: Array<{ type: number; data: Uint8Array }>;
+	#acceptUniStreamData: AcceptedStreamData[];
 	#acceptUniStreamIndex = 0;
 	#closed = false;
 	#closedPromise: Promise<WebTransportCloseInfo>;
@@ -215,7 +218,7 @@ export class MockWebTransportSession implements StreamConn {
 			return [undefined, new Error("session closed")];
 		}
 		const item = this.#acceptStreamData[this.#acceptStreamIndex]!;
-		const { data } = item;
+		const { data, silent } = item;
 		this.#acceptStreamIndex++;
 
 		const writtenData: Uint8Array[] = [];
@@ -223,7 +226,7 @@ export class MockWebTransportSession implements StreamConn {
 		const resets: number[] = [];
 		this.acceptStreamResets.push(resets);
 		const readable = {
-			read: readerOver(data, new EOFError()),
+			read: silent ? this.#silentReader : readerOver(data, new EOFError()),
 			cancel: async (code: number) => {
 				resets.push(code);
 			},
@@ -245,19 +248,26 @@ export class MockWebTransportSession implements StreamConn {
 			return [undefined, new Error("session closed")];
 		}
 		const uniItem = this.#acceptUniStreamData[this.#acceptUniStreamIndex]!;
-		const { data } = uniItem;
+		const { data, silent } = uniItem;
 		this.#acceptUniStreamIndex++;
 
 		const resets: number[] = [];
 		this.acceptUniStreamResets.push(resets);
 		return [{
-			read: readerOver(data, new EOFError()),
+			read: silent ? this.#silentReader : readerOver(data, new EOFError()),
 			cancel: async (code: number) => {
 				resets.push(code);
 			},
 			closed: () => new Promise<void>(() => {}),
 		}, undefined];
 	}
+
+	// A silent stream's read waits until the session closes, then fails, as a
+	// WebTransport stream's pending read does.
+	#silentReader = async (): Promise<[number, Error | undefined]> => {
+		await this.#closedPromise;
+		return [0, new Error("session closed")];
+	};
 
 	close(_closeInfo?: WebTransportCloseInfo): void {
 		this.#closed = true;
@@ -961,10 +971,13 @@ Deno.test({
 		);
 
 		await t.step(
-			"a unidirectional stream that ends before its type does not close the session",
+			"a unidirectional stream that ends before its type is skipped, not fatal",
 			async () => {
 				const mock = new MockWebTransportSession({
-					acceptUniStreamData: [{ type: 0xff, data: truncatedStreamType }],
+					acceptUniStreamData: [
+						{ type: 0xff, data: truncatedStreamType },
+						{ type: unknownStreamType, data: new Uint8Array([unknownStreamType]) },
+					],
 				});
 
 				const session = new Session({ transport: mock });
@@ -973,14 +986,42 @@ Deno.test({
 				let closed = false;
 				session.closed.then(() => closed = true);
 
-				await waitUntil(() => mock.acceptUniStreamResets.length === 1);
-				// The failed read and any close it caused are promise
-				// continuations, so they have run once the timer queue turns.
-				await new Promise((resolve) => setTimeout(resolve, 0));
+				// The next stream is still read: listening went on past the
+				// truncated one.
+				await waitUntil(() => (mock.acceptUniStreamResets[1]?.length ?? 0) > 0);
+				assertEquals(mock.acceptUniStreamResets, [[], [streamNotSupported]]);
 				assertEquals(closed, false);
 				await session.close();
 			},
 		);
+
+		for (const direction of ["bidirectional", "unidirectional"] as const) {
+			await t.step(
+				`a ${direction} stream that never sends its type does not hold up the next`,
+				async () => {
+					const streams: AcceptedStreamData[] = [
+						{ type: 0, data: new Uint8Array(), silent: true },
+						{ type: unknownStreamType, data: new Uint8Array([unknownStreamType]) },
+					];
+					const mock = new MockWebTransportSession(
+						direction === "bidirectional"
+							? { acceptStreamData: streams }
+							: { acceptUniStreamData: streams },
+					);
+					const resets = () =>
+						direction === "bidirectional"
+							? mock.acceptStreamResets
+							: mock.acceptUniStreamResets;
+
+					const session = new Session({ transport: mock });
+					await session.ready;
+
+					await waitUntil(() => (resets()[1]?.length ?? 0) > 0);
+					assertEquals(resets(), [[], [streamNotSupported]]);
+					await session.close();
+				},
+			);
+		}
 
 		await t.step("ready resolves when the Setup Stream cannot be opened", async () => {
 			const mock = new MockWebTransportSession({});

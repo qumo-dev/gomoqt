@@ -1,5 +1,5 @@
 import { assertEquals, assertThrows } from "@std/assert";
-import { extension, isValidBroadcastPath, validateBroadcastPath } from "./broadcast_path.ts";
+import { isValidBroadcastPath, validateBroadcastPath } from "./broadcast_path.ts";
 
 Deno.test("BroadcastPath - isValidBroadcastPath", async (t) => {
 	await t.step("returns true for valid paths", () => {
@@ -48,28 +48,5 @@ Deno.test("BroadcastPath - validateBroadcastPath", async (t) => {
 			Error,
 			'Invalid broadcast path: "alice.json". Must start with "/"',
 		);
-	});
-});
-
-Deno.test("BroadcastPath - extension", async (t) => {
-	await t.step("returns correct extension for paths with extensions", () => {
-		assertEquals(extension("/alice.json"), ".json");
-		assertEquals(extension("/video/stream.mp4"), ".mp4");
-		assertEquals(extension("/file.min.js"), ".js");
-		assertEquals(extension("/test/path.backup.mp4"), ".mp4");
-		assertEquals(extension("/test/.hidden.txt"), ".txt");
-		assertEquals(extension("/test/path."), ".");
-	});
-
-	await t.step("returns empty string for paths without extensions", () => {
-		assertEquals(extension("/test/path"), "");
-		assertEquals(extension("/video/stream"), "");
-		assertEquals(extension("/"), "");
-	});
-
-	await t.step("handles edge cases correctly", () => {
-		assertEquals(extension("/test.dir/file"), "");
-		assertEquals(extension("/test.dir/file.ext"), ".ext");
-		assertEquals(extension("/.hidden"), "");
 	});
 });

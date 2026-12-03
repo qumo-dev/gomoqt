@@ -327,27 +327,6 @@ func BenchmarkBroadcastPath_GetSuffix(b *testing.B) {
 	}
 }
 
-// BenchmarkBroadcastPath_Extension measures extension extraction via a reverse
-// scan for '.'.
-func BenchmarkBroadcastPath_Extension(b *testing.B) {
-	paths := []BroadcastPath{
-		"/live/camera1",
-		"/vod/movie.mp4",
-		"/a/b/c/d/e/video.tar.gz",
-	}
-
-	for _, path := range paths {
-		b.Run(string(path), func(b *testing.B) {
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for i := 0; i < b.N; i++ {
-				pathSinkStr = path.Extension()
-			}
-		})
-	}
-}
-
 // BenchmarkBroadcastPath_Equal measures path equality — a named-type string
 // compare on the hot routing path. Trivial, but inlinable, so the result is
 // sunk to keep the call live.
