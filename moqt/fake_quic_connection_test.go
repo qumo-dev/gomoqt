@@ -17,22 +17,19 @@ var (
 )
 
 // biStreamResult is one queued outcome for a bidirectional stream open/accept.
-// Block parks the call until the connection context is done, modelling a peer
-// that opens nothing further without hanging up.
 type biStreamResult struct {
 	Stream transport.Stream
 	Err    error
-	Block  bool
 }
 
 // sendStreamResult is one queued outcome for a unidirectional stream open.
 type sendStreamResult struct {
 	Stream transport.SendStream
-	Err    error
-	Block  bool
 }
 
 // recvStreamResult is one queued outcome for a unidirectional stream accept.
+// Block parks the call until the connection context is done, modelling a peer
+// that opens nothing further without hanging up.
 type recvStreamResult struct {
 	Stream transport.ReceiveStream
 	Err    error
@@ -75,8 +72,7 @@ type fakeStreamConn struct {
 	// ConnectionStats call, modelling a connection with ongoing traffic.
 	statsBytesSentStep uint64
 
-	// Notification channels; sends are non-blocking.
-	closeNotify  chan<- closeCall
+	// acceptNotify is signalled on every accept; sends are non-blocking.
 	acceptNotify chan<- struct{}
 
 	acceptIdx    int
@@ -144,9 +140,6 @@ func (m *fakeStreamConn) AcceptStream(ctx context.Context) (transport.Stream, er
 	m.acceptIdx++
 	m.mu.Unlock()
 
-	if r.Block {
-		return nil, m.waitDone()
-	}
 	return r.Stream, r.Err
 }
 
@@ -188,9 +181,6 @@ func (m *fakeStreamConn) OpenStream() (transport.Stream, error) {
 	m.openIdx++
 	m.mu.Unlock()
 
-	if r.Block {
-		return nil, m.waitDone()
-	}
 	return r.Stream, r.Err
 }
 
@@ -209,10 +199,7 @@ func (m *fakeStreamConn) OpenUniStream() (transport.SendStream, error) {
 	m.openUniIdx++
 	m.mu.Unlock()
 
-	if r.Block {
-		return nil, m.waitDone()
-	}
-	return r.Stream, r.Err
+	return r.Stream, nil
 }
 
 // OpenStreamSync models the blocking open as the non-blocking one, so tests
@@ -236,13 +223,10 @@ func (m *fakeStreamConn) OpenUniStreamSync(ctx context.Context) (transport.SendS
 	m.openUniIdx++
 	m.mu.Unlock()
 
-	if r.Block {
-		return nil, m.waitDone()
-	}
-	if r.Stream == nil && r.Err == nil {
+	if r.Stream == nil {
 		return &fakeQUICSendStream{}, nil
 	}
-	return r.Stream, r.Err
+	return r.Stream, nil
 }
 
 func (m *fakeStreamConn) LocalAddr() net.Addr {
@@ -272,17 +256,10 @@ func (m *fakeStreamConn) CloseWithError(code transport.ConnErrorCode, reason str
 
 	m.mu.Lock()
 	m.closeCalls = append(m.closeCalls, call)
-	notify := m.closeNotify
 	if m.closedErr != nil {
 		// Already closed — first-writer-wins, idempotent
 		closeErr := m.closeErr
 		m.mu.Unlock()
-		if notify != nil {
-			select {
-			case notify <- call:
-			default:
-			}
-		}
 		return closeErr
 	}
 	m.closedErr = &transport.ApplicationError{
@@ -296,12 +273,6 @@ func (m *fakeStreamConn) CloseWithError(code transport.ConnErrorCode, reason str
 	m.mu.Unlock()
 
 	cancel(cause)
-	if notify != nil {
-		select {
-		case notify <- call:
-		default:
-		}
-	}
 	return closeErr
 }
 
@@ -353,9 +324,8 @@ func (m *fakeStreamConn) StatsCalls() int {
 
 type fakeWebTransportSession struct {
 	fakeStreamConn
-	subprotocolValue string
 }
 
 func (m *fakeWebTransportSession) Subprotocol() string {
-	return m.subprotocolValue
+	return ""
 }
