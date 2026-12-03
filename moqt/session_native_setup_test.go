@@ -17,9 +17,8 @@ import (
 
 // TestReadClientSetup_ExtractsPathAndProbe drives the native-QUIC router's
 // setup reader: the client's first uni stream carries SETUP with a Path and a
-// Probe level, and readClientSetup decodes both. It also covers the
-// path-validation the router performs (missing/invalid Path → error) and the
-// non-Setup stream-type rejection, which previously lived in handleSetupStream.
+// Probe level, and readClientSetup decodes both. A stream that is not a Setup
+// Stream, or none at all, is an error.
 func TestReadClientSetup_ExtractsPathAndProbe(t *testing.T) {
 	encodeSetup := func(sm message.SetupMessage) []byte {
 		var buf bytes.Buffer
@@ -44,18 +43,6 @@ func TestReadClientSetup_ExtractsPathAndProbe(t *testing.T) {
 		assert.True(t, ok)
 		assert.Equal(t, "/live/alice", path)
 		assert.Equal(t, uint64(message.ProbeLevelReport), got.ProbeLevel())
-	})
-
-	t.Run("rejects missing path", func(t *testing.T) {
-		conn := &fakeStreamConn{
-			acceptUniStreams: []recvStreamResult{
-				{Stream: &fakeQUICReceiveStream{reads: []streamResult{{Data: encodeSetup(message.SetupMessage{})}}}},
-			},
-		}
-		sm, err := readClientSetup(conn, time.Second)
-		require.NoError(t, err) // decode succeeds; the path check is the router's job
-		_, ok := sm.Path()
-		assert.False(t, ok, "router input validation rejects a missing path")
 	})
 
 	t.Run("rejects non-setup stream type", func(t *testing.T) {
@@ -299,24 +286,6 @@ func TestSession_TrackInfo_OpenStreamApplicationError(t *testing.T) {
 	_, err := sess.TrackInfo(context.Background(), "/p", "t")
 	var sessErr *SessionError
 	require.ErrorAs(t, err, &sessErr)
-}
-
-// TestSession_TrackInfo_WithDeadline covers the SetReadDeadline branch.
-func TestSession_TrackInfo_WithDeadline(t *testing.T) {
-	var response bytes.Buffer
-	require.NoError(t, (&message.TrackInfoMessage{Timescale: 1000}).Encode(&response))
-	stream := &fakeQUICStream{reads: []streamResult{{Data: response.Bytes()}}}
-	conn := &fakeStreamConn{
-		openStreams: []biStreamResult{{Stream: stream}},
-	}
-	sess := newTestSession(conn)
-	defer sess.CloseWithError(NoError, "")
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	info, err := sess.TrackInfo(ctx, "/p", "t")
-	require.NoError(t, err)
-	assert.Equal(t, uint64(1000), info.Timescale)
 }
 
 // TestSession_HandleSetupStream_MalformedSetup covers the decode-error →

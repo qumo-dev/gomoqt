@@ -28,6 +28,7 @@ func TestDial_NativeQUIC_QueryReachesServer(t *testing.T) {
 			Certificates: []tls.Certificate{generateTestCert(t)},
 		},
 		QUICConfig: &quic.Config{EnableDatagrams: true},
+		TrackMux:   NewTrackMux(0),
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Handler: HandleFunc(func(sess *Session) {
 			seen <- sess.RequestURI()

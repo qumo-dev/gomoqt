@@ -231,15 +231,16 @@ func ExampleTrackWriter() {
 func ExampleGroupWriter() {
 	// In a real program gw comes from TrackWriter.OpenGroup (see ExampleTrackWriter).
 	var gw *moqt.GroupWriter
-	_ = gw
 
 	frame := moqt.NewFrame(2048) // reused across frames
 	for range 5 {
 		frame.Reset()
 		_, _ = frame.Write([]byte("frame payload"))
-		// _ = gw.WriteFrame(frame)
+		if err := gw.WriteFrame(frame); err != nil {
+			return
+		}
 	}
-	// _ = gw.Close()
+	_ = gw.Close()
 }
 
 // ExampleGroupReader_Frames reads every frame of one group with a range loop.
