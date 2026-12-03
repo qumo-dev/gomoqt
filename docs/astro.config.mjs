@@ -13,13 +13,15 @@ export default defineConfig({
       description:
         "Fast, simply designed MoQ implementation for building scalable real-time apps.",
       customCss: ["./src/styles/custom.css"],
+      components: { SocialIcons: "./src/components/SocialIcons.astro" },
+      editLink: { baseUrl: "https://github.com/qumo-dev/gomoqt/edit/main/docs/" },
       head: [
         { tag: "meta", attrs: { property: "og:image", content: "/images/og-image.png" } },
       ],
       social: [
         { icon: "github", label: "GitHub", href: "https://github.com/qumo-dev/gomoqt" },
-        { icon: "x.com", label: "X", href: "https://x.com/OD47215" },
-        { icon: "discord", label: "Discord", href: "https://discordapp.com/users/daichi0828" },
+        // The qumo community server, shared with the qumo relay project.
+        { icon: "discord", label: "Discord", href: "https://discord.gg/u25j99S9cZ" },
       ],
       // A broken internal link or anchor fails the build.
       plugins: [starlightLinksValidator()],
