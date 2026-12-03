@@ -1241,12 +1241,57 @@ export class Session {
 		}
 	}
 
+	/** Reads a bidirectional stream's type and serves it; a stream that ends first is dropped. */
+	async #serveBiStream(stream: Stream): Promise<void> {
+		const [num, , err] = await readVarint(stream.readable);
+		if (err) {
+			console.error("Failed to read from bidirectional stream:", err);
+			return;
+		}
+
+		switch (num) {
+			case BiStreamTypes.SubscribeStreamType:
+				return this.#handleSubscribeStream(stream);
+			case BiStreamTypes.AnnounceStreamType:
+				return this.#handleAnnounceStream(stream);
+			case BiStreamTypes.FetchStreamType:
+				return this.#handleFetchStream(stream);
+			case BiStreamTypes.ProbeStreamType:
+				return this.#handleProbeStream(stream);
+			case BiStreamTypes.GoawayStreamType:
+				return this.#handleGoawayStream(stream);
+			case BiStreamTypes.TrackStreamType:
+				return this.#handleTrackStream(stream);
+			case BiStreamTypes.AuthStreamType:
+				return this.#handleAuthStream(stream);
+			default:
+				// Unknown stream types are reset, never fatal: it is how an
+				// extension stream fails against a peer without it.
+				cancelStreamWithError(stream, streamNotSupported);
+		}
+	}
+
+	/** Reads a unidirectional stream's type and serves it; a stream that ends first is dropped. */
+	async #serveUniStream(stream: ReceiveStream): Promise<void> {
+		const [num, , err] = await readVarint(stream);
+		if (err) {
+			console.error("Failed to read from unidirectional stream:", err);
+			return;
+		}
+
+		switch (num) {
+			case UniStreamTypes.GroupStreamType:
+				return this.#handleGroupStream(stream);
+			case UniStreamTypes.SetupStreamType:
+				return this.#handleSetupStream(stream);
+			default:
+				stream.cancel(streamNotSupported).catch(() => {});
+		}
+	}
+
 	async #listenBiStreams(): Promise<void> {
 		const pendingHandles: Promise<void>[] = [];
 		try {
-			// Handle incoming streams
-			let num: number;
-			let err: Error | undefined;
 			while (true) {
 				const [stream, acceptErr] = await this.#webtransport.acceptStream();
 				if (acceptErr) {
@@ -1256,40 +1301,13 @@ export class Session {
 					}
 					break;
 				}
-				[num, , err] = await readVarint(stream.readable);
-				if (err) {
-					console.error("Failed to read from bidirectional stream:", err);
-					continue;
-				}
-
-				switch (num) {
-					case BiStreamTypes.SubscribeStreamType:
-						pendingHandles.push(this.#handleSubscribeStream(stream));
-						break;
-					case BiStreamTypes.AnnounceStreamType:
-						pendingHandles.push(this.#handleAnnounceStream(stream));
-						break;
-					case BiStreamTypes.FetchStreamType:
-						pendingHandles.push(this.#handleFetchStream(stream));
-						break;
-					case BiStreamTypes.ProbeStreamType:
-						pendingHandles.push(this.#handleProbeStream(stream));
-						break;
-					case BiStreamTypes.GoawayStreamType:
-						pendingHandles.push(this.#handleGoawayStream(stream));
-						break;
-					case BiStreamTypes.TrackStreamType:
-						pendingHandles.push(this.#handleTrackStream(stream));
-						break;
-					case BiStreamTypes.AuthStreamType:
-						pendingHandles.push(this.#handleAuthStream(stream));
-						break;
-					default:
-						// Unknown stream types are reset, never fatal: it is how an
-						// extension stream fails against a peer without it.
-						cancelStreamWithError(stream, streamNotSupported);
-						break;
-				}
+				// Each stream reads its own type, so one that is slow to send it
+				// does not hold up the streams accepted after it.
+				pendingHandles.push(
+					this.#serveBiStream(stream).catch((e) =>
+						console.error("Error serving bidirectional stream:", e)
+					),
+				);
 			}
 		} catch (error) {
 			if (error instanceof Error && error.message === "timed out") {
@@ -1308,8 +1326,6 @@ export class Session {
 	async #listenUniStreams(): Promise<void> {
 		const pendingHandles: Promise<void>[] = [];
 		try {
-			let num: number;
-			let err: Error | undefined;
 			while (true) {
 				const [stream, acceptErr] = await this.#webtransport.acceptUniStream();
 				if (acceptErr) {
@@ -1318,25 +1334,13 @@ export class Session {
 					}
 					break;
 				}
-
-				// Read the first byte to determine the stream type
-				[num, , err] = await readVarint(stream);
-				if (err) {
-					console.error("Failed to read from unidirectional stream:", err);
-					continue;
-				}
-
-				switch (num) {
-					case UniStreamTypes.GroupStreamType:
-						pendingHandles.push(this.#handleGroupStream(stream));
-						break;
-					case UniStreamTypes.SetupStreamType:
-						pendingHandles.push(this.#handleSetupStream(stream));
-						break;
-					default:
-						stream.cancel(streamNotSupported).catch(() => {});
-						break;
-				}
+				// Each stream reads its own type, so one that is slow to send it
+				// does not hold up the streams accepted after it.
+				pendingHandles.push(
+					this.#serveUniStream(stream).catch((e) =>
+						console.error("Error serving unidirectional stream:", e)
+					),
+				);
 			}
 		} catch (error) {
 			if (error instanceof Error && error.message === "timed out") {

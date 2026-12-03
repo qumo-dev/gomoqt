@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **One bad unidirectional stream no longer stops media (`moq-web`).** If a unidirectional stream ended before its stream type could be read, the session stopped accepting unidirectional streams, so no group streams arrived after it. That stream is now skipped and the next one is accepted, as `moqt` already does.
+- **One bad incoming stream no longer stops the others (`moq-web`).** If a unidirectional stream ended before its stream type could be read, the session stopped accepting unidirectional streams, so no group streams arrived after it. That stream is now skipped. Each incoming stream, unidirectional or bidirectional, now also reads its type on its own, as in `moqt`. A stream that stays open without sending its type used to hold up every stream accepted after it; it no longer does.
 - **`Queue.dequeue` returns falsy items (`moq-web`, internal).** It skipped `0`, `""` and `false`. Nothing in the package queued such values, so no behavior changed.
 
 ## [v0.30.1] - 2026-12-03
