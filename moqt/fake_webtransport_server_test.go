@@ -8,21 +8,14 @@ var _ WebTransportServer = (*fakeWebTransportServer)(nil)
 type fakeWebTransportServer struct {
 	mu sync.Mutex
 
-	// Error overrides; the zero value means the call succeeds.
-	serveQUICConnErr error
-	closeErr         error
-
 	// serveNotify receives each served connection. Sends are non-blocking.
 	serveNotify chan<- StreamConn
 
-	served     []StreamConn
 	closeCalls int
 }
 
 func (m *fakeWebTransportServer) ServeQUICConn(conn StreamConn) error {
 	m.mu.Lock()
-	m.served = append(m.served, conn)
-	err := m.serveQUICConnErr
 	notify := m.serveNotify
 	m.mu.Unlock()
 
@@ -32,16 +25,7 @@ func (m *fakeWebTransportServer) ServeQUICConn(conn StreamConn) error {
 		default:
 		}
 	}
-	return err
-}
-
-// Served returns the connections passed to ServeQUICConn, in order.
-func (m *fakeWebTransportServer) Served() []StreamConn {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]StreamConn, len(m.served))
-	copy(out, m.served)
-	return out
+	return nil
 }
 
 // CloseCalls returns how many times Close has been called. Server.Close
@@ -56,5 +40,5 @@ func (m *fakeWebTransportServer) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closeCalls++
-	return m.closeErr
+	return nil
 }

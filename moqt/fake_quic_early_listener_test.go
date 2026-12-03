@@ -30,9 +30,6 @@ type connResult struct {
 type fakeEarlyListener struct {
 	accepts []connResult
 
-	// addrValue overrides the reported listen address.
-	addrValue net.Addr
-
 	mu        sync.Mutex
 	acceptIdx int
 	closed    bool
@@ -78,11 +75,6 @@ func (m *fakeEarlyListener) Accept(ctx context.Context) (StreamConn, error) {
 }
 
 func (m *fakeEarlyListener) Addr() net.Addr {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.addrValue != nil {
-		return m.addrValue
-	}
 	return &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080}
 }
 

@@ -38,11 +38,6 @@ type fakeQUICSendStream struct {
 	closeErr            error
 	setWriteDeadlineErr error
 
-	// Notification channels, for tests that must observe a call as it happens.
-	// Each send is non-blocking, so an unbuffered channel with no reader is safe.
-	writeNotify       chan<- struct{}
-	cancelWriteNotify chan<- transport.StreamErrorCode
-
 	writeQueue       resultQueue
 	written          []byte
 	cancelWriteCodes []transport.StreamErrorCode
@@ -82,15 +77,8 @@ func (m *fakeQUICSendStream) Write(p []byte) (int, error) {
 		// discard-backed benchmark grow an unbounded capture buffer.
 		m.written = append(m.written, p...)
 	}
-	notify := m.writeNotify
 	m.mu.Unlock()
 
-	if notify != nil {
-		select {
-		case notify <- struct{}{}:
-		default:
-		}
-	}
 	if err != nil {
 		return 0, err
 	}
@@ -113,29 +101,15 @@ func (m *fakeQUICSendStream) CancelWrite(code transport.StreamErrorCode) {
 	m.mu.Lock()
 	m.cancelWriteCodes = append(m.cancelWriteCodes, code)
 	if m.closed || m.cancelWriteErr != nil {
-		notify := m.cancelWriteNotify
 		m.mu.Unlock()
-		if notify != nil {
-			select {
-			case notify <- code:
-			default:
-			}
-		}
 		return
 	}
 	m.cancelWriteErr = &transport.StreamError{ErrorCode: code}
 	m.ensureContext()
 	cancel := m.cancelCause
-	notify := m.cancelWriteNotify
 	m.mu.Unlock()
 
 	cancel(m.cancelWriteErr)
-	if notify != nil {
-		select {
-		case notify <- code:
-		default:
-		}
-	}
 }
 
 // CancelWriteCodes returns the codes passed to CancelWrite, in order.

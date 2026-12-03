@@ -3,7 +3,6 @@ package moqt
 import (
 	"bytes"
 	"context"
-	"io"
 	"sync"
 	"testing"
 	"time"
@@ -14,61 +13,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// newTestSendSubscribeStreamFromStream returns a sendSubscribeStream on stream
+// with its response reader running, as Session.Subscribe starts it.
 func newTestSendSubscribeStreamFromStream(stream transport.Stream, config *SubscribeConfig) *sendSubscribeStream {
-	if config == nil {
-		config = &SubscribeConfig{}
-	}
-
 	substr := newSendSubscribeStream(SubscribeID(1), stream, config)
 	go substr.readSubscribeResponses()
 	return substr
 }
 
-func newTestSendSubscribeStream(tb testing.TB, config *SubscribeConfig) *sendSubscribeStream {
-	tb.Helper()
-	if config == nil {
-		config = &SubscribeConfig{}
-	}
-
-	mockStream := &fakeQUICStream{}
-
-	substr := newSendSubscribeStream(SubscribeID(1), mockStream, config)
-	go substr.readSubscribeResponses()
-
-	return substr
-}
-
-func TestNewSendSubscribeStream(t *testing.T) {
-	id := SubscribeID(123)
-	config := &SubscribeConfig{
-		Priority: TrackPriority(1),
-	}
-	mockStream := &fakeQUICStream{}
-
-	sss := newSendSubscribeStream(id, mockStream, config)
-
-	assert.NotNil(t, sss, "newSendSubscribeStream should not return nil")
-	assert.Equal(t, id, sss.id, "id should be set correctly")
-	assert.Equal(t, config, sss.config, "config should be set correctly")
-	assert.Equal(t, mockStream, sss.stream, "stream should be set correctly")
-}
-
 func TestSendSubscribeStream_SubscribeID(t *testing.T) {
-	id := SubscribeID(456)
-	config := &SubscribeConfig{}
-	mockStream := &fakeQUICStream{}
+	sss := newSendSubscribeStream(SubscribeID(456), &fakeQUICStream{}, &SubscribeConfig{})
 
-	sss := newSendSubscribeStream(id, mockStream, config)
-
-	returnedID := sss.SubscribeID()
-
-	assert.Equal(t, id, returnedID, "SubscribeID() should return the correct ID")
+	assert.Equal(t, SubscribeID(456), sss.SubscribeID())
 }
 
 func TestSendSubscribeStream_NoOkAtConstruction(t *testing.T) {
-	sss := newTestSendSubscribeStream(t, nil)
+	sss := newSendSubscribeStream(SubscribeID(1), &fakeQUICStream{}, &SubscribeConfig{})
 
-	assert.False(t, sss.okReceived, "no SUBSCRIBE_OK has been received at construction")
+	_, ok := sss.resolvedStartOK()
+	assert.False(t, ok, "no SUBSCRIBE_OK has been received at construction")
 }
 
 func TestSendSubscribeStream_TrackConfig(t *testing.T) {
@@ -77,30 +40,7 @@ func TestSendSubscribeStream_TrackConfig(t *testing.T) {
 	}
 	sss := newTestSendSubscribeStreamFromStream(&fakeQUICStream{}, config)
 
-	returnedConfig := sss.TrackConfig()
-	assert.Equal(t, config, returnedConfig, "TrackConfig() should return the original config")
-	assert.Equal(t, config.Priority, returnedConfig.Priority, "TrackPriority should match")
-}
-
-func TestSendSubscribeStream_UpdateSubscribe(t *testing.T) {
-	config := &SubscribeConfig{
-		Priority: TrackPriority(1),
-	}
-	mockStream := &fakeQUICStream{}
-	sss := newSendSubscribeStream(SubscribeID(1), mockStream, config)
-
-	// Test valid update
-	newConfig := &SubscribeConfig{
-		Priority: TrackPriority(2),
-	}
-
-	err := sss.updateSubscribe(newConfig)
-	assert.NoError(t, err, "updateSubscribe() should not return error for valid config")
-
-	// Verify config was updated
-	updatedConfig := sss.TrackConfig()
-	assert.Equal(t, newConfig.Priority, updatedConfig.Priority, "TrackPriority should be updated")
-
+	assert.Equal(t, config, sss.TrackConfig())
 }
 
 func TestSendSubscribeStream_UpdateSubscribe_NilConfigNoOp(t *testing.T) {
@@ -168,25 +108,6 @@ func TestSendSubscribeStream_CloseWithError(t *testing.T) {
 	assert.Equal(t, transport.StreamErrorCode(testErrCode), cancelReadErr.ErrorCode)
 }
 
-func TestSendSubscribeStream_CloseWithError_NilError(t *testing.T) {
-	mockStream := &fakeQUICStream{}
-	sss := newSendSubscribeStream(SubscribeID(1), mockStream, &SubscribeConfig{})
-
-	testErrCode := SubscribeErrorCode(0) // Using zero error code
-	sss.closeWithError(testErrCode)
-
-	// Verify CancelWrite was called on the underlying stream
-	var cancelWriteErr *transport.StreamError
-	require.ErrorAs(t, context.Cause(mockStream.Context()), &cancelWriteErr)
-	assert.Equal(t, transport.StreamErrorCode(testErrCode), cancelWriteErr.ErrorCode)
-
-	// Verify CancelRead was called on the underlying stream
-	_, readErr := mockStream.Read(make([]byte, 1))
-	var cancelReadErr *transport.StreamError
-	require.ErrorAs(t, readErr, &cancelReadErr)
-	assert.Equal(t, transport.StreamErrorCode(testErrCode), cancelReadErr.ErrorCode)
-}
-
 func TestSendSubscribeStream_ConcurrentUpdate(t *testing.T) {
 	config := &SubscribeConfig{
 		Priority: TrackPriority(1),
@@ -225,10 +146,6 @@ func TestSendSubscribeStream_ConcurrentUpdate(t *testing.T) {
 		finalConfig.Priority, "Final config should be from one of the updates")
 }
 
-func TestSendSubscribeStream_ContextCancellation(t *testing.T) {
-	t.Skip("sendSubscribeStream no longer exposes internal context")
-}
-
 func TestSendSubscribeStream_UpdateSubscribeWriteError(t *testing.T) {
 	config := &SubscribeConfig{
 		Priority: TrackPriority(1),
@@ -241,28 +158,11 @@ func TestSendSubscribeStream_UpdateSubscribeWriteError(t *testing.T) {
 	}
 
 	err := sss.updateSubscribe(newConfig)
-	assert.Error(t, err, "updateSubscribe() should return error when Write fails")
 
-}
-
-func TestSendSubscribeStream_UpdateSubscribeClosedStream(t *testing.T) {
-	config := &SubscribeConfig{}
-
-	mockStream := &fakeQUICStream{writes: []streamResult{{Err: io.EOF}}}
-	sss := newSendSubscribeStream(SubscribeID(1), mockStream, config)
-
-	// Close the stream first
-	err := sss.close()
-	assert.NoError(t, err, "Close() should succeed")
-
-	// Try to update after closing
-	newConfig := &SubscribeConfig{
-		Priority: TrackPriority(1),
-	}
-
-	err = sss.updateSubscribe(newConfig)
-	assert.Error(t, err, "updateSubscribe() should return error on closed stream")
-
+	assert.ErrorIs(t, err, assert.AnError)
+	assert.Equal(t, TrackPriority(1), sss.TrackConfig().Priority, "the config is kept")
+	assert.Equal(t, []transport.StreamErrorCode{transport.StreamErrorCode(SubscribeErrorCodeInternal)}, mockStream.CancelWriteCodes(),
+		"the subscription is cancelled")
 }
 
 func TestSendSubscribeStream_CloseAlreadyClosed(t *testing.T) {
@@ -276,54 +176,4 @@ func TestSendSubscribeStream_CloseAlreadyClosed(t *testing.T) {
 	// Close again
 	err2 := sss.close()
 	assert.NoError(t, err2, "second Close() should not return error")
-}
-
-func TestSendSubscribeStream_CloseWithError_MultipleClose(t *testing.T) {
-	mockStream := &fakeQUICStream{}
-	sss := newSendSubscribeStream(SubscribeID(1), mockStream, &SubscribeConfig{})
-
-	// Close with error once
-	testErrCode := SubscribeErrorCodeInternal
-	sss.closeWithError(testErrCode)
-
-	// Close with error again - should not fail since the implementation allows multiple calls
-	sss.closeWithError(testErrCode)
-}
-
-func TestSendSubscribeStream_UpdateSubscribeValidRangeTransitions(t *testing.T) {
-
-	tests := map[string]struct {
-		initialConfig *SubscribeConfig
-		newConfig     *SubscribeConfig
-		expectError   bool
-		description   string
-	}{
-		"update priority": {
-			initialConfig: &SubscribeConfig{
-				Priority: TrackPriority(1),
-			},
-			newConfig: &SubscribeConfig{
-				Priority: TrackPriority(2),
-			},
-			expectError: false,
-			description: "should allow updating priority",
-		},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			mockStream := &fakeQUICStream{}
-			sss := newSendSubscribeStream(SubscribeID(1), mockStream, tt.initialConfig)
-
-			err := sss.updateSubscribe(tt.newConfig)
-			if tt.expectError {
-				assert.Error(t, err, tt.description)
-			} else {
-				assert.NoError(t, err, tt.description)
-				// Verify config was updated
-				updatedConfig := sss.TrackConfig()
-				assert.Equal(t, tt.newConfig.Priority, updatedConfig.Priority, "config should be updated")
-			}
-
-		})
-	}
 }

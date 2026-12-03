@@ -7,12 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestInfoZeroValue(t *testing.T) {
-	var info PublishInfo
-
-	assert.Equal(t, PublishInfo{}, info)
-}
-
 func TestPublishInfo_String(t *testing.T) {
 	info := PublishInfo{
 		Priority:  5,

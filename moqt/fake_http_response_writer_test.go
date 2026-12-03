@@ -12,9 +12,6 @@ var _ http.ResponseWriter = (*fakeHTTPResponseWriter)(nil)
 type fakeHTTPResponseWriter struct {
 	mu sync.Mutex
 
-	// writeErr is returned by Write; the zero value means the write succeeds.
-	writeErr error
-
 	header     http.Header
 	written    []byte
 	statusCode int
@@ -32,9 +29,6 @@ func (m *fakeHTTPResponseWriter) Header() http.Header {
 func (m *fakeHTTPResponseWriter) Write(data []byte) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.writeErr != nil {
-		return 0, m.writeErr
-	}
 	m.written = append(m.written, data...)
 	return len(data), nil
 }
