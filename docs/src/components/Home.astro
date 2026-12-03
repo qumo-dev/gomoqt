@@ -71,6 +71,9 @@ const features = [
       <div class="actions">
         <a class="button primary" href="/install/overview/">Get Started</a>
         <a class="button secondary" href="/introduction/">Read the docs</a>
+        <a class="button secondary github" href="https://github.com/qumo-dev/gomoqt">
+          <Icon name="github" size="1.1rem" />GitHub
+        </a>
       </div>
     </div>
     <div class="sample"><Code code={serverExample} lang="go" title="main.go" /></div>
@@ -180,6 +183,11 @@ const features = [
   .secondary {
     border: 1px solid var(--sl-color-gray-5);
     color: var(--sl-color-white);
+  }
+  .github {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
   }
   .secondary:hover {
     border-color: var(--sl-color-gray-3);
