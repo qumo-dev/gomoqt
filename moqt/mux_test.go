@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,14 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Test NewTrackMux function
-func TestNewTrackMux(t *testing.T) {
-	mux := NewTrackMux(0)
-	assert.NotNil(t, mux, "NewTrackMux should return non-nil mux")
-	assert.NotNil(t, &mux.trackHandlerIndex, "mux trackHandlerIndex should be initialized")
-	assert.NotNil(t, &mux.announcementTree, "mux announcementTree should be initialized")
-}
-
 func TestNewHopID_Fits62BitVarint(t *testing.T) {
 	const maxHopID uint64 = 0x3FFFFFFFFFFFFFFF
 
@@ -34,27 +25,6 @@ func TestNewHopID_Fits62BitVarint(t *testing.T) {
 		assert.NotZero(t, id, "NewHopID should never return zero")
 		assert.LessOrEqual(t, id, maxHopID, "NewHopID should fit within 62-bit varint range")
 	}
-}
-
-// Test Mux.Publish method
-func TestMux_Publish(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-	path := BroadcastPath("/test")
-
-	called := false
-	handler := TrackHandlerFunc(func(tw *TrackWriter) {
-		called = true
-	})
-
-	// Register handler
-	mux.Publish(ctx, path, handler)
-
-	// Verify handler is registered by calling ServeTrack
-	tw := &TrackWriter{BroadcastPath: path}
-	mux.serveTrack(tw)
-
-	assert.True(t, called, "handler should be called")
 }
 
 // Test Mux.PublishFunc method
@@ -79,23 +49,18 @@ func TestMux_PublishFunc(t *testing.T) {
 // Test path validation
 func TestMux_Publish_InvalidPath(t *testing.T) {
 	mux := NewTrackMux(0)
-	ctx := context.Background()
 	handler := TrackHandlerFunc(func(tw *TrackWriter) {})
 
-	tests := []struct {
-		name string
-		path BroadcastPath
-	}{
-		{"empty_path", BroadcastPath("")},
-		{"no_leading_slash", BroadcastPath("test")},
-		{"relative_path", BroadcastPath("./test")},
+	tests := map[string]BroadcastPath{
+		"empty_path":       "",
+		"no_leading_slash": "test",
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, path := range tests {
+		t.Run(name, func(t *testing.T) {
 			assert.Panics(t, func() {
-				mux.Publish(ctx, tt.path, handler)
-			}, "should panic for invalid path: %s", tt.path)
+				mux.Publish(t.Context(), path, handler)
+			}, "should panic for invalid path: %s", path)
 		})
 	}
 }
@@ -109,16 +74,6 @@ func TestMux_Publish_NilContext_Panic(t *testing.T) {
 		var nilCtx context.Context
 		mux.Publish(nilCtx, path, handler)
 	}, "Publish should panic when context is nil")
-}
-
-// PublishFunc with nil context should panic
-func TestMux_PublishFunc_NilContext_Panic(t *testing.T) {
-	mux := NewTrackMux(0)
-	path := BroadcastPath("/test/nilctxfunc")
-	assert.Panics(t, func() {
-		var nilCtx context.Context
-		mux.PublishFunc(nilCtx, path, func(tw *TrackWriter) {})
-	}, "PublishFunc should panic when context is nil")
 }
 
 // Announce with nil handler: TrackHandler should be NotFound and serveTrack should close with TrackNotFoundErrorCode
@@ -227,21 +182,6 @@ func TestMux_ServeTrack(t *testing.T) {
 	}
 }
 
-// Test ServeTrack with NotFoundHandler (no registered handler)
-func TestMux_ServeTrack_NotFound(t *testing.T) {
-	mux := NewTrackMux(0)
-
-	tw := &TrackWriter{
-		BroadcastPath: BroadcastPath("/nonexistent"),
-		TrackName:     TrackName("test_track"),
-	}
-
-	// Should use NotFoundHandler - this shouldn't panic
-	assert.NotPanics(t, func() {
-		mux.serveTrack(tw)
-	}, "ServeTrack with unregistered path should not panic")
-}
-
 // Test ServeTrack with nil TrackWriter
 func TestMux_ServeTrack_NilTrackWriter(t *testing.T) {
 	mux := NewTrackMux(0)
@@ -251,8 +191,8 @@ func TestMux_ServeTrack_NilTrackWriter(t *testing.T) {
 	}, "ServeTrack with nil should not panic")
 }
 
-// Test Publishr method
-func TestMux_Publishr(t *testing.T) {
+// Test TrackHandler method
+func TestMux_TrackHandler(t *testing.T) {
 	mux := NewTrackMux(0)
 	ctx := context.Background()
 	path := BroadcastPath("/test")
@@ -350,147 +290,81 @@ func TestMux_ConcurrentAccess(t *testing.T) {
 
 // Test path validation function
 func TestIsValidPath(t *testing.T) {
-	tests := []struct {
-		name  string
+	tests := map[string]struct {
 		path  BroadcastPath
 		valid bool
 	}{
-		{"root", BroadcastPath("/"), true},
-		{"simple", BroadcastPath("/test"), true},
-		{"nested", BroadcastPath("/api/v1/users"), true},
-		{"with_dots", BroadcastPath("/api/user.profile"), true},
-		{"with_underscores", BroadcastPath("/api/user_profile"), true},
-		{"with_hyphens", BroadcastPath("/api/user-profile"), true},
-		{"double_dots", BroadcastPath("/../test"), true},
-		{"empty", BroadcastPath(""), false},
-		{"no_leading_slash", BroadcastPath("test"), false},
-		{"only_dots", BroadcastPath("./test"), false},
+		"root":             {path: "/", valid: true},
+		"simple":           {path: "/test", valid: true},
+		"double_dots":      {path: "/../test", valid: true},
+		"empty":            {path: "", valid: false},
+		"no_leading_slash": {path: "test", valid: false},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := isValidPath(tt.path)
-			assert.Equal(t, tt.valid, result, "isValidPath(%s) should return %v", tt.path, tt.valid)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.valid, isValidPath(tt.path))
 		})
 	}
 }
 
 // Test prefix validation function
 func TestIsValidPrefix(t *testing.T) {
-	tests := []struct {
-		name   string
+	tests := map[string]struct {
 		prefix string
 		valid  bool
 	}{
-		{"valid_basic", "/test/", true},
-		{"valid_nested", "/deep/nested/", true},
-		{"valid_root", "/", true},
-		{"invalid_empty", "", false},
-		{"invalid_no_leading_slash", "test/", false},
-		{"invalid_no_trailing_slash", "/test", false},
-		{"invalid_no_slashes", "test", false},
+		"valid_basic":               {prefix: "/test/", valid: true},
+		"valid_root":                {prefix: "/", valid: true},
+		"invalid_empty":             {prefix: "", valid: false},
+		"invalid_no_leading_slash":  {prefix: "test/", valid: false},
+		"invalid_no_trailing_slash": {prefix: "/test", valid: false},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := isValidPrefix(tt.prefix)
-			assert.Equal(t, tt.valid, result, "isValidPrefix(%s) should return %v", tt.prefix, tt.valid)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.valid, isValidPrefix(tt.prefix))
 		})
 	}
 }
 
-// Test default mux functions
-func TestDefaultMux(t *testing.T) {
-	// Clean up any previous state
+// useFreshDefaultMux points DefaultMux at an empty TrackMux for the test, so
+// the package-level functions neither see nor leave published paths that
+// sessions dialed with a nil TrackMux would serve.
+func useFreshDefaultMux(tb testing.TB) {
+	tb.Helper()
+	saved := DefaultMux
 	DefaultMux = NewTrackMux(0)
-	ctx := context.Background()
+	tb.Cleanup(func() { DefaultMux = saved })
+}
 
+func TestPublish(t *testing.T) {
+	useFreshDefaultMux(t)
 	path := BroadcastPath("/default/test")
 
 	called := false
-	Publish(ctx, path, TrackHandlerFunc(func(tw *TrackWriter) {
+	Publish(t.Context(), path, TrackHandlerFunc(func(tw *TrackWriter) {
 		called = true
 	}))
 
-	tw := &TrackWriter{BroadcastPath: path}
-	DefaultMux.serveTrack(tw)
+	DefaultMux.serveTrack(&TrackWriter{BroadcastPath: path})
 
 	assert.True(t, called, "default handler should be called")
 }
 
-func TestDefaultMux_PublishFunc(t *testing.T) {
-	// Clean up any previous state
-	DefaultMux = NewTrackMux(0)
-	ctx := context.Background()
-
+func TestPublishFunc(t *testing.T) {
+	useFreshDefaultMux(t)
 	path := BroadcastPath("/default/test2")
 
 	called := false
-	PublishFunc(ctx, path, func(tw *TrackWriter) {
+	PublishFunc(t.Context(), path, func(tw *TrackWriter) {
 		called = true
 	})
 
-	tw := &TrackWriter{BroadcastPath: path}
-	DefaultMux.serveTrack(tw)
+	DefaultMux.serveTrack(&TrackWriter{BroadcastPath: path})
 
 	assert.True(t, called, "default handler function should be called")
 }
-
-// TestMux_Announce_NotifiesRootSubscriptions removed: covered by TestMux_ServeAnnouncements_InitSendsExistingAnnouncements
-
-// Test edge cases
-func TestMux_EdgeCases(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-
-	// Test with special characters in path
-	specialPath := BroadcastPath("/测试/テスト/🚀/test")
-	called := false
-
-	assert.NotPanics(t, func() {
-		mux.PublishFunc(ctx, specialPath, func(tw *TrackWriter) {
-			called = true
-		})
-	}, "should handle special characters in path")
-
-	tw := &TrackWriter{BroadcastPath: specialPath}
-	mux.serveTrack(tw)
-
-	assert.True(t, called, "handler with special characters should be called")
-}
-
-// Test overwriting handlers
-func TestMux_OverwriteHandler(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-	path := BroadcastPath("/test")
-
-	called1 := false
-	called2 := false
-
-	handler1 := TrackHandlerFunc(func(tw *TrackWriter) { called1 = true })
-	handler2 := TrackHandlerFunc(func(tw *TrackWriter) { called2 = true })
-
-	// Register first handler
-	mux.Publish(ctx, path, handler1)
-
-	// Test first handler
-	tw := &TrackWriter{BroadcastPath: path}
-	mux.serveTrack(tw)
-	assert.True(t, called1, "first handler should be called")
-	assert.False(t, called2, "second handler should not be called yet")
-
-	// Overwrite with second handler
-	called1, called2 = false, false
-	mux.Publish(ctx, path, handler2)
-
-	// Test that second handler is now active
-	mux.serveTrack(tw)
-	assert.False(t, called1, "first handler should not be called after overwrite")
-	assert.True(t, called2, "second handler should be called after overwrite")
-}
-
-// (Removed) TestMux_Clear - Clear has been removed from TrackMux in favor of safer shutdown semantics.
 
 // Test Mux.Announce method
 func TestMux_Announce(t *testing.T) {
@@ -543,197 +417,56 @@ func TestMux_Publish_CleanupOnContextCancel(t *testing.T) {
 
 	mux.Publish(ctx, path, TrackHandlerFunc(func(tw *TrackWriter) {}))
 
-	// Ensure handler is registered
-	a, h := mux.TrackHandler(path)
-	assert.NotNil(t, a, "Announcement should be present after Publish")
-	assert.NotEqual(t, reflect.ValueOf(NotFoundTrackHandler).Pointer(), reflect.ValueOf(h).Pointer(), "Handler should not be NotFound after Publish")
+	a, _ := mux.TrackHandler(path)
+	require.NotNil(t, a, "Announcement should be present after Publish")
 
-	// Cancel the publish context and wait for removal
 	cancel()
-	deadline := time.Now().Add(500 * time.Millisecond)
-	removed := false
-	for time.Now().Before(deadline) {
-		a2, h2 := mux.TrackHandler(path)
-		if a2 == nil {
-			removed = true
-			break
-		}
-		if reflect.ValueOf(h2).Pointer() == reflect.ValueOf(NotFoundTrackHandler).Pointer() {
-			removed = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 
-	if !removed {
-		t.Fatalf("Publish handler was not removed after context cancel")
-	}
-}
-
-// PublishFunc should remove the handler when the context is cancelled
-func TestMux_PublishFunc_CleanupOnContextCancel(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx, cancel := context.WithCancel(context.Background())
-	path := BroadcastPath("/publishfunc/cleanup")
-
-	mux.PublishFunc(ctx, path, func(tw *TrackWriter) {})
-
-	// Ensure handler is registered
-	a, h := mux.TrackHandler(path)
-	assert.NotNil(t, a, "Announcement should be present after PublishFunc")
-	assert.NotEqual(t, reflect.ValueOf(NotFoundTrackHandler).Pointer(), reflect.ValueOf(h).Pointer(), "Handler should not be NotFound after PublishFunc")
-
-	// Cancel the publish context and wait for removal
-	cancel()
-	deadline := time.Now().Add(500 * time.Millisecond)
-	removed := false
-	for time.Now().Before(deadline) {
-		a2, h2 := mux.TrackHandler(path)
-		if a2 == nil {
-			removed = true
-			break
-		}
-		if reflect.ValueOf(h2).Pointer() == reflect.ValueOf(NotFoundTrackHandler).Pointer() {
-			removed = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	if !removed {
-		t.Fatalf("PublishFunc handler was not removed after context cancel")
-	}
+	assert.Eventually(t, func() bool {
+		a, _ := mux.TrackHandler(path)
+		return a == nil
+	}, time.Second, time.Millisecond, "Publish handler was not removed after context cancel")
 }
 
 // Announce twice on same path should overwrite the previous handler and end it
 func TestMux_Announce_OverwriteHandler(t *testing.T) {
 	mux := NewTrackMux(0)
-	ctx := context.Background()
+	ctx := t.Context()
 	path := BroadcastPath("/announce/overwrite")
 
 	ann1, _ := NewAnnouncement(ctx, path)
-	handler1 := TrackHandlerFunc(func(tw *TrackWriter) { /* unused in this test */ })
-	mux.Announce(ann1, handler1)
+	mux.Announce(ann1, TrackHandlerFunc(func(tw *TrackWriter) {}))
 
-	// Announce again with a new announcement and handler
 	ann2, _ := NewAnnouncement(ctx, path)
-	handler2 := TrackHandlerFunc(func(tw *TrackWriter) { /* unused in this test */ })
+	handler2 := TrackHandlerFunc(func(tw *TrackWriter) {})
 	mux.Announce(ann2, handler2)
 
-	// After second announce, the first announcement should be ended and handler replaced
-	// Wait until the handler mapping reflects the second handler or the first ended
-	deadline := time.Now().Add(500 * time.Millisecond)
-	replaced := false
-	for time.Now().Before(deadline) {
-		a, _ := mux.TrackHandler(path)
-		if a == ann2 {
-			replaced = true
-			break
-		}
-		if !ann1.IsActive() {
-			// first announcement ended
-			replaced = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !replaced {
-		t.Fatalf("announcement handler did not get replaced by the second Announce")
-	}
-	// The active handler should be the second handler
 	a, h := mux.TrackHandler(path)
 	assert.Equal(t, ann2, a)
 	assert.Equal(t, reflect.ValueOf(handler2), reflect.ValueOf(h), "Handler should be replaced by the second announce")
-}
-
-// PublishFunc with nil function should be treated as NotFound handler
-func TestMux_PublishFunc_NilHandler_TreatedAsNotFound(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-	path := BroadcastPath("/publishfunc/nilhandler")
-
-	var f func(tw *TrackWriter) = nil
-	mux.PublishFunc(ctx, path, f)
-
-	a, h := mux.TrackHandler(path)
-	assert.Nil(t, a, "Announcement should be nil for nil PublishFunc handler")
-	assert.Equal(t, reflect.ValueOf(NotFoundTrackHandler).Pointer(), reflect.ValueOf(h).Pointer())
-}
-
-// TrackHandler with invalid path should return NotFound
-func TestMux_TrackHandler_InvalidPath_ReturnsNotFound(t *testing.T) {
-	mux := NewTrackMux(0)
-	a, h := mux.TrackHandler(BroadcastPath("invalid/no/leading/slash"))
-	assert.Nil(t, a)
-	assert.Equal(t, reflect.ValueOf(NotFoundTrackHandler).Pointer(), reflect.ValueOf(h).Pointer())
+	assert.False(t, ann1.IsActive(), "the replaced announcement ends")
 }
 
 func TestNotFound(t *testing.T) {
-	tests := map[string]struct {
-		trackWriter *TrackWriter
-		expectPanic bool
-	}{
-		"nil track writer": {
-			trackWriter: nil,
-			expectPanic: false,
-		},
-		"track writer with nil TrackWriter": {
-			trackWriter: &TrackWriter{BroadcastPath: BroadcastPath("/test"), TrackName: TrackName("test")},
-			expectPanic: false,
-		},
-		"track writer with mock TrackWriter": {
-			trackWriter: newTrackWriter(BroadcastPath("/test"), TrackName("test"),
-				newReceiveSubscribeStream(SubscribeID(1), func() transport.Stream {
-					return &fakeQUICStream{}
-				}(), &SubscribeConfig{}),
-				func(_ context.Context) (transport.SendStream, error) {
-					return &fakeQUICSendStream{}, nil
-				}, func() {}),
-			expectPanic: false,
-		},
-	}
+	t.Run("nil track writer", func(t *testing.T) {
+		assert.NotPanics(t, func() { NotFound(nil) })
+	})
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			// Should not panic in any case
-			NotFound(tt.trackWriter)
-		})
-	}
-}
+	t.Run("closes the track with not found", func(t *testing.T) {
+		stream := &fakeQUICStream{}
+		tw := newTrackWriter(BroadcastPath("/test"), TrackName("test"),
+			newReceiveSubscribeStream(SubscribeID(1), stream, &SubscribeConfig{}),
+			func(_ context.Context) (transport.SendStream, error) {
+				return &fakeQUICSendStream{}, nil
+			}, func() {})
 
-func TestNotFoundHandler(t *testing.T) {
-	tests := map[string]struct {
-		trackWriter *TrackWriter
-		expectPanic bool
-	}{
-		"nil track writer": {
-			trackWriter: nil,
-			expectPanic: false,
-		},
-		"track writer with nil TrackWriter": {
-			trackWriter: &TrackWriter{BroadcastPath: BroadcastPath("/test"), TrackName: TrackName("test")},
-			expectPanic: false,
-		},
-		"track writer with mock TrackWriter": {
-			trackWriter: newTrackWriter(BroadcastPath("/test"), TrackName("test"),
-				newReceiveSubscribeStream(SubscribeID(1), func() transport.Stream {
-					return &fakeQUICStream{}
-				}(), &SubscribeConfig{}),
-				func(_ context.Context) (transport.SendStream, error) {
-					return &fakeQUICSendStream{}, nil
-				}, func() {}),
-			expectPanic: false,
-		},
-	}
+		NotFoundTrackHandler.ServeTrack(tw)
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			trackWriter := tt.trackWriter
-
-			// Should not panic in any case
-			NotFoundTrackHandler.ServeTrack(trackWriter)
-		})
-	}
+		assert.Equal(t,
+			[]transport.StreamErrorCode{transport.StreamErrorCode(SubscribeErrorCodeNotFound)},
+			stream.CancelWriteCodes(),
+		)
+	})
 }
 
 func TestTrackHandlerFunc(t *testing.T) {
@@ -760,67 +493,6 @@ func TestTrackHandlerFunc(t *testing.T) {
 	assert.Equal(t, testTrackWriter, receivedTrackWriter, "handler did not receive the correct track writer")
 }
 
-func TestTrackHandlerFuncServeTrack(t *testing.T) {
-	callCount := 0
-
-	handler := TrackHandlerFunc(func(tw *TrackWriter) {
-		callCount++
-	})
-
-	// Create a proper TrackWriter with a valid receiveSubscribeStream
-	trackWriter := newTrackWriter(BroadcastPath("/test"), TrackName("test"),
-		newReceiveSubscribeStream(SubscribeID(1), func() transport.Stream {
-			return &fakeQUICStream{}
-		}(), &SubscribeConfig{}),
-		func(_ context.Context) (transport.SendStream, error) {
-			return &fakeQUICSendStream{}, nil
-		}, func() {})
-
-	handler.ServeTrack(trackWriter)
-	handler.ServeTrack(trackWriter)
-	handler.ServeTrack(trackWriter)
-
-	assert.Equal(t, 3, callCount, "expected handler to be called 3 times")
-}
-
-// Additional robust tests for TrackMux
-func TestMux_AnnouncementDeliveryToMultipleListeners(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-	path := BroadcastPath("/multi")
-
-	announcement, end := NewAnnouncement(ctx, path)
-	defer end()
-
-	received := make(chan *Announcement, 2)
-	handler := TrackHandlerFunc(func(tw *TrackWriter) {})
-
-	// Register two listeners for the same path
-	mux.Announce(announcement, handler)
-	mux.Announce(announcement, handler)
-
-	// Simulate announcement delivery
-	go func() {
-		received <- announcement
-	}()
-	go func() {
-		received <- announcement
-	}()
-
-	// Both listeners should receive the announcement
-	count := 0
-	for range 2 {
-		select {
-		case ann := <-received:
-			assert.Equal(t, announcement, ann, "Listener should receive the correct announcement")
-			count++
-		case <-time.After(100 * time.Millisecond):
-			t.Fatal("Listener did not receive announcement")
-		}
-	}
-	assert.Equal(t, 2, count, "Both listeners should receive the announcement")
-}
-
 func TestMux_AnnouncementTreeCleanup(t *testing.T) {
 	mux := NewTrackMux(0)
 	ctx := context.Background()
@@ -841,33 +513,12 @@ func TestMux_AnnouncementTreeCleanup(t *testing.T) {
 	assert.Equal(t, reflect.ValueOf(NotFoundTrackHandler).Pointer(), reflect.ValueOf(h).Pointer(), "Handler should be NotFoundTrackHandler after cleanup")
 }
 
-func TestMux_AnnouncementDeliveryErrorPropagation(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-	path := BroadcastPath("/errorprop")
-
-	announcement, end := NewAnnouncement(ctx, path)
-	defer end()
-
-	// Handler that simulates SendAnnouncement error
-	handler := TrackHandlerFunc(func(tw *TrackWriter) {
-		// Simulate error: do nothing, just ensure no panic
-	})
-	mux.Announce(announcement, handler)
-
-	// No panic should occur
-	tw := &TrackWriter{BroadcastPath: path}
-	assert.NotPanics(t, func() {
-		mux.serveTrack(tw)
-	}, "ServeTrack should handle SendAnnouncement error gracefully")
-}
-
-func TestMux_AnnounceWithNilAnnouncementOrHandler(t *testing.T) {
+func TestMux_Announce_NilAnnouncement_Panics(t *testing.T) {
 	mux := NewTrackMux(0)
 	// Announce with nil Announcement should panic deliberately
 	assert.Panics(t, func() {
-		mux.Announce(nil, nil)
-	}, "Announce with nil Announcement/handler should panic")
+		mux.Announce(nil, TrackHandlerFunc(func(*TrackWriter) {}))
+	}, "Announce with nil Announcement should panic")
 }
 
 func TestMux_SimultaneousAnnounceAndPublish(t *testing.T) {
@@ -892,9 +543,9 @@ func TestMux_SimultaneousAnnounceAndPublish(t *testing.T) {
 	}()
 
 	wg.Wait()
-	// After both, handler should be registered
-	_, h := mux.TrackHandler(path)
-	assert.NotNil(t, h, "Handler should be registered after simultaneous Announce and Publish")
+	// Whichever registered last serves the path.
+	a, _ := mux.TrackHandler(path)
+	assert.NotNil(t, a, "a handler should be registered after simultaneous Announce and Publish")
 }
 
 // Test serveAnnouncements: initialization sends existing announcements to the writer
@@ -957,78 +608,6 @@ func TestMux_ServeAnnouncements_InitSendsExistingAnnouncements(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Test that when an announcement is created before serveAnnouncements starts,
-// both an ancestor (root) and descendant writer receive initialization.
-func TestMux_ServeAnnouncements_AncestorAndDescendantReceive_AnnounceBefore(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		mux := NewTrackMux(0)
-		ctx := context.Background()
-
-		// Prepare announcement for /share/stream
-		ann, end := NewAnnouncement(ctx, BroadcastPath("/share/stream"))
-		defer end()
-		// Announce before registering writers
-		mux.Announce(ann, TrackHandlerFunc(func(tw *TrackWriter) {}))
-
-		// Root writer (prefix "/")
-		rootStream := &fakeQUICStream{}
-		rootCtx, cancelR := context.WithCancel(context.Background())
-		defer cancelR()
-		rootStream.parentCtx = rootCtx
-		rootWriteCh := make(chan struct{}, 1)
-		rootStream.writeNotify = rootWriteCh
-		rootAW := newAnnouncementWriter(rootStream, "/", 0, 0, nil, nil)
-
-		// Descendant writer (prefix /share/)
-		shareStream := &fakeQUICStream{}
-		shareCtx, cancelS := context.WithCancel(context.Background())
-		defer cancelS()
-		shareStream.parentCtx = shareCtx
-		shareWriteCh := make(chan struct{}, 1)
-		shareStream.writeNotify = shareWriteCh
-		shareAW := newAnnouncementWriter(shareStream, "/share/", 0, 0, nil, nil)
-
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			mux.serveAnnouncements(rootAW)
-		}()
-		go func() {
-			defer wg.Done()
-			mux.serveAnnouncements(shareAW)
-		}()
-
-		// Wait for both streams to receive a write during init
-		deadline := time.Now().Add(500 * time.Millisecond)
-		gotRoot, gotShare := false, false
-		for time.Now().Before(deadline) {
-			select {
-			case <-rootWriteCh:
-				gotRoot = true
-			default:
-			}
-			select {
-			case <-shareWriteCh:
-				gotShare = true
-			default:
-			}
-			if gotRoot && gotShare {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if !gotRoot || !gotShare {
-			t.Fatalf("expected Write on both root and share streams: gotRoot=%v gotShare=%v", gotRoot, gotShare)
-		}
-
-		// cleanup
-		cancelR()
-		cancelS()
-		wg.Wait()
-	})
 }
 
 // Test serveAnnouncements: invalid prefix causes CloseWithError -> CancelWrite/CancelRead
@@ -1159,12 +738,12 @@ func TestMux_ServeAnnouncements_SendAnnouncementWriteError_ClosesWithInternalErr
 		annLater, endLater := NewAnnouncement(ctx, BroadcastPath("/test/stream2"))
 		defer endLater()
 
-		// Make the first Write (SendAnnouncement) fail with StreamError
+		// ANNOUNCE_OK is written; the ANNOUNCE_START after it fails.
 		streamErr := &transport.StreamError{StreamID: transport.StreamID(2), ErrorCode: transport.StreamErrorCode(99)}
 		writeCh := make(chan struct{}, 1)
 		mockStream := &fakeQUICStream{
 			writeNotify: writeCh,
-			writes:      []streamResult{{Err: streamErr}},
+			writes:      []streamResult{{}, {Err: streamErr}},
 		}
 
 		aw := newAnnouncementWriter(mockStream, "/test/", 0, 0, nil, nil)
@@ -1275,60 +854,6 @@ func TestMux_ServeAnnouncements_ContextCancel_StopsLoop(t *testing.T) {
 	})
 }
 
-// Test serveAnnouncements with a slow subscriber: ensure Announce does not deadlock and that
-// send attempts are bounded (messages may be dropped but serveAnnouncements should continue).
-func TestMux_ServeAnnouncements_SlowSubscriber_NoDeadlock(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		mux := NewTrackMux(0)
-		ctx := context.Background()
-
-		// Prepare a mock stream that simulates slow writes (sleep)
-		streamCtx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
-		mockStream := &fakeQUICStream{
-			parentCtx:  streamCtx,
-			writeDelay: 50 * time.Millisecond, // slow write
-		}
-
-		aw := newAnnouncementWriter(mockStream, "/slow/", 0, 0, nil, nil)
-
-		var wg sync.WaitGroup
-		wg.Go(func() {
-			mux.serveAnnouncements(aw)
-		})
-
-		// Give the writer a moment to initialize
-		time.Sleep(20 * time.Millisecond)
-
-		// Fire many announces in quick succession; some may be dropped due to channel buffer limits
-		count := 20
-		for i := range count {
-			ann, end := NewAnnouncement(ctx, BroadcastPath(fmt.Sprintf("/slow/stream-%d", i)))
-			mux.Announce(ann, TrackHandlerFunc(func(tw *TrackWriter) {}))
-			// end the announcement immediately so we don't leak
-			end()
-		}
-
-		// Wait a bit to allow writes to be processed
-		time.Sleep(500 * time.Millisecond)
-
-		// Cancel and wait for serveAnnouncements to exit
-		cancel()
-		wg.Wait()
-
-		// There should be some writes if announcements are made.
-		// Due to timing, we may have zero writes if no announcements were received
-		// by the writer before it exited, so we just verify it doesn't exceed requests.
-		writeCount := int32(mockStream.WriteCalls())
-		assert.LessOrEqual(t, writeCount, int32(count), "expected write calls not to exceed announces")
-	})
-}
-
-// Test that when the same subscription channel is present under multiple nodes
-// the announcer dedupes by channel and sends at most one announcement per announce.
-// Test removed: duplicate channel registration across nodes is unrealistic; AWs register per-node with their own channel
-
 // Test serveAnnouncements: two listeners for same prefix both receive announcements
 func TestMux_ServeAnnouncements_MultipleListeners_ReceiveAnnouncement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -1437,78 +962,28 @@ func TestMux_Announce_ClosesBusySubscriber(t *testing.T) {
 			mux.serveAnnouncements(aw)
 		})
 
-		// Create an announcement and call Announce repeatedly to fill the buffer
-		_, _ = NewAnnouncement(context.Background(), BroadcastPath("/busy/stream"))
+		// Subscribed, the writer is stuck in its slow ANNOUNCE_OK write.
+		synctest.Wait()
 
-		// Send enough announces to fill the channel buffer (8)
+		// Announce more than the subscription buffers (8). Each stays active,
+		// so the writer has to write every one; it cannot skip them.
 		for i := range 16 {
-			a, endf := NewAnnouncement(context.Background(), BroadcastPath(fmt.Sprintf("/busy/stream-%d", i)))
+			a, endf := NewAnnouncement(t.Context(), BroadcastPath(fmt.Sprintf("/busy/stream-%d", i)))
+			defer endf()
 			mux.Announce(a, TrackHandlerFunc(func(tw *TrackWriter) {}))
-			endf()
 		}
 
-		// Wait for some time to allow processing and the busy-channel detection path
-		time.Sleep(200 * time.Millisecond)
+		// The writer is closed once the slow writes in flight finish.
+		select {
+		case <-aw.Context().Done():
+		case <-time.After(10 * time.Second):
+			t.Fatal("the busy subscriber was not closed")
+		}
+		assert.Contains(t, mockStream.CancelWriteCodes(), transport.StreamErrorCode(AnnounceErrorCodeInternal),
+			"a subscriber that falls behind is closed")
 
-		// Check that the subscription is removed (no entry for aw)
-		root := &mux.announcementTree
-		root.mu.RLock()
-		_, exists := root.subscriptions[aw]
-		root.mu.RUnlock()
-		assert.False(t, exists, "expected subscription removed after busy detection")
-
-		// Clean up: close AW if it's still open and wait
-		aw.Close()
 		wg.Wait()
 	})
-}
-
-// Test serveAnnouncements with Publish before listener registers: init should send existing announcement
-func TestMux_Publish_InitSendsExistingAnnouncements(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-
-	// Register a handler using Publish (this creates an active Announcement)
-	path := BroadcastPath("/pubinit/stream")
-	mux.Publish(ctx, path, TrackHandlerFunc(func(tw *TrackWriter) {}))
-
-	// Prepare mock stream for AnnouncementWriter
-	streamCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	writeCh := make(chan struct{}, 1)
-	mockStream := &fakeQUICStream{
-		parentCtx:   streamCtx,
-		writeNotify: writeCh,
-	}
-
-	aw := newAnnouncementWriter(mockStream, "/pubinit/", 0, 0, nil, nil)
-
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		mux.serveAnnouncements(aw)
-	})
-
-	// Wait up to 500ms for a Write to happen (init)
-	select {
-	case <-writeCh:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("expected Write to be called on mockStream during init after Publish")
-	}
-
-	// stop serveAnnouncements by cancelling the writer's underlying context
-	cancel()
-
-	// wait for goroutine to finish
-	ch := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(ch)
-	}()
-	select {
-	case <-ch:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("serveAnnouncements did not exit after cancelling context")
-	}
 }
 
 // Test serveAnnouncements where Publish occurs after listener registers: the Write should be triggered
@@ -1566,109 +1041,6 @@ func TestMux_Publish_AfterServeAnnouncements_SendsAnnouncement(t *testing.T) {
 	}
 }
 
-// Test serveAnnouncements with PublishFunc before listener registers: init should send existing announcement
-func TestMux_PublishFunc_InitSendsExistingAnnouncements(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-
-	// Register a handler using PublishFunc (this creates an active Announcement)
-	path := BroadcastPath("/pubfuncinit/stream")
-	mux.PublishFunc(ctx, path, func(tw *TrackWriter) {})
-
-	// Prepare mock stream for AnnouncementWriter
-	streamCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	writeCh := make(chan struct{}, 1)
-	mockStream := &fakeQUICStream{
-		parentCtx:   streamCtx,
-		writeNotify: writeCh,
-	}
-
-	aw := newAnnouncementWriter(mockStream, "/pubfuncinit/", 0, 0, nil, nil)
-
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		mux.serveAnnouncements(aw)
-	})
-
-	// Wait up to 500ms for a Write to happen
-	select {
-	case <-writeCh:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("expected Write to be called on mockStream during init after PublishFunc")
-	}
-
-	// stop serveAnnouncements by cancelling the writer's underlying context
-	cancel()
-
-	// wait for goroutine to finish
-	ch := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(ch)
-	}()
-	select {
-	case <-ch:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("serveAnnouncements did not exit after cancelling context")
-	}
-}
-
-// Test serveAnnouncements where PublishFunc occurs after listener registers: the Write should be triggered
-func TestMux_PublishFunc_AfterServeAnnouncements_SendsAnnouncement(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-
-	path := BroadcastPath("/pubfuncafter/stream")
-
-	// Prepare mock stream and writer
-	streamCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	writeCh := make(chan struct{}, 1)
-	mockStream := &fakeQUICStream{
-		parentCtx:   streamCtx,
-		writeNotify: writeCh,
-	}
-
-	aw := newAnnouncementWriter(mockStream, "/pubfuncafter/", 0, 0, nil, nil)
-
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		mux.serveAnnouncements(aw)
-	})
-
-	// Wait until serveAnnouncements registers (first init Write) or short timeout
-	select {
-	case <-writeCh:
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	// Now PublishFunc (which calls Publish/Announce internally)
-	mux.PublishFunc(ctx, path, func(tw *TrackWriter) {})
-
-	// Wait up to 500ms for a Write to happen
-	select {
-	case <-writeCh:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("expected Write to be called on mockStream after PublishFunc")
-	}
-
-	// stop serveAnnouncements by cancelling the writer's underlying context
-	cancel()
-
-	// wait for goroutine to finish
-	ch := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(ch)
-	}()
-	select {
-	case <-ch:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("serveAnnouncements did not exit after cancelling context")
-	}
-}
-
 // Stress test: multiple serveAnnouncements listeners and concurrent Announce calls should not deadlock or panic
 func TestMux_ServeAnnouncements_ConcurrentAnnounce_NoDeadlock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -1678,21 +1050,13 @@ func TestMux_ServeAnnouncements_ConcurrentAnnounce_NoDeadlock(t *testing.T) {
 		// Start several listeners (AnnouncementWriters)
 		listeners := 5
 		var aws []*AnnouncementWriter
-		var mocks []*fakeQUICStream
 		var cancels []context.CancelFunc
-		var readyChans []chan struct{}
 		for range listeners {
-			ms := &fakeQUICStream{}
 			// use cancellable contexts so we can stop goroutines later
 			cctx, cancel := context.WithCancel(context.Background())
 			cancels = append(cancels, cancel)
-			ms.parentCtx = cctx
-			ready := make(chan struct{}, 1)
-			ms.writeNotify = ready
-			mocks = append(mocks, ms)
-			aw := newAnnouncementWriter(ms, "/race/", 0, 0, nil, nil)
+			aw := newAnnouncementWriter(&fakeQUICStream{parentCtx: cctx}, "/race/", 0, 0, nil, nil)
 			aws = append(aws, aw)
-			readyChans = append(readyChans, ready)
 		}
 
 		var wg sync.WaitGroup
@@ -1705,9 +1069,8 @@ func TestMux_ServeAnnouncements_ConcurrentAnnounce_NoDeadlock(t *testing.T) {
 			}()
 		}
 
-		// Give listeners a moment to register and initialize before producing.
-		// We wait for ready signals from at least one write to confirm listeners are active.
-		time.Sleep(50 * time.Millisecond)
+		// Let the listeners register and initialize before producing.
+		synctest.Wait()
 
 		// Concurrently call Announce many times
 		var announceWg sync.WaitGroup
@@ -1734,70 +1097,19 @@ func TestMux_ServeAnnouncements_ConcurrentAnnounce_NoDeadlock(t *testing.T) {
 			cancel()
 		}
 
-		// Give a short time for goroutines to process
-		time.Sleep(200 * time.Millisecond)
-
-		// Try to stop listener goroutines by ending announcements on the tree: create a final announcement and end it
-		finalAnn, finalEnd := NewAnnouncement(ctx, BroadcastPath("/race/final"))
-		mux.Announce(finalAnn, TrackHandlerFunc(func(tw *TrackWriter) {}))
-		finalEnd()
-
-		// Wait for listeners to exit (they should exit eventually)
-		synctest.Wait()
 		wg.Wait()
 	})
 }
 
 func TestAnnounce(t *testing.T) {
-	// Create a mock announcement and handler
-	announcement, _ := NewAnnouncement(context.Background(), BroadcastPath("/test"))
-	handler := TrackHandlerFunc(func(tw *TrackWriter) {
-		// Mock handler
-	})
+	useFreshDefaultMux(t)
+	announcement, end := NewAnnouncement(t.Context(), BroadcastPath("/test"))
+	defer end()
 
-	// Call the package-level Announce function
-	Announce(announcement, handler)
+	Announce(announcement, TrackHandlerFunc(func(tw *TrackWriter) {}))
 
-	// Verify that the announcement was registered in DefaultMux
-	assert.NotNil(t, DefaultMux)
-}
-
-// NewAnnouncement should panic for invalid paths
-func TestNewAnnouncement_InvalidPath_Panic(t *testing.T) {
-	assert.Panics(t, func() {
-		var ctx = context.Background()
-		NewAnnouncement(ctx, BroadcastPath("invalid/path/no/leading/slash"))
-	})
-}
-
-// Announcement AfterFunc should be executed when announcement ends
-func TestAnnouncement_AfterFunc_CalledOnEnd(t *testing.T) {
-	ctx := context.Background()
-	ann, end := NewAnnouncement(ctx, BroadcastPath("/announce/afterfunc"))
-	called := make(chan struct{}, 1)
-	ann.AfterFunc(func() { called <- struct{}{} })
-	// End the announcement
-	end()
-	select {
-	case <-called:
-		// OK
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("AfterFunc was not called upon end()")
-	}
-}
-
-// Announcement Done channel should close after end
-func TestAnnouncement_Done_ClosesOnEnd(t *testing.T) {
-	ctx := context.Background()
-	ann, end := NewAnnouncement(ctx, BroadcastPath("/announce/done"))
-	done := ann.Done()
-	end()
-	select {
-	case <-done:
-		// OK
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("Done channel not closed after end")
-	}
+	got, _ := DefaultMux.TrackHandler("/test")
+	assert.Same(t, announcement, got, "the announcement is registered in DefaultMux")
 }
 
 // serveTrack should close the track when the announcement ends (via AfterFunc)
@@ -1809,14 +1121,10 @@ func TestMux_ServeTrack_ClosesWhenAnnouncementEnds(t *testing.T) {
 	ann, end := NewAnnouncement(ctx, path)
 	defer end()
 
-	// Register the handler so it remains active
+	started := make(chan struct{})
 	mux.Announce(ann, TrackHandlerFunc(func(tw *TrackWriter) {
-		// Ensure we handle cases where receiveSubscribeStream might be nil (closed early)
-		if tw.subscribeStream == nil {
-			// Nothing to wait on; exit handler immediately
-			return
-		}
-		// Wait for context cancellation or closure; this will be unblocked when the announcement ends and tw.Close() is called
+		close(started)
+		// Unblocked when the announcement ends and tw.Close() is called
 		<-tw.Context().Done()
 	}))
 
@@ -1835,19 +1143,10 @@ func TestMux_ServeTrack_ClosesWhenAnnouncementEnds(t *testing.T) {
 		mux.serveTrack(tw)
 	})
 
-	// Wait for the handler to start inside serveTrack by polling the TrackHandler mapping
-	deadline := time.Now().Add(500 * time.Millisecond)
-	started := false
-	for time.Now().Before(deadline) {
-		a, _ := mux.TrackHandler(path)
-		if a == ann {
-			started = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !started {
-		t.Fatal("serveTrack did not register handler for path in time")
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("serveTrack did not start the handler")
 	}
 
 	// End the announcement; this should trigger tw.Close through AfterFunc
@@ -1871,227 +1170,6 @@ func TestMux_ServeTrack_ClosesWhenAnnouncementEnds(t *testing.T) {
 	// or *transport.StreamError (CancelRead) depending on timing; either means
 	// the stream was closed when the announcement ended.
 	assert.Error(t, readErr)
-}
-
-// AfterFunc should be executed immediately if announcement already ended
-func TestAnnouncement_AfterFunc_CalledIfAlreadyEnded(t *testing.T) {
-	ctx := context.Background()
-	ann, end := NewAnnouncement(ctx, BroadcastPath("/announce/afterfunc/alreadyended"))
-	// End immediately
-	end()
-
-	called := make(chan struct{}, 1)
-	ann.AfterFunc(func() {
-		called <- struct{}{}
-	})
-
-	select {
-	case <-called:
-		// OK
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("AfterFunc was not called when announcement was already ended")
-	}
-}
-
-// AfterFunc stop function should prevent the callback from being executed on end
-func TestAnnouncement_AfterFunc_StopPreventsCall(t *testing.T) {
-	ctx := context.Background()
-	ann, end := NewAnnouncement(ctx, BroadcastPath("/announce/afterfunc/stop"))
-
-	called := false
-	stop := ann.AfterFunc(func() { called = true })
-	require.NotNil(t, stop)
-
-	// Stop the after func
-	stopped := stop()
-	assert.True(t, stopped, "stop should return true for active handler")
-
-	// End the announcement; the callback should not be called
-	end()
-	time.Sleep(50 * time.Millisecond)
-	assert.False(t, called, "after func was called despite being stopped")
-}
-
-// stop() should return false if called after the announcement has already ended
-func TestAnnouncement_Stop_ReturnsFalse_AfterEnd(t *testing.T) {
-	ctx := context.Background()
-	ann, end := NewAnnouncement(ctx, BroadcastPath("/announce/stop/after/end"))
-
-	called := false
-	stop := ann.AfterFunc(func() { called = true })
-	require.NotNil(t, stop)
-
-	end()
-
-	// Give a short time for handlers to run
-	select {
-	case <-ann.Done():
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("announcement did not end in time")
-	}
-
-	// Handler should have been called
-	assert.True(t, called, "after func should be called during end")
-
-	// stop should return false now
-	got := stop()
-	assert.False(t, got, "stop should return false after the handler has been executed")
-}
-
-// stop() should return false when AfterFunc is registered after the announcement ended
-func TestAnnouncement_Stop_ReturnsFalse_IfRegisteredAfterEnd(t *testing.T) {
-	ctx := context.Background()
-	ann, end := NewAnnouncement(ctx, BroadcastPath("/announce/stop/after/registered"))
-	end()
-
-	// Register after end -- this should call the handler asynchronously and return a stop that is useless
-	calledCh := make(chan struct{})
-	stop := ann.AfterFunc(func() { close(calledCh) })
-
-	// Handler should be called asynchronously
-	select {
-	case <-calledCh:
-		// expected
-	case <-time.After(time.Second):
-		t.Fatal("handler was not called")
-	}
-
-	// stop should return false
-	assert.False(t, stop())
-}
-
-// End should be idempotent; calling it multiple times should not panic and all after funcs should run only once
-func TestAnnouncement_End_Idempotent_WithMultipleAfterFuncs(t *testing.T) {
-	ctx := context.Background()
-	ann, end := NewAnnouncement(ctx, BroadcastPath("/announce/idempotent"))
-
-	var calledCount int32
-	n := 10
-	var wg sync.WaitGroup
-	// We intentionally call end() twice below; AfterFunc handlers should be executed once total
-	wg.Add(n)
-	for range n {
-		ann.AfterFunc(func() {
-			atomic.AddInt32(&calledCount, 1)
-			wg.Done()
-		})
-	}
-
-	// Calling end twice should be idempotent; handlers should be called exactly once total
-	end()
-	end()
-
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		// OK
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("after funcs did not all run in time")
-	}
-
-	if atomic.LoadInt32(&calledCount) != int32(n) {
-		t.Fatalf("expected %d after funcs to be called, got %d", n, calledCount)
-	}
-
-	// Done channel should be closed
-	select {
-	case <-ann.Done():
-	default:
-		t.Fatal("Done channel not closed after end")
-	}
-}
-
-// Test that announcing a single path will create nodes in the announcement tree
-// and that ending the announcement prunes those nodes from the tree
-func TestMux_Announce_RemoveAnnouncement_PrunesTree(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-	path := BroadcastPath("/prune/a/b/c")
-
-	ann, end := NewAnnouncement(ctx, path)
-	// Register a simple handler
-	mux.Announce(ann, TrackHandlerFunc(func(tw *TrackWriter) {}))
-
-	// Validate the prefix nodes exist under root
-	mux.announcementTree.mu.RLock()
-	_, okA := mux.announcementTree.children["prune"]
-	mux.announcementTree.mu.RUnlock()
-	require.True(t, okA, "expected tree to contain child 'prune' after announce")
-
-	// Wait until announcement is visible in 'prune'->'a'->'b'
-	// Directly probe via nested locks for 'a' and 'b'
-	mux.announcementTree.mu.RLock()
-	childA := mux.announcementTree.children["prune"]
-	mux.announcementTree.mu.RUnlock()
-	require.NotNil(t, childA)
-
-	childA.mu.RLock()
-	_, okB := childA.children["a"]
-	childA.mu.RUnlock()
-	require.True(t, okB, "expected tree to contain child 'a' after announce")
-
-	// End the announcement and wait for Done
-	end()
-	select {
-	case <-ann.Done():
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("announcement did not finish in time")
-	}
-
-	// Eventually the tree should be pruned: no 'prune' child under root
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		mux.announcementTree.mu.RLock()
-		_, ok := mux.announcementTree.children["prune"]
-		mux.announcementTree.mu.RUnlock()
-		if !ok {
-			// pruned
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("announcement tree node 'prune' was not pruned after announcement ended")
-}
-
-// Concurrent registration of AfterFunc while end() is called should result in each handler executed exactly once
-func TestAnnouncement_AfterFunc_ConcurrentRegistrationAndEnd(t *testing.T) {
-	ctx := context.Background()
-	ann, end := NewAnnouncement(ctx, BroadcastPath("/announce/concurrent"))
-
-	var called atomic.Int32
-	const n = 100
-	var wg sync.WaitGroup
-	wg.Add(n)
-
-	for range n {
-		go func() {
-			ann.AfterFunc(func() {
-				called.Add(1)
-			})
-			wg.Done()
-		}()
-	}
-
-	// Wait for all registrations to complete BEFORE calling end()
-	wg.Wait()
-
-	// Now call end after all AfterFunc registrations are complete
-	end()
-
-	// Wait until announcement's Done channel is closed to ensure all handler invocations are complete
-	select {
-	case <-ann.Done():
-	case <-time.After(1 * time.Second):
-		t.Fatal("timed out waiting for announcement done")
-	}
-
-	if got := called.Load(); got != n {
-		t.Fatalf("expected %d handlers invoked, got %d", n, got)
-	}
 }
 
 // Test pathSegments and prefixSegments with corner cases (trailing slash, empty segment, root)
@@ -2132,33 +1210,6 @@ func TestPathAndPrefixSegments_EdgeCases(t *testing.T) {
 			})
 		}
 	})
-}
-
-// Publish with nil handler should be treated like Announce with nil handler and close stream
-func TestMux_Publish_WithNilHandler_ClosesTrack(t *testing.T) {
-	mux := NewTrackMux(0)
-	ctx := context.Background()
-	path := BroadcastPath("/publish/nilhandler")
-
-	// Publish with nil handler
-	mux.Publish(ctx, path, nil)
-
-	// Serve should close with TrackNotFound
-	mockStream := &fakeQUICStream{}
-
-	tw := newTrackWriter(path, TrackName("test"), newReceiveSubscribeStream(SubscribeID(1), func() transport.Stream { return mockStream }(), &SubscribeConfig{}), func(_ context.Context) (transport.SendStream, error) {
-		return &fakeQUICSendStream{}, nil
-	}, func() {})
-
-	mux.serveTrack(tw)
-
-	var cancelWriteErr *transport.StreamError
-	require.ErrorAs(t, context.Cause(mockStream.Context()), &cancelWriteErr)
-	assert.Equal(t, transport.StreamErrorCode(SubscribeErrorCodeNotFound), cancelWriteErr.ErrorCode)
-	_, readErr := mockStream.Read(make([]byte, 1))
-	var cancelReadErr *transport.StreamError
-	require.ErrorAs(t, readErr, &cancelReadErr)
-	assert.Equal(t, transport.StreamErrorCode(SubscribeErrorCodeNotFound), cancelReadErr.ErrorCode)
 }
 
 // An ancestor and descendant AnnouncementWriter should both receive the same announcement

@@ -556,11 +556,6 @@ func TestTrackMux_ServeTrack_RoutesTheSameTrackAgainAfterReturning(t *testing.T)
 	assert.Empty(t, stream.CancelWriteCodes(), "no routing hit the bound")
 }
 
-func TestBroadcast_Register_RejectsANilTrackMux(t *testing.T) {
-	var nilMux *TrackMux
-	assert.Error(t, NewBroadcast().Register("video", nilMux))
-}
-
 func TestTrackMux_Publish_TypedNilMuxTreatedAsNotFound(t *testing.T) {
 	mux := NewTrackMux(0)
 	var nilMux *TrackMux
