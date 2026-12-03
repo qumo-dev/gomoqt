@@ -37,12 +37,7 @@ function newMockTrackWriter(trackName: string) {
 			closeCalls++;
 			closeResolve?.();
 		},
-	} as TrackWriter & {
-		closeWithErrorCalls: number[];
-		closeCalls: number;
-	};
-	trackWriter.closeWithErrorCalls = closeWithErrorCalls;
-	trackWriter.closeCalls = closeCalls;
+	} as TrackWriter;
 	return {
 		trackWriter,
 		get closeCalls() {

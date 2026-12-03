@@ -1,4 +1,4 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertThrows } from "@std/assert";
 import { isValidPrefix, validateTrackPrefix } from "./track_prefix.ts";
 
 Deno.test("TrackPrefix", async (t) => {
@@ -30,29 +30,8 @@ Deno.test("TrackPrefix", async (t) => {
 	await t.step(
 		"validateTrackPrefix - should throw an error for invalid prefixes",
 		() => {
-			try {
-				validateTrackPrefix("foo/");
-				assertEquals(true, false); // Should have thrown
-			} catch {
-				assertEquals(true, true);
-			}
-			try {
-				validateTrackPrefix("/foo");
-				assertEquals(true, false); // Should have thrown
-			} catch {
-				assertEquals(true, true);
-			}
-			try {
-				validateTrackPrefix("foo");
-				assertEquals(true, false); // Should have thrown
-			} catch {
-				assertEquals(true, true);
-			}
-			try {
-				validateTrackPrefix("");
-				assertEquals(true, false); // Should have thrown
-			} catch {
-				assertEquals(true, true);
+			for (const prefix of ["foo/", "/foo", "foo", ""]) {
+				assertThrows(() => validateTrackPrefix(prefix), Error, "Invalid track prefix");
 			}
 		},
 	);

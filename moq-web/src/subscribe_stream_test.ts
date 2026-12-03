@@ -14,10 +14,10 @@ Deno.test("SendSubscribeStream.update writes update to writable", async () => {
 	const [ctx] = withCancelCause(background());
 	const writtenData: Uint8Array[] = [];
 	const mockWritable = new MockSendStream({
-		write: spy(async (p: Uint8Array) => {
+		write: async (p: Uint8Array) => {
 			writtenData.push(new Uint8Array(p));
 			return [p.length, undefined] as [number, Error | undefined];
-		}),
+		},
 	});
 	const mockReadable = new MockReceiveStream({});
 	const s = new MockStream({
@@ -46,9 +46,9 @@ Deno.test("SendSubscribeStream closeWithError cancels stream", async () => {
 	const [ctx] = withCancelCause(background());
 	const cancelCalls: number[] = [];
 	const mockWritable = new MockSendStream({
-		cancel: spy(async (code: number) => {
+		cancel: async (code: number) => {
 			cancelCalls.push(code);
-		}),
+		},
 	});
 	const mockReadable = new MockReceiveStream({});
 	const s = new MockStream({
@@ -64,34 +64,7 @@ Deno.test("SendSubscribeStream closeWithError cancels stream", async () => {
 	const ok = new SubscribeOkMessage({});
 	const sss = new SendSubscribeStream(ctx, s, subscribe, ok);
 	await sss.closeWithError(1);
-	assertEquals(cancelCalls.length, 1);
-});
-
-Deno.test("ReceiveSubscribeStream writeOk sends SUBSCRIBE_OK and prevents double write", async () => {
-	const [ctx] = withCancelCause(background());
-	const writtenData: Uint8Array[] = [];
-	const mockWritable = new MockSendStream({
-		write: spy(async (p: Uint8Array) => {
-			writtenData.push(new Uint8Array(p));
-			return [p.length, undefined] as [number, Error | undefined];
-		}),
-	});
-	const mockReadable = new MockReceiveStream({});
-	const s = new MockStream({
-		writable: mockWritable,
-		readable: mockReadable,
-	});
-	const subscribe = new SubscribeMessage({
-		subscribeId: 42,
-		broadcastPath: "/test",
-		trackName: "t",
-		subscriberPriority: 0,
-	});
-	const rss = new ReceiveSubscribeStream(ctx, s, subscribe);
-	const err = await rss.writeOk(1);
-	assertEquals(err, undefined);
-	const err2 = await rss.writeOk(1);
-	assertEquals(err2, undefined);
+	assertEquals(cancelCalls, [1]);
 });
 
 Deno.test("ReceiveSubscribeStream writeOk returns error when context canceled", async () => {
@@ -117,7 +90,12 @@ Deno.test("ReceiveSubscribeStream writeOk returns error when context canceled", 
 
 Deno.test("ReceiveSubscribeStream close closes stream", async () => {
 	const [ctx] = withCancelCause(background());
-	const mockWritable = new MockSendStream({});
+	let closes = 0;
+	const mockWritable = new MockSendStream({
+		close: async () => {
+			closes++;
+		},
+	});
 	const mockReadable = new MockReceiveStream({});
 	const s = new MockStream({
 		writable: mockWritable,
@@ -130,12 +108,20 @@ Deno.test("ReceiveSubscribeStream close closes stream", async () => {
 		subscriberPriority: 0,
 	});
 	const rss = new ReceiveSubscribeStream(ctx, s, subscribe);
+
 	await rss.close();
+
+	assertEquals(closes, 1);
 });
 
 Deno.test("ReceiveSubscribeStream close does nothing if context canceled", async () => {
 	const [ctx, cancel] = withCancelCause(background());
-	const mockWritable = new MockSendStream({});
+	let closes = 0;
+	const mockWritable = new MockSendStream({
+		close: async () => {
+			closes++;
+		},
+	});
 	const mockReadable = new MockReceiveStream({});
 	const s = new MockStream({
 		writable: mockWritable,
@@ -150,12 +136,20 @@ Deno.test("ReceiveSubscribeStream close does nothing if context canceled", async
 	const rss = new ReceiveSubscribeStream(ctx, s, subscribe);
 	cancel(new Error("canceled"));
 	await new Promise((r) => setTimeout(r, 0));
+
 	await rss.close();
+
+	assertEquals(closes, 0);
 });
 
 Deno.test("ReceiveSubscribeStream closeWithError does nothing if context canceled", async () => {
 	const [ctx, cancel] = withCancelCause(background());
-	const mockWritable = new MockSendStream({});
+	const cancelCalls: number[] = [];
+	const mockWritable = new MockSendStream({
+		cancel: async (code: number) => {
+			cancelCalls.push(code);
+		},
+	});
 	const mockReadable = new MockReceiveStream({});
 	const s = new MockStream({
 		writable: mockWritable,
@@ -170,7 +164,10 @@ Deno.test("ReceiveSubscribeStream closeWithError does nothing if context cancele
 	const rss = new ReceiveSubscribeStream(ctx, s, subscribe);
 	cancel(new Error("canceled"));
 	await new Promise((r) => setTimeout(r, 0));
+
 	await rss.closeWithError(2);
+
+	assertEquals(cancelCalls, []);
 });
 
 Deno.test("ReceiveSubscribeStream readUpdate applies the next SUBSCRIBE_UPDATE", async () => {
@@ -184,10 +181,10 @@ Deno.test("ReceiveSubscribeStream readUpdate applies the next SUBSCRIBE_UPDATE",
 	// Encode an update message to bytes for the readable side.
 	const encoderWrittenData: Uint8Array[] = [];
 	const encoderStream = {
-		write: spy(async (p: Uint8Array) => {
+		write: async (p: Uint8Array) => {
 			encoderWrittenData.push(new Uint8Array(p));
 			return [p.length, undefined] as [number, Error | undefined];
-		}),
+		},
 	};
 	const update = new SubscribeUpdateMessage({
 		subscriberPriority: 5,
@@ -203,7 +200,7 @@ Deno.test("ReceiveSubscribeStream readUpdate applies the next SUBSCRIBE_UPDATE",
 	const mockWritable = new MockSendStream({});
 	let readOffset = 0;
 	const mockReadable = new MockReceiveStream({
-		read: spy(async (p: Uint8Array) => {
+		read: async (p: Uint8Array) => {
 			if (readOffset >= data.length) {
 				return [0, new EOFError()] as [number, Error | undefined];
 			}
@@ -211,7 +208,7 @@ Deno.test("ReceiveSubscribeStream readUpdate applies the next SUBSCRIBE_UPDATE",
 			p.set(data.subarray(readOffset, readOffset + n));
 			readOffset += n;
 			return [n, undefined] as [number, Error | undefined];
-		}),
+		},
 	});
 	const s2 = new MockStream({
 		writable: mockWritable,
@@ -238,9 +235,9 @@ Deno.test("ReceiveSubscribeStream readUpdate returns an error when the stream en
 		subscriberPriority: 0,
 	});
 	const mockReadable = new MockReceiveStream({
-		read: spy(async (_p: Uint8Array) => {
+		read: async (_p: Uint8Array) => {
 			return [0, new EOFError()] as [number, Error | undefined];
-		}),
+		},
 	});
 	const s = new MockStream({
 		writable: new MockSendStream({}),
@@ -281,15 +278,15 @@ Deno.test("ReceiveSubscribeStream closeWithError cancels both stream directions"
 	const [ctx] = withCancelCause(background());
 	const writableCancelCalls: number[] = [];
 	const mockWritable = new MockSendStream({
-		cancel: spy(async (code: number) => {
+		cancel: async (code: number) => {
 			writableCancelCalls.push(code);
-		}),
+		},
 	});
 	const readableCancelCalls: number[] = [];
 	const mockReadable = new MockReceiveStream({
-		cancel: spy(async (code: number) => {
+		cancel: async (code: number) => {
 			readableCancelCalls.push(code);
-		}),
+		},
 	});
 	const s = new MockStream({
 		writable: mockWritable,
@@ -303,18 +300,18 @@ Deno.test("ReceiveSubscribeStream closeWithError cancels both stream directions"
 	});
 	const rss = new ReceiveSubscribeStream(ctx, s, sub);
 	await rss.closeWithError(2);
-	assertEquals(writableCancelCalls.length >= 0, true);
-	assertEquals(readableCancelCalls.length >= 0, true);
+	assertEquals(writableCancelCalls, [2]);
+	assertEquals(readableCancelCalls, [2]);
 });
 
 Deno.test("ReceiveSubscribeStream writeOk sends SUBSCRIBE_OK on every call", async () => {
 	const [ctx] = withCancelCause(background());
 	const writtenData: Uint8Array[] = [];
 	const mockWritable = new MockSendStream({
-		write: spy(async (p: Uint8Array) => {
+		write: async (p: Uint8Array) => {
 			writtenData.push(new Uint8Array(p));
 			return [p.length, undefined] as [number, Error | undefined];
-		}),
+		},
 	});
 	const mockReadable = new MockReceiveStream({});
 	const s = new MockStream({
@@ -341,12 +338,12 @@ Deno.test("ReceiveSubscribeStream ensureOk is only executed once even with concu
 	const [ctx] = withCancelCause(background());
 	const writtenData: Uint8Array[] = [];
 	const mockWritable = new MockSendStream({
-		write: spy(async (p: Uint8Array) => {
+		write: async (p: Uint8Array) => {
 			// artificial delay to simulate race
 			await new Promise((r) => setTimeout(r, 10));
 			writtenData.push(new Uint8Array(p));
 			return [p.length, undefined] as [number, Error | undefined];
-		}),
+		},
 	});
 	const mockReadable = new MockReceiveStream({});
 	const s = new MockStream({

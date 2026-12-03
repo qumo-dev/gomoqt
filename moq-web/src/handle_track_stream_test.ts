@@ -2,6 +2,7 @@ import { assertEquals } from "@std/assert";
 import { Session } from "./session.ts";
 import { MockWebTransportSession } from "./session_test.ts";
 import { Broadcast } from "./broadcast.ts";
+import { TrackMux } from "./track_mux.ts";
 import { TrackInfoMessage, TrackMessage, writeVarint } from "./internal/message/mod.ts";
 import { BiStreamTypes } from "./stream_type.ts";
 import { Buffer } from "@okdaichi/golikejs/bytes";
@@ -15,7 +16,7 @@ async function trackRequestBytes(path: string, name: string): Promise<Uint8Array
 }
 
 Deno.test("Session handles incoming Track stream and replies with TRACK_INFO", async () => {
-	const mux = new (await import("./track_mux.ts")).TrackMux();
+	const mux = new TrackMux();
 	const b = new Broadcast();
 	const info = { priority: 4, maxAge: 300, timescale: 48000 };
 	await b.registerWithInfo("audio", info, { serveTrack: () => {} });
@@ -40,7 +41,7 @@ Deno.test("Session handles incoming Track stream and replies with TRACK_INFO", a
 });
 
 Deno.test("Session Track stream for unknown track resets the stream", async () => {
-	const mux = new (await import("./track_mux.ts")).TrackMux();
+	const mux = new TrackMux();
 	const data = await trackRequestBytes("/missing", "audio");
 	const mock = new MockWebTransportSession({
 		acceptStreamData: [{ type: BiStreamTypes.TrackStreamType, data }],

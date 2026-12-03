@@ -1,11 +1,17 @@
 import { assertEquals, assertInstanceOf } from "@std/assert";
-import { spy } from "@std/testing/mock";
 import { TrackWriter } from "./track_writer.ts";
 import { background, withCancelCause } from "@okdaichi/golikejs/context";
 import { SendStream } from "./internal/webtransport/mod.ts";
 import { MockReceiveStream, MockSendStream, MockStream } from "./mock_stream_test.ts";
 import { ReceiveSubscribeStream } from "./subscribe_stream.ts";
-import { SubscribeMessage, SubscribeUpdateMessage } from "./internal/message/mod.ts";
+import {
+	GroupMessage,
+	readVarint,
+	SubscribeMessage,
+	SubscribeUpdateMessage,
+} from "./internal/message/mod.ts";
+import { Buffer } from "@okdaichi/golikejs/bytes";
+import { UniStreamTypes } from "./stream_type.ts";
 import { EOFError } from "@okdaichi/golikejs/io";
 import { GroupErrorCode } from "./error.ts";
 
@@ -24,16 +30,22 @@ Deno.test("TrackWriter", async (t) => {
 			const rss = new ReceiveSubscribeStream(ctx, stream, subscribe);
 			const writtenData: Uint8Array[] = [];
 			const mockWritable = new MockSendStream({
-				write: spy(async (p: Uint8Array) => {
+				write: async (p: Uint8Array) => {
 					writtenData.push(new Uint8Array(p));
 					return [p.length, undefined] as [number, Error | undefined];
-				}),
+				},
 			});
 			const openUni = async () => [mockWritable, undefined] as [SendStream, undefined];
 			const tw = new TrackWriter("/test", "test", rss, openUni);
 			const [grp, err] = await tw.openGroup();
 			assertEquals(err, undefined);
-			assertEquals(grp !== undefined, true);
+			assertEquals(grp?.sequence, 1);
+			const header = Buffer.make(16);
+			for (const chunk of writtenData) await header.write(chunk);
+			assertEquals((await readVarint(header))[0], UniStreamTypes.GroupStreamType);
+			const msg = new GroupMessage();
+			assertEquals(await msg.decode(header), undefined);
+			assertEquals([msg.subscribeId, msg.sequence], [99, 1]);
 		},
 	);
 	await t.step(
@@ -57,10 +69,17 @@ Deno.test("TrackWriter", async (t) => {
 	);
 
 	await t.step(
-		"TrackWriter.closeWithError cancels all groups and closes subscribe stream with error",
+		"TrackWriter.closeWithError resets its groups and the subscribe stream",
 		async () => {
 			const [ctx] = withCancelCause(background());
-			const stream = new MockStream({});
+			const subscribeResets: number[] = [];
+			const stream = new MockStream({
+				writable: new MockSendStream({
+					cancel: async (code: number) => {
+						subscribeResets.push(code);
+					},
+				}),
+			});
 			const subscribe = new SubscribeMessage({
 				subscribeId: 21,
 				broadcastPath: "/t",
@@ -70,22 +89,19 @@ Deno.test("TrackWriter", async (t) => {
 			const rss = new ReceiveSubscribeStream(ctx, stream, subscribe);
 			const cancelCalls: number[] = [];
 			const mockWritable = new MockSendStream({
-				cancel: spy(async (code: number) => {
+				cancel: async (code: number) => {
 					cancelCalls.push(code);
-				}),
+				},
 			});
 			const openUni = async () => [mockWritable, undefined] as [SendStream, undefined];
 			const tw = new TrackWriter("/t", "test", rss, openUni);
-			// Open a group to add to internal groups
-			const [grp, err2] = await tw.openGroup();
-			assertEquals(err2, undefined);
-			assertEquals(grp !== undefined, true);
-			// Close with error and ensure group canceled
+			const [, openErr] = await tw.openGroup();
+			assertEquals(openErr, undefined);
+
 			await tw.closeWithError(1);
-			// Close with error and ensure group canceled
-			await tw.closeWithError(1);
-			// If no exception, success
-			assertEquals(true, true);
+
+			assertEquals(cancelCalls, [GroupErrorCode.InternalError]);
+			assertEquals(subscribeResets, [1]);
 		},
 	);
 	await t.step(
@@ -93,12 +109,12 @@ Deno.test("TrackWriter", async (t) => {
 		async () => {
 			const [ctx] = withCancelCause(background());
 			const mockWritable = new MockSendStream({
-				write: spy(async (_p: Uint8Array) => {
+				write: async (_p: Uint8Array) => {
 					return [0, new Error("writeOk failed")] as [
 						number,
 						Error | undefined,
 					];
-				}),
+				},
 			});
 			const stream = new MockStream({ writable: mockWritable });
 			const subscribe = new SubscribeMessage({
@@ -122,44 +138,6 @@ Deno.test("TrackWriter", async (t) => {
 					];
 				},
 			);
-
-			const [group, err] = await tw.openGroup();
-			assertEquals(group, undefined);
-			assertInstanceOf(err, Error);
-		},
-	);
-
-	await t.step(
-		"TrackWriter.openGroup returns error when writeVarint fails",
-		async () => {
-			const [ctx] = withCancelCause(background());
-			const stream = new MockStream({});
-			const subscribe = new SubscribeMessage({
-				subscribeId: 0,
-				broadcastPath: "/test/",
-				trackName: "name",
-				subscriberPriority: 0,
-			});
-			const rss = new ReceiveSubscribeStream(ctx, stream, subscribe);
-
-			let writeCall = 0;
-			const writable = new WritableStream<Uint8Array>({
-				write(_chunk) {
-					writeCall++;
-					if (writeCall === 1) {
-						return Promise.reject(new Error("first write failed"));
-					}
-					return Promise.resolve();
-				},
-			});
-
-			const openUni = async () =>
-				[new SendStream({ stream: writable }), undefined] as [
-					SendStream,
-					undefined,
-				];
-
-			const tw = new TrackWriter("/test/", "name", rss, openUni);
 
 			const [group, err] = await tw.openGroup();
 			assertEquals(group, undefined);
@@ -245,15 +223,14 @@ Deno.test("TrackWriter", async (t) => {
 
 			const cancelCalls: number[] = [];
 			const mockSend = new MockSendStream({
-				write: spy(async (_p: Uint8Array) =>
+				write: async (_p: Uint8Array) =>
 					[0, new Error("group header write failed")] as [
 						number,
 						Error | undefined,
-					]
-				),
-				cancel: spy(async (code: number) => {
+					],
+				cancel: async (code: number) => {
 					cancelCalls.push(code);
-				}),
+				},
 			});
 			const openUni = async (_options?: { signal?: AbortSignal }) =>
 				[mockSend, undefined] as [SendStream, undefined];
@@ -285,7 +262,7 @@ Deno.test("TrackWriter", async (t) => {
 			const cancelCalls: number[] = [];
 			let writeCall = 0;
 			const mockSend = new MockSendStream({
-				write: spy(async (p: Uint8Array) => {
+				write: async (p: Uint8Array) => {
 					writeCall++;
 					// Stream-type varint (first write) succeeds; subsequent
 					// writes (GroupMessage encode) fail.
@@ -296,10 +273,10 @@ Deno.test("TrackWriter", async (t) => {
 						];
 					}
 					return [p.length, undefined] as [number, Error | undefined];
-				}),
-				cancel: spy(async (code: number) => {
+				},
+				cancel: async (code: number) => {
 					cancelCalls.push(code);
-				}),
+				},
 			});
 			const openUni = async (_options?: { signal?: AbortSignal }) =>
 				[mockSend, undefined] as [SendStream, undefined];
@@ -364,7 +341,7 @@ Deno.test("TrackWriter", async (t) => {
 			}
 			let readOff = 0;
 			const readable = new MockReceiveStream({
-				read: spy(async (p: Uint8Array) => {
+				read: async (p: Uint8Array) => {
 					if (readOff >= data.length) {
 						return [0, new EOFError()] as [number, Error | undefined];
 					}
@@ -372,7 +349,7 @@ Deno.test("TrackWriter", async (t) => {
 					p.set(data.subarray(readOff, readOff + n));
 					readOff += n;
 					return [n, undefined] as [number, Error | undefined];
-				}),
+				},
 			});
 			const stream = new MockStream({ writable: new MockSendStream({}), readable });
 			const subscribe = new SubscribeMessage({
@@ -398,9 +375,9 @@ Deno.test("TrackWriter", async (t) => {
 		async () => {
 			const [ctx] = withCancelCause(background());
 			const readable = new MockReceiveStream({
-				read: spy(async (_p: Uint8Array) => {
+				read: async (_p: Uint8Array) => {
 					return [0, new EOFError()] as [number, Error | undefined];
-				}),
+				},
 			});
 			const stream = new MockStream({ writable: new MockSendStream({}), readable });
 			const subscribe = new SubscribeMessage({
