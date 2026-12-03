@@ -3,36 +3,17 @@ title: "Overview"
 description: "What gomoqt is made of: the Go packages, the TypeScript client, and where each is documented."
 ---
 
-import { TabItem, Tabs } from "@astrojs/starlight/components";
-
 `gomoqt` is a Media over QUIC (MoQ) implementation for Go servers and clients, with a
 TypeScript client for the browser that speaks the same protocol and API. Today it is based
 on [MoQ Lite](https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html) (draft-06).
 
-## Install
+## Go packages
 
-<Tabs syncKey="lang">
-<TabItem label="Go">
+All in the module `github.com/qumo-dev/gomoqt` (first time? see [Install for Go](/install/go/)):
 
 ```sh
 go get github.com/qumo-dev/gomoqt
 ```
-
-</TabItem>
-<TabItem label="TypeScript">
-
-```sh
-deno add jsr:@qumo/moq      # or: npx jsr add @qumo/moq
-```
-
-</TabItem>
-</Tabs>
-
-First time? The [Go](/install/go/) and [TypeScript](/install/ts/) install pages walk through it.
-
-## Go packages
-
-All in the module `github.com/qumo-dev/gomoqt`:
 
 | Package | What it is for | Guide | Reference |
 | :--- | :--- | :--- | :--- |
@@ -42,7 +23,11 @@ All in the module `github.com/qumo-dev/gomoqt`:
 
 ## TypeScript package
 
-One package on JSR, `@qumo/moq`, for the browser and Deno:
+One package on JSR, `@qumo/moq`, for the browser and Deno (first time? see [Install for the browser](/install/ts/)):
+
+```sh
+deno add jsr:@qumo/moq      # or: npx jsr add @qumo/moq
+```
 
 | Import | What it is for | Guide | Reference |
 | :--- | :--- | :--- | :--- |
