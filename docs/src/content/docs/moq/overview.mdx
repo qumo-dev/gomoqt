@@ -74,10 +74,9 @@ MoQ is designed as a general-purpose media protocol, addressing limitations foun
 
 There are two different MoQ specifications: **[MoQ Transport(moqt)](https://datatracker.ietf.org/doc/draft-ietf-moq-transport)** and **[MoQ Lite(moql)](https://datatracker.ietf.org/doc/draft-lcurley-moq-lite/)**.
 
-**MoQ Lite** is a lightweight MoQ protocol designed simple to build something easier that you can use now, even if it’s not a standard yet.
-`gomoqt` is an implementation of MoQ Lite.
-MoQ Transport is the standardizing MoQ protocol under the IETF. It is more complex than MoQ Lite.
-`gomoqt` does not yet support MoQ Transport.
+Both come from the IETF MoQ working group. **MoQ Transport** is the protocol the working group is standardizing. **MoQ Lite** is a smaller subset of the same model (broadcasts, tracks, groups and frames) designed to be usable now.
+
+`gomoqt` implements MoQ, currently based on MoQ Lite (draft-06). Support for MoQ Transport is planned.
 
 ## References
 - MoQ WG: https://datatracker.ietf.org/wg/moq/about/
