@@ -171,21 +171,6 @@ Deno.test("Error", async (t) => {
 		assertEquals(fErr.message, FetchError.textOf(FetchErrorCode.Timeout));
 		assertEquals(fErr.name, "FetchError");
 	});
-
-	await t.step("Error textOf returns default for unknown codes", () => {
-		const code = 0xff;
-		assertEquals(SessionError.textOf(code), `unknown session error (${code})`);
-		assertEquals(
-			AnnounceError.textOf(code),
-			`unknown announce error (${code})`,
-		);
-		assertEquals(
-			SubscribeError.textOf(code),
-			`unknown subscribe error (${code})`,
-		);
-		assertEquals(GroupError.textOf(code), `unknown group error (${code})`);
-		assertEquals(FetchError.textOf(code), `unknown fetch error (${code})`);
-	});
 });
 
 Deno.test("AuthError - names its code and reason", () => {

@@ -1,4 +1,4 @@
-import { assertEquals, assertExists } from "@std/assert";
+import { assertEquals, assertExists, assertStrictEquals } from "@std/assert";
 import { TrackReader } from "./track_reader.ts";
 import { Queue } from "./internal/queue.ts";
 import { background, withCancelCause } from "@okdaichi/golikejs/context";
@@ -8,7 +8,7 @@ import { GroupMessage, SubscribeMessage, SubscribeOkMessage } from "./internal/m
 
 Deno.test("TrackReader", async (t) => {
 	await t.step(
-		"TrackReader.acceptGroup returns a group or error on empty dequeue",
+		"TrackReader.acceptGroup returns an error when its signal settles",
 		async () => {
 			const [ctx] = withCancelCause(background());
 			const stream = new MockStream({});
@@ -20,7 +20,6 @@ Deno.test("TrackReader", async (t) => {
 			});
 			const ok = new SubscribeOkMessage({});
 			const sss = new SendSubscribeStream(ctx, stream, subscribe, ok);
-			// Use empty queue which causes acceptGroup to return error due to resolved signal
 			const queue = new Queue<[any, any]>();
 			const onClose = () => {};
 			const tr = new TrackReader("/test", "name", sss, queue, onClose);
@@ -112,30 +111,6 @@ Deno.test("TrackReader", async (t) => {
 	);
 
 	await t.step(
-		"TrackReader.acceptGroup returns when its signal settles while it waits",
-		async () => {
-			const [ctx] = withCancelCause(background());
-			const subscribe = new SubscribeMessage({
-				subscribeId: 46,
-				broadcastPath: "/test",
-				trackName: "name",
-			});
-			const sss = new SendSubscribeStream(
-				ctx,
-				new MockStream({}),
-				subscribe,
-				new SubscribeOkMessage({}),
-			);
-			const tr = new TrackReader("/test", "name", sss, new Queue<[any, any]>(), () => {});
-
-			const [grp, err] = await tr.acceptGroup(new Promise((r) => setTimeout(r, 5)));
-
-			assertEquals(grp, undefined);
-			assertExists(err);
-		},
-	);
-
-	await t.step(
 		"TrackReader.acceptGroup returns GroupReader when group is available",
 		async () => {
 			const [ctx] = withCancelCause(background());
@@ -220,8 +195,7 @@ Deno.test("TrackReader", async (t) => {
 		const queue = new Queue<[any, any]>();
 		const tr = new TrackReader("/test", "name", sss, queue, () => {});
 
-		assertExists(tr.context);
-		assertEquals(tr.context.err(), undefined);
+		assertStrictEquals(tr.context, sss.context);
 	});
 
 	await t.step("TrackReader.close calls onCloseFunc", async () => {
@@ -263,9 +237,9 @@ Deno.test("TrackReader", async (t) => {
 	});
 
 	await t.step(
-		"TrackReader.drops yields drops and exits on context cancel",
+		"TrackReader.drops yields a pending drop",
 		async () => {
-			const [ctx, cancel] = withCancelCause(background());
+			const [ctx] = withCancelCause(background());
 			const stream = new MockStream({});
 			const subscribe = new SubscribeMessage({
 				subscribeId: 100,
@@ -284,12 +258,8 @@ Deno.test("TrackReader", async (t) => {
 			const collected: Array<{ startGroup: number; endGroup: number; errorCode: number }> =
 				[];
 
-			// Cancel context after first yield to exit the generator
-			const signal = new Promise<void>(() => {});
-			for await (const drop of tr.drops(signal)) {
+			for await (const drop of tr.drops(new Promise<void>(() => {}))) {
 				collected.push(drop);
-				// Cancel context to stop the generator
-				cancel(new Error("done"));
 				break;
 			}
 

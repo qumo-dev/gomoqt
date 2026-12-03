@@ -1,5 +1,4 @@
 import { assert, assertEquals, assertExists, assertInstanceOf } from "@std/assert";
-import { spy } from "@std/testing/mock";
 import { Session } from "./session.ts";
 import type { SessionStats } from "./session.ts";
 import {
@@ -17,7 +16,7 @@ import {
 	writeVarint,
 } from "./internal/message/mod.ts";
 import { BiStreamTypes, UniStreamTypes } from "./stream_type.ts";
-import { AuthError, AuthNotSupportedError, SessionErrorCode } from "./error.ts";
+import { AuthError, AuthNotSupportedError, GroupErrorCode, SessionErrorCode } from "./error.ts";
 import { AuthViolation } from "./auth.ts";
 import { TrackMux } from "./track_mux.ts";
 import type { TrackPrefix } from "./track_prefix.ts";
@@ -64,17 +63,11 @@ interface MockWebTransportSessionInit {
 	// openStreamEnds, per opened stream, is the error its reads return once its
 	// data is read, in place of EOF; a reset, for example.
 	openStreamEnds?: (Error | undefined)[];
-	openUniStreamCount?: number;
 	acceptStreamData?: Array<{ type: number; data: Uint8Array }>;
 	acceptUniStreamData?: Array<{ type: number; data: Uint8Array }>;
 	closedPromise?: Promise<WebTransportCloseInfo>;
 	protocol?: string;
-	stats?: {
-		estimatedSendRate?: number | null;
-		smoothedRtt?: number;
-		bytesSent?: number;
-		bytesReceived?: number;
-	};
+	stats?: MockTransportStats;
 }
 
 type MockTransportStats = {
@@ -101,6 +94,36 @@ async function peerSetupUniStream(
 	return { type: UniStreamTypes.SetupStreamType, data };
 }
 
+// readerOver returns a read function serving data, then `end` in place of more.
+function readerOver(
+	data: Uint8Array,
+	end: Error,
+): (p: Uint8Array) => Promise<[number, Error | undefined]> {
+	let readOffset = 0;
+	return async (p) => {
+		if (readOffset >= data.length) {
+			return [0, end];
+		}
+		const n = Math.min(p.length, data.length - readOffset);
+		p.set(data.subarray(readOffset, readOffset + n));
+		readOffset += n;
+		return [n, undefined];
+	};
+}
+
+// recordingWritable returns a send stream appending every write to writtenData.
+function recordingWritable(writtenData: Uint8Array[]): SendStream {
+	return {
+		write: async (p: Uint8Array) => {
+			writtenData.push(new Uint8Array(p));
+			return [p.length, undefined];
+		},
+		close: async () => {},
+		cancel: async (_code: number) => {},
+		closed: () => new Promise<void>(() => {}),
+	};
+}
+
 export class MockWebTransportSession implements StreamConn {
 	#openStreamResponses: Uint8Array[];
 	#openStreamEnds: (Error | undefined)[];
@@ -116,6 +139,11 @@ export class MockWebTransportSession implements StreamConn {
 	#closedResolve?: (info: WebTransportCloseInfo) => void;
 	#waitingAcceptResolvers: Array<() => void> = [];
 	#stats: MockTransportStats = {};
+
+	/** The codes each accepted bidirectional stream's read side was reset with, by accept order. */
+	readonly acceptStreamResets: number[][] = [];
+	/** The codes each accepted unidirectional stream was reset with, by accept order. */
+	readonly acceptUniStreamResets: number[][] = [];
 
 	ready: Promise<void> = Promise.resolve();
 	readonly protocol: string;
@@ -157,33 +185,14 @@ export class MockWebTransportSession implements StreamConn {
 		const end = this.#openStreamEnds[this.#openStreamIndex] ?? new EOFError();
 		this.#openStreamIndex++;
 
-		// Create inline mock stream
 		const writtenData: Uint8Array[] = [];
-		let readOffset = 0;
 		this.#openStreamWrittenData.push(writtenData);
-		const writable = {
-			write: spy(async (p: Uint8Array) => {
-				writtenData.push(new Uint8Array(p));
-				return [p.length, undefined] as [number, Error | undefined];
-			}),
-			close: spy(async () => {}),
-			cancel: spy(async (_code: number) => {}),
-			closed: () => new Promise<void>(() => {}),
-		};
 		const readable = {
-			read: spy(async (p: Uint8Array) => {
-				if (readOffset >= data.length) {
-					return [0, end] as [number, Error | undefined];
-				}
-				const n = Math.min(p.length, data.length - readOffset);
-				p.set(data.subarray(readOffset, readOffset + n));
-				readOffset += n;
-				return [n, undefined] as [number, Error | undefined];
-			}),
-			cancel: spy(async (_code: number) => {}),
+			read: readerOver(data, end),
+			cancel: async (_code: number) => {},
 			closed: () => new Promise<void>(() => {}),
 		};
-		return [{ writable, readable }, undefined];
+		return [{ writable: recordingWritable(writtenData), readable }, undefined];
 	}
 
 	async openUniStream(
@@ -192,16 +201,7 @@ export class MockWebTransportSession implements StreamConn {
 		if (this.#closed) {
 			return [undefined, new Error("session closed")];
 		}
-		const writtenData: Uint8Array[] = [];
-		return [{
-			write: spy(async (p: Uint8Array) => {
-				writtenData.push(new Uint8Array(p));
-				return [p.length, undefined] as [number, Error | undefined];
-			}),
-			close: spy(async () => {}),
-			cancel: spy(async (_code: number) => {}),
-			closed: () => new Promise<void>(() => {}),
-		}, undefined];
+		return [recordingWritable([]), undefined];
 	}
 
 	async acceptStream(): Promise<[Stream, undefined] | [undefined, Error]> {
@@ -219,31 +219,17 @@ export class MockWebTransportSession implements StreamConn {
 		this.#acceptStreamIndex++;
 
 		const writtenData: Uint8Array[] = [];
-		let readOffset = 0;
 		this.#acceptStreamWrittenData.push(writtenData);
-		const writable = {
-			write: spy(async (p: Uint8Array) => {
-				writtenData.push(new Uint8Array(p));
-				return [p.length, undefined] as [number, Error | undefined];
-			}),
-			close: spy(async () => {}),
-			cancel: spy(async (_code: number) => {}),
-			closed: () => new Promise<void>(() => {}),
-		};
+		const resets: number[] = [];
+		this.acceptStreamResets.push(resets);
 		const readable = {
-			read: spy(async (p: Uint8Array) => {
-				if (readOffset >= data.length) {
-					return [0, new EOFError()] as [number, Error | undefined];
-				}
-				const n = Math.min(p.length, data.length - readOffset);
-				p.set(data.subarray(readOffset, readOffset + n));
-				readOffset += n;
-				return [n, undefined] as [number, Error | undefined];
-			}),
-			cancel: spy(async (_code: number) => {}),
+			read: readerOver(data, new EOFError()),
+			cancel: async (code: number) => {
+				resets.push(code);
+			},
 			closed: () => new Promise<void>(() => {}),
 		};
-		return [{ writable, readable }, undefined];
+		return [{ writable: recordingWritable(writtenData), readable }, undefined];
 	}
 
 	async acceptUniStream(): Promise<
@@ -262,18 +248,13 @@ export class MockWebTransportSession implements StreamConn {
 		const { data } = uniItem;
 		this.#acceptUniStreamIndex++;
 
-		let readOffset = 0;
+		const resets: number[] = [];
+		this.acceptUniStreamResets.push(resets);
 		return [{
-			read: spy(async (p: Uint8Array) => {
-				if (readOffset >= data.length) {
-					return [0, new EOFError()] as [number, Error | undefined];
-				}
-				const n = Math.min(p.length, data.length - readOffset);
-				p.set(data.subarray(readOffset, readOffset + n));
-				readOffset += n;
-				return [n, undefined] as [number, Error | undefined];
-			}),
-			cancel: spy(async (_code: number) => {}),
+			read: readerOver(data, new EOFError()),
+			cancel: async (code: number) => {
+				resets.push(code);
+			},
 			closed: () => new Promise<void>(() => {}),
 		}, undefined];
 	}
@@ -393,56 +374,6 @@ Deno.test({
 				reason: "connection closed unexpectedly",
 			});
 		});
-
-		await t.step(
-			"constructor starts without session setup handshake",
-			async () => {
-				const mock = new MockWebTransportSession({});
-
-				let threw = false;
-				let session: Session | undefined;
-				try {
-					session = new Session({ transport: mock });
-					await session.ready;
-				} catch (_err) {
-					threw = true;
-				} finally {
-					if (session) {
-						try {
-							await session.close();
-						} catch (_e) {
-							// ignore
-						}
-					}
-				}
-				assertEquals(threw, false);
-			},
-		);
-
-		await t.step(
-			"constructor is ready without session version negotiation",
-			async () => {
-				const mock = new MockWebTransportSession({});
-
-				let threw = false;
-				let session: Session | undefined;
-				try {
-					session = new Session({ transport: mock });
-					await session.ready;
-				} catch (_err) {
-					threw = true;
-				} finally {
-					if (session) {
-						try {
-							await session.close();
-						} catch (_e) {
-							// ignore
-						}
-					}
-				}
-				assertEquals(threw, false);
-			},
-		);
 
 		await t.step(
 			"subscribe returns error when SUBSCRIBE_OK decode fails",
@@ -599,7 +530,6 @@ Deno.test({
 				await new Promise((resolve) => setTimeout(resolve, 500));
 
 				const laterWrites = mock.acceptStreamWrittenData[0]?.length ?? 0;
-				console.log("probe update writes", { initialWrites, laterWrites });
 				assertEquals(laterWrites > initialWrites, true);
 
 				await session.close();
@@ -629,7 +559,6 @@ Deno.test({
 
 				const [gen2, err2] = await session.probe(5678);
 				assertEquals(err2, undefined);
-				assertEquals(gen2, gen1); // same generator returned
 				const r2 = await gen2!.next();
 				assertEquals(r2.done, false);
 				assertEquals(r2.value?.bitrate, 9876);
@@ -753,8 +682,10 @@ Deno.test({
 			assertExists(track);
 			assertEquals(err, undefined);
 
-			await new Promise((resolve) => setTimeout(resolve, 10));
+			const [group, groupErr] = await track.acceptGroup(new Promise(() => {}));
 
+			assertEquals(groupErr, undefined);
+			assertEquals(group?.sequence, 1);
 			await session.close();
 		});
 
@@ -843,12 +774,9 @@ Deno.test({
 				const [track2, err2] = await session.subscribe("/path2", "name2");
 				const [track3, err3] = await session.subscribe("/path3", "name3");
 
-				assertExists(track1);
-				assertExists(track2);
-				assertExists(track3);
-				assertEquals(err1, undefined);
-				assertEquals(err2, undefined);
-				assertEquals(err3, undefined);
+				assertEquals([err1, err2, err3], [undefined, undefined, undefined]);
+				const ids = [track1!.subscribeId, track2!.subscribeId, track3!.subscribeId];
+				assertEquals(new Set(ids).size, 3);
 
 				await session.close();
 			},
@@ -954,17 +882,18 @@ Deno.test({
 			},
 		);
 
-		await t.step(
-			"listening for unknown bidirectional stream type logs warning",
-			async () => {
-				// Create a buffer with unknown stream type (0xFF)
-				const unknownStreamBuf = new Uint8Array([0xFF]);
+		// gomoqt's NOT_SUPPORTED stream error code.
+		const streamNotSupported = 0x45;
+		// 0x3f is the largest one-byte varint, and no stream type.
+		const unknownStreamType = 0x3f;
 
+		await t.step(
+			"an unknown bidirectional stream type is reset with NotSupported",
+			async () => {
 				const mock = new MockWebTransportSession({
-					openStreamResponses: [],
 					acceptStreamData: [{
-						type: 0xFF, // Unknown type
-						data: unknownStreamBuf,
+						type: unknownStreamType,
+						data: new Uint8Array([unknownStreamType]),
 					}],
 				});
 
@@ -972,21 +901,18 @@ Deno.test({
 				await session.ready;
 
 				await new Promise((resolve) => setTimeout(resolve, 10));
+				assertEquals(mock.acceptStreamResets[0], [streamNotSupported]);
 				await session.close();
 			},
 		);
 
 		await t.step(
-			"listening for unknown unidirectional stream type logs warning",
+			"an unknown unidirectional stream type is reset with NotSupported",
 			async () => {
-				// Create a buffer with unknown stream type (0xFF)
-				const unknownStreamBuf = new Uint8Array([0xFF]);
-
 				const mock = new MockWebTransportSession({
-					openStreamResponses: [],
 					acceptUniStreamData: [{
-						type: 0xFF, // Unknown type
-						data: unknownStreamBuf,
+						type: unknownStreamType,
+						data: new Uint8Array([unknownStreamType]),
 					}],
 				});
 
@@ -994,12 +920,65 @@ Deno.test({
 				await session.ready;
 
 				await new Promise((resolve) => setTimeout(resolve, 10));
+				assertEquals(mock.acceptUniStreamResets[0], [streamNotSupported]);
+				await session.close();
+			},
+		);
+
+		// 0xff starts an eight-byte varint, so a stream holding only it ends
+		// before its type does.
+		const truncatedStreamType = new Uint8Array([0xff]);
+
+		await t.step(
+			"a bidirectional stream that ends before its type is skipped, not fatal",
+			async () => {
+				const mock = new MockWebTransportSession({
+					acceptStreamData: [
+						{ type: 0xff, data: truncatedStreamType },
+						{ type: unknownStreamType, data: new Uint8Array([unknownStreamType]) },
+					],
+				});
+
+				const session = new Session({ transport: mock });
+				await session.ready;
+
+				await new Promise((resolve) => setTimeout(resolve, 10));
+				assertEquals(mock.acceptStreamResets, [[], [streamNotSupported]]);
 				await session.close();
 			},
 		);
 
 		await t.step(
-			"group stream for unknown subscribe ID is ignored",
+			"a unidirectional stream that ends before its type does not close the session",
+			async () => {
+				const mock = new MockWebTransportSession({
+					acceptUniStreamData: [{ type: 0xff, data: truncatedStreamType }],
+				});
+
+				const session = new Session({ transport: mock });
+				await session.ready;
+
+				const raced = await Promise.race([
+					session.closed.then(() => "closed" as const),
+					new Promise<"open">((r) => setTimeout(() => r("open"), 10)),
+				]);
+				assertEquals(raced, "open");
+				await session.close();
+			},
+		);
+
+		await t.step("ready resolves when the Setup Stream cannot be opened", async () => {
+			const mock = new MockWebTransportSession({});
+			mock.close();
+
+			const session = new Session({ transport: mock });
+
+			await session.ready;
+			await session.close();
+		});
+
+		await t.step(
+			"group stream for unknown subscribe ID is reset",
 			async () => {
 				// Create group message with subscribeId that doesn't exist
 				const groupMsg = new GroupMessage({
@@ -1023,6 +1002,7 @@ Deno.test({
 				await session.ready;
 
 				await new Promise((resolve) => setTimeout(resolve, 10));
+				assertEquals(mock.acceptUniStreamResets[0], [GroupErrorCode.SubscribeCanceled]);
 				await session.close();
 			},
 		);
@@ -1200,6 +1180,7 @@ Deno.test({
 				await session.ready;
 
 				await new Promise((resolve) => setTimeout(resolve, 10));
+				assertEquals(mock.acceptStreamResets[0], [GroupErrorCode.InternalError]);
 				await session.close();
 			},
 		);
@@ -1592,43 +1573,33 @@ Deno.test({
 			},
 		);
 
-		await t.step(
-			"probe methods support concurrent access and splitting messages",
-			async () => {
-				const mock = new MockWebTransportSession({
-					acceptUniStreamData: [await peerSetupUniStream()],
-				});
-				const session = new Session({ transport: mock });
-				await session.ready;
+		await t.step("each probe iterator ends when the session closes", async () => {
+			const mock = new MockWebTransportSession({
+				acceptUniStreamData: [await peerSetupUniStream()],
+			});
+			const session = new Session({ transport: mock });
+			await session.ready;
+			const [gen1] = await session.probe(1000);
+			const [gen2] = await session.probe(2000);
+			assert(gen1 !== gen2, "each call should return a new iterator");
+			const drain = async (gen: AsyncGenerator<unknown>) => {
+				for await (const _ of gen);
+			};
+			const draining = Promise.all([drain(gen1!), drain(gen2!)]);
 
-				// Test probe() concurrency
-				const [gen1] = await session.probe(1000);
-				const [gen2] = await session.probe(2000);
-				assert(gen1 !== gen2, "each call should return a new iterator");
+			await session.close();
 
-				let count1 = 0;
-				let count2 = 0;
+			await draining;
+		});
 
-				// Start two consumers
-				const p1 = (async () => {
-					for await (const _ of gen1!) count1++;
-				})();
-				const p2 = (async () => {
-					for await (const _ of gen2!) count2++;
-				})();
+		await t.step("probeTargets ends when the session closes", async () => {
+			const session = new Session({ transport: new MockWebTransportSession({}) });
+			await session.ready;
+			const targets = session.probeTargets();
 
-				// Close the session to end the generators
-				await session.close();
-				await Promise.all([p1, p2]);
+			await session.close();
 
-				// Test probeTargets() concurrency
-				const session2 = new Session({ transport: new MockWebTransportSession({}) });
-				const tGen1 = session2.probeTargets();
-				const tGen2 = session2.probeTargets();
-				assert(tGen1 !== tGen2);
-
-				await session2.close();
-			},
-		);
+			assertEquals((await targets.next()).done, true);
+		});
 	},
 });

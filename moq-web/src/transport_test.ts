@@ -6,9 +6,6 @@ const userAgents = {
 		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15",
 	safariIPhone:
 		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1",
-	// iPadOS Safari presents itself as a Mac.
-	safariIPad:
-		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15",
 	chromeIOS:
 		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0.7339.101 Mobile/15E148 Safari/604.1",
 	firefoxIOS:
@@ -29,9 +26,9 @@ const userAgents = {
 } as const;
 
 const webKitCases = [
+	// iPadOS Safari presents itself as a Mac, so this case covers it too.
 	{ name: "Safari on macOS", userAgent: userAgents.safariMac, expected: true },
 	{ name: "Safari on iPhone", userAgent: userAgents.safariIPhone, expected: true },
-	{ name: "Safari on iPad", userAgent: userAgents.safariIPad, expected: true },
 	{ name: "Chrome on iOS", userAgent: userAgents.chromeIOS, expected: true },
 	{ name: "Firefox on iOS", userAgent: userAgents.firefoxIOS, expected: true },
 	{ name: "Edge on iOS", userAgent: userAgents.edgeIOS, expected: true },

@@ -1,5 +1,4 @@
-import { assertEquals, assertExists, assertThrows } from "@std/assert";
-import type { BroadcastPath } from "./broadcast_path.ts";
+import { assertEquals, assertThrows } from "@std/assert";
 import { extension, isValidBroadcastPath, validateBroadcastPath } from "./broadcast_path.ts";
 
 Deno.test("BroadcastPath - isValidBroadcastPath", async (t) => {
@@ -72,31 +71,5 @@ Deno.test("BroadcastPath - extension", async (t) => {
 		assertEquals(extension("/test.dir/file"), "");
 		assertEquals(extension("/test.dir/file.ext"), ".ext");
 		assertEquals(extension("/.hidden"), "");
-	});
-});
-
-Deno.test("BroadcastPath - type safety and utilities", async (t) => {
-	await t.step("BroadcastPath can be used as string and validated", () => {
-		const path: BroadcastPath = validateBroadcastPath("/test/path");
-		assertEquals(typeof path, "string");
-		// basic runtime checks
-		assertExists(path.startsWith);
-		assertEquals(path.startsWith("/"), true);
-		assertEquals(path.length > 0, true);
-	});
-
-	await t.step(
-		"validateBroadcastPath throws on invalid and returns on valid",
-		() => {
-			assertThrows(() => validateBroadcastPath("no-slash"), Error);
-			assertEquals(validateBroadcastPath("/ok"), "/ok");
-		},
-	);
-
-	await t.step("extension extraction cases", () => {
-		assertEquals(extension("/alice.hang"), ".hang");
-		assertEquals(extension("/path/to/file"), "");
-		assertEquals(extension("/.hidden"), "");
-		assertEquals(extension("/dir.name/file.txt"), ".txt");
 	});
 });

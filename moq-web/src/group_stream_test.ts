@@ -1,4 +1,4 @@
-import { assertEquals, assertInstanceOf } from "@std/assert";
+import { assertEquals, assertInstanceOf, assertStrictEquals } from "@std/assert";
 import { spy } from "@std/testing/mock";
 import { GroupReader, GroupWriter, MAX_FRAME_SIZE } from "./group_stream.ts";
 import { GroupMessage, writeVarint } from "./internal/message/mod.ts";
@@ -45,9 +45,10 @@ Deno.test("GroupWriter", async (t) => {
 		const [ctx] = withCancelCause(background());
 		// failure writer that always returns an error
 		const writer: SendStream = {
-			write: spy(async (
-				_p: Uint8Array,
-			): Promise<[number, Error | undefined]> => [0, new Error("fail")]),
+			write: async (_p: Uint8Array): Promise<[number, Error | undefined]> => [
+				0,
+				new Error("fail"),
+			],
 			close: async () => {},
 			cancel: async (_code: number) => {},
 			closed: () => new Promise<void>(() => {}),
@@ -62,15 +63,15 @@ Deno.test("GroupWriter", async (t) => {
 	});
 
 	await t.step(
-		"close increments close calls and cancel does not panic when already cancelled",
+		"close closes the stream",
 		async () => {
 			const [ctx] = withCancelCause(background());
 			let closeCalls = 0;
 			const writer: SendStream = {
 				write: async (p: Uint8Array) => [p.length, undefined],
-				close: spy(async () => {
+				close: async () => {
 					closeCalls++;
-				}),
+				},
 				cancel: async (_code: number) => {},
 				closed: () => new Promise<void>(() => {}),
 			};
@@ -78,7 +79,6 @@ Deno.test("GroupWriter", async (t) => {
 			const gw = new GroupWriter(ctx, writer, msg);
 			await gw.close();
 			assertEquals(closeCalls, 1);
-			await gw.cancel(GroupErrorCode.InternalError);
 		},
 	);
 
@@ -109,9 +109,9 @@ Deno.test("GroupWriter", async (t) => {
 			let closeCalls = 0;
 			const writer: SendStream = {
 				write: async (p: Uint8Array) => [p.length, undefined],
-				close: spy(async () => {
+				close: async () => {
 					closeCalls++;
-				}),
+				},
 				cancel: async (_code: number) => {},
 				closed: () => new Promise<void>(() => {}),
 			};
@@ -132,9 +132,9 @@ Deno.test("GroupWriter", async (t) => {
 			const writer: SendStream = {
 				write: async (p: Uint8Array) => [p.length, undefined],
 				close: async () => {},
-				cancel: spy(async (code: number) => {
+				cancel: async (code: number) => {
 					cancelCalls.push(code);
-				}),
+				},
 				closed: () => new Promise<void>(() => {}),
 			};
 			const msg = new GroupMessage({ sequence: 1, subscribeId: 0 });
@@ -147,7 +147,7 @@ Deno.test("GroupWriter", async (t) => {
 
 Deno.test("GroupReader", async (t) => {
 	await t.step(
-		"readFrame reads data without growing buffer when sufficient",
+		"readFrame reads a frame's payload",
 		async () => {
 			const [ctx] = withCancelCause(background());
 			const payload = new Uint8Array([10, 20, 30]);
@@ -161,7 +161,7 @@ Deno.test("GroupReader", async (t) => {
 			const bufSrc = new Buffer(new ArrayBuffer(0));
 			bufSrc.write(data);
 			const rs: ReceiveStream = {
-				read: spy(bufSrc.read.bind(bufSrc)),
+				read: bufSrc.read.bind(bufSrc),
 				cancel: async (_code: number) => {},
 				closed: () => new Promise<void>(() => {}),
 			};
@@ -183,9 +183,9 @@ Deno.test("GroupReader", async (t) => {
 		const cancelCalls: number[] = [];
 		const rs: ReceiveStream = {
 			read: async () => [0, new EOFError()],
-			cancel: spy(async (code: number) => {
+			cancel: async (code: number) => {
 				cancelCalls.push(code);
-			}),
+			},
 			closed: () => new Promise<void>(() => {}),
 		};
 		const msg = new GroupMessage({ sequence: 1, subscribeId: 0 });
@@ -202,9 +202,9 @@ Deno.test("GroupReader", async (t) => {
 			const cancelCalls: number[] = [];
 			const rs: ReceiveStream = {
 				read: async () => [0, new EOFError()],
-				cancel: spy(async (code: number) => {
+				cancel: async (code: number) => {
 					cancelCalls.push(code);
-				}),
+				},
 				closed: () => new Promise<void>(() => {}),
 			};
 			const msg = new GroupMessage({ sequence: 1, subscribeId: 0 });
@@ -325,7 +325,7 @@ Deno.test("GroupReader", async (t) => {
 			const bufSrc = new Buffer(new ArrayBuffer(0));
 			bufSrc.write(data);
 			const rs: ReceiveStream = {
-				read: spy(bufSrc.read.bind(bufSrc)),
+				read: bufSrc.read.bind(bufSrc),
 				cancel: async (_code: number) => {},
 				closed: () => new Promise<void>(() => {}),
 			};
@@ -333,8 +333,8 @@ Deno.test("GroupReader", async (t) => {
 			const msg = new GroupMessage({ sequence: 1, subscribeId: 0 });
 			const gr = new GroupReader(ctx, rs, msg);
 
-			// Create frame with 1024 byte capacity
-			const frame = new Frame(new ArrayBuffer(1024));
+			const capacity = new ArrayBuffer(1024);
+			const frame = new Frame(capacity);
 
 			// First read: 256 bytes
 			const err1 = await gr.readFrame(frame);
@@ -351,14 +351,16 @@ Deno.test("GroupReader", async (t) => {
 			const result2 = new Uint8Array(frame.byteLength);
 			frame.copyTo(result2);
 			assertEquals(result2, payloads[1]);
+			assertStrictEquals(frame.bytes.buffer, capacity);
 		},
 	);
 
 	await t.step("readFrame returns EOFError when stream closes immediately", async () => {
 		const rs: ReceiveStream = {
-			read: spy(async (
-				_p: Uint8Array,
-			): Promise<[number, Error | undefined]> => [0, new EOFError()]),
+			read: async (_p: Uint8Array): Promise<[number, Error | undefined]> => [
+				0,
+				new EOFError(),
+			],
 			cancel: async (_code: number) => {},
 			closed: () => new Promise<void>(() => {}),
 		};
@@ -385,7 +387,7 @@ Deno.test("GroupReader", async (t) => {
 		const bufSrc = new Buffer(new ArrayBuffer(0));
 		bufSrc.write(data);
 		const rs: ReceiveStream = {
-			read: spy(bufSrc.read.bind(bufSrc)),
+			read: bufSrc.read.bind(bufSrc),
 			cancel: async (_code: number) => {},
 			closed: () => new Promise<void>(() => {}),
 		};
