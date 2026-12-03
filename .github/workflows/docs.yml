@@ -1,0 +1,72 @@
+name: Docs
+
+# The documentation site (docs/, Starlight), served from Cloudflare Pages,
+# project gomoqt-docs.
+#
+# - Pull request touching docs/: build it (a broken internal link or anchor
+#   fails the build) and deploy a preview; the URL is in the job summary.
+# - Push to main touching docs/: build and deploy to production.
+# - Manual run: production only from main; from another branch, a preview.
+#
+# The deploy needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
+# secrets; without them (forks, Dependabot, or before they are set) the
+# workflow stops after the build.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.x"
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install
+        working-directory: docs
+        run: npm ci --no-audit --no-fund
+
+      - name: Build (checks internal links)
+        working-directory: docs
+        run: npm run build
+
+      - name: Deploy to Cloudflare Pages
+        working-directory: docs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Pages serves the "main" deployment as production, anything else
+          # as a preview.
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "No Cloudflare token for this run; skipping the deploy."
+            exit 0
+          fi
+          npx --yes wrangler@4.171.0 pages project create gomoqt-docs --production-branch=main || true
+          npx --yes wrangler@4.171.0 pages deploy dist --project-name=gomoqt-docs \
+            --branch="$BRANCH" --commit-dirty=true | tee deploy.log
+          url=$(grep -oE 'https://[a-z0-9.-]+\.pages\.dev' deploy.log | tail -1)
+          echo "Deployed ($BRANCH): $url" >> "$GITHUB_STEP_SUMMARY"

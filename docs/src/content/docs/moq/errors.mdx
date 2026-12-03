@@ -2,6 +2,8 @@
 title: "Errors"
 ---
 
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
 ## General Error Variables
 
 The following error variables are defined with the prefix `Err` and are used for general-purpose error handling:
@@ -45,7 +47,7 @@ Every stream code type below (`AnnounceErrorCode`, `SubscribeErrorCode`, `GroupE
 Note that a stream reset with 0x0 is INTERNAL_ERROR, not a routine cancellation: CANCELLED is 0x1.
 
 <Tabs>
-<Tab title="SessionErrorCode">
+<TabItem label="SessionErrorCode">
 | Code Name                    | Value | Description                    |
 |------------------------------|-------|-------------------------------|
 | `moqt.NoError`                           | 0x0   | Normal termination            |
@@ -57,9 +59,9 @@ Note that a stream reset with 0x0 is INTERNAL_ERROR, not a routine cancellation:
 | `moqt.ControlMessageTimeoutErrorCode`    | 0x11  | The peer took too long to answer a control message |
 | `moqt.VersionNegotiationFailedErrorCode` | 0x15  | No version could be negotiated |
 | `moqt.NotSupportedErrorCode`             | 0x40  | Tokens are not verified on an Auth Stream (gomoqt) |
-</Tab>
+</TabItem>
 
-<Tab title="AnnounceErrorCode">
+<TabItem label="AnnounceErrorCode">
 | Code Name                    | Value | Description                    |
 |------------------------------|-------|-------------------------------|
 | `moqt.AnnounceErrorCodeInternal`     | 0x0   | Internal error                |
@@ -69,9 +71,9 @@ Note that a stream reset with 0x0 is INTERNAL_ERROR, not a routine cancellation:
 | `moqt.BannedPrefixErrorCode`         | 0x44  | Banned prefix (gomoqt)        |
 
 A malformed or out-of-order announcement (an unknown Announce ID, a second ANNOUNCE_START for a route, a repeated Hop ID) is a protocol violation that closes the session, not a stream reset.
-</Tab>
+</TabItem>
 
-<Tab title="SubscribeErrorCode">
+<TabItem label="SubscribeErrorCode">
 | Code Name                    | Value | Description                    |
 |------------------------------|-------|-------------------------------|
 | `moqt.SubscribeErrorCodeInternal`    | 0x0   | Internal error                |
@@ -82,9 +84,9 @@ A malformed or out-of-order announcement (an unknown Announce ID, a second ANNOU
 | `moqt.SubscribeErrorCodeUnauthorized`| 0x40  | Unauthorized (gomoqt)         |
 | `moqt.SubscribeErrorCodeInvalidRange`| 0x41  | A peer's range broke a moq-lite rule, such as a Frame End without a Group End (gomoqt) |
 | `moqt.SubscribeErrorCodeDuplicateID` | 0x42  | Duplicate subscribe ID (gomoqt) |
-</Tab>
+</TabItem>
 
-<Tab title="GroupErrorCode">
+<TabItem label="GroupErrorCode">
 | Code Name                    | Value | Description                    |
 |------------------------------|-------|-------------------------------|
 | `moqt.InternalGroupErrorCode`       | 0x0   | Internal error                |
@@ -98,24 +100,24 @@ A malformed or out-of-order announcement (an unknown Announce ID, a second ANNOU
 | `moqt.FrameTooLargeErrorCode`       | 0x38  | A frame larger than the receiver accepts |
 | `moqt.UnauthorizedGroupErrorCode`   | 0x40  | Outside the session's scope, as for a refused fetch (gomoqt) |
 | `moqt.InvalidRangeGroupErrorCode`   | 0x41  | A peer's FETCH frame range broke a moq-lite rule (gomoqt) |
-</Tab>
+</TabItem>
 
-<Tab title="FetchErrorCode">
+<TabItem label="FetchErrorCode">
 | Code Name                    | Value | Description                    |
 |------------------------------|-------|-------------------------------|
 | `moqt.FetchErrorCodeInternal`       | 0x0   | Internal error                |
 | `moqt.FetchErrorCodeTimeout`        | 0x31  | Fetch timeout (CONTROL_TIMEOUT) |
 
 A fetch's answer is the group itself, so a publisher that refuses a fetch resets the group: the refusal is a `*moqt.GroupError` from `GroupReader.ReadFrame`, such as `UnauthorizedGroupErrorCode`.
-</Tab>
+</TabItem>
 
-<Tab title="ProbeErrorCode">
+<TabItem label="ProbeErrorCode">
 | Code Name                    | Value | Description                    |
 |------------------------------|-------|-------------------------------|
 | `moqt.ProbeErrorCodeInternal`       | 0x0   | Internal error                |
 | `moqt.ProbeErrorCodeTimeout`        | 0x31  | Probe timeout (CONTROL_TIMEOUT) |
 | `moqt.ProbeErrorCodeNotSupported`   | 0x45  | Probe not supported (gomoqt)  |
-</Tab>
+</TabItem>
 </Tabs>
 
 ## Error Handling
@@ -131,11 +133,11 @@ Implementations in `gomoqt/moqt` return specific error types for different error
     }
 ```
 
-<Note>
+:::note
 **Note:**
 
 MoQ-related errors are always returned from specific structs. When analyzing errors, make sure to perform error handling and analysis at the correct location in the code, according to the struct that returns the error. This ensures accurate diagnosis and handling of protocol errors.
-</Note>
+:::
 
 ## Error Propagation
 
@@ -177,8 +179,8 @@ To get the MoQ cause from a context, use `errors.As` function with corresponding
 
 ```
 
-<Note>
+:::note
 **Note: context.Cause**
 
 When using `context.Cause`, the raw QUIC error can be accessed directly from the context.
-</Note>
+:::

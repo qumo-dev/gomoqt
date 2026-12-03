@@ -1,0 +1,59 @@
+---
+title: "gomoqt"
+description: "Fast, simply designed MoQ implementation for building scalable real-time apps in Go. Familiar API design inspired by net/http."
+template: splash
+hero:
+  tagline: Fast, simply designed MoQ implementation for building scalable real-time apps in Go.
+  actions:
+    - text: Install
+      link: /install/overview/
+      icon: right-arrow
+    - text: GitHub
+      link: https://github.com/qumo-dev/gomoqt
+      icon: github
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
+
+Build live media with MoQ in Go. `gomoqt` is a free and open source implementation of
+Media over QUIC, designed so that writing a publisher or a subscriber feels like
+writing an HTTP server.
+
+<CardGrid>
+  <LinkCard title="Install" href="/install/overview" description="Add gomoqt to a Go project, or the client library to a web app." />
+  <LinkCard title="Introduction" href="/introduction" description="Start here for a tour of the documentation." />
+</CardGrid>
+
+## Why gomoqt
+
+<CardGrid>
+  <Card title="Familiar API design">
+    Inspired by Go's `net/http`. Idiomatic and intuitive to write.
+  </Card>
+  <Card title="Pure Go: fast and lightweight">
+    No cgo or native dependencies, so cross-compiling stays easy. Idiomatic
+    goroutines, channels and contexts throughout.
+  </Card>
+  <Card title="MoQ Lite implementation">
+    Focused on the practical core today, designed to extend tomorrow.
+  </Card>
+  <Card title="QUIC-agnostic">
+    Not tied to a specific QUIC library; uses quic-go by default.
+  </Card>
+  <Card title="MIT licensed">
+    Permissive OSS: use, modify and redistribute for personal or commercial
+    projects.
+  </Card>
+  <Card title="Ready-to-run examples">
+    Tiny server and client samples take you from learning to validation in
+    minutes.
+  </Card>
+</CardGrid>
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard title="MoQ" href="/moq/overview" description="Protocol overview, sessions, publishing, subscribing and relays." />
+  <LinkCard title="MSF" href="/msf/overview" description="MOQT Streaming Format — catalogs, deltas and timelines." />
+</CardGrid>

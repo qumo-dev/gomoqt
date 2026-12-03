@@ -2,6 +2,8 @@
 title: "Session"
 ---
 
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+
 A MOQ Session is established when a client dials a server (via `moqt.Dialer`) or a server accepts a connection (via `moqt.Handler`). The session manages subscriptions, announcements, fetches, and probes over the underlying QUIC connection.
 
 ## Implementation
@@ -72,12 +74,12 @@ A path is always rooted at `/` — dialing `moqt://host` or `https://host` with 
 path yields `"/"`. `RequestURI` returns `""` only for a session constructed without a
 binding-supplied path, which the `Dialer` and `Server` entry points never produce.
 
-<Note>
+:::note
 `Session.RequestURI` is the session's request URI, which selects a server-side
 endpoint. It is unrelated to `BroadcastPath`, which identifies a broadcast
 *within* an established session — which is why the accessor is named after the
 request URI and not `Path`: in this package "path" already means `BroadcastPath`.
-</Note>
+:::
 
 ## Connection State
 
@@ -141,27 +143,27 @@ The values are zero when the current transport does not expose the corresponding
 
 ## Subscribe to a Track
 
-<Columns cols={2}>
-    <Card title="Subscribe to a Track" icon="arrow-up-right-from-square" href="/moq/subscribe#subscribe-to-a-track"></Card>
-</Columns>
+<CardGrid>
+    <LinkCard title="Subscribe to a Track" href="/moq/subscribe#subscribe-to-a-track" />
+</CardGrid>
 
 ## Discover Available Broadcasts
 
-<Columns cols={2}>
-    <Card title="Discover Broadcasts" icon="arrow-up-right-from-square" href="/moq/announce_discover#discover-broadcasts"></Card>
-</Columns>
+<CardGrid>
+    <LinkCard title="Discover Broadcasts" href="/moq/announce_discover#discover-broadcasts" />
+</CardGrid>
 
 ## Fetch a Group
 
-<Columns cols={2}>
-    <Card title="Fetch" icon="arrow-up-right-from-square" href="/moq/fetch"></Card>
-</Columns>
+<CardGrid>
+    <LinkCard title="Fetch" href="/moq/fetch" />
+</CardGrid>
 
 ## Probe Bitrate
 
-<Columns cols={2}>
-    <Card title="Probe" icon="arrow-up-right-from-square" href="/moq/probe"></Card>
-</Columns>
+<CardGrid>
+    <LinkCard title="Probe" href="/moq/probe" />
+</CardGrid>
 
 ## Incoming Requests
 
@@ -169,15 +171,15 @@ Incoming requests, such as track subscriptions and discovery broadcasts, are han
 
 ### Handle Track Subscriptions
 
-<Columns cols={2}>
-    <Card title="Handle Track Subscriptions" icon="arrow-up-right-from-square" href="/moq/publish#handle-track-subscriptions"></Card>
-</Columns>
+<CardGrid>
+    <LinkCard title="Handle Track Subscriptions" href="/moq/publish#handle-track-subscriptions" />
+</CardGrid>
 
 ### Announce Broadcasts
 
-<Columns cols={2}>
-    <Card title="Announce Broadcasts" icon="arrow-up-right-from-square" href="/moq/announce_discover#announce-broadcasts"></Card>
-</Columns>
+<CardGrid>
+    <LinkCard title="Announce Broadcasts" href="/moq/announce_discover#announce-broadcasts" />
+</CardGrid>
 
 ## Terminating a Session
 

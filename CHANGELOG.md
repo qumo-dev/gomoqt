@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **docs:** The documentation site moves from Mintlify to [Starlight](https://starlight.astro.build) on Cloudflare Pages, from `https://gomoqt.mintlify.site/` to `https://gomoqt-docs.pages.dev/`. The 27 pages move to `docs/src/content/docs/` with the Mintlify components converted to Starlight's (`<Columns>`/`<Card>` → `<CardGrid>`/`<Card>`/`<LinkCard>`, `<Tab>` → `<TabItem>`, `<Accordion>` → `<details>`, `<Steps>` keeps its numbered list, `<Note>`/`<Tip>` → asides); the sidebar moves from `docs.json` to `docs/astro.config.mjs`. The build fails on a broken internal link or anchor, and every pull request touching `docs/` gets a preview deployment (`.github/workflows/docs.yml`). Search is built in (Pagefind). The two in-repo references (`.github/ISSUE_TEMPLATE/config.yml`, `moqt/README.md`) follow.
+
 ## [v0.31.0] - 2026-12-03
 
 > **Dual release.** `v0.31.0` ships the Go module and `@qumo/moq` on JSR at the same version. `@qumo/moq` goes from `0.30.0` to `0.31.0`, since `v0.30.1` was Go only. In `@qumo/moq`, an incoming stream that ends early or never sends its type no longer stops the session from serving the streams after it. Breaking: `BroadcastPath.Extension` and `extension` are removed.

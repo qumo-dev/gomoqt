@@ -3,28 +3,30 @@ title: "Documentation"
 description: "Complete documentation for gomoqt - Learn how to build real-time media streaming applications with Media over QUIC protocol."
 ---
 
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+
 Welcome to the docs. Start here.
 
-<Columns cols={2}>
-	<Card title="Installation" icon="download" href="/install/overview">How to set up.</Card>
-	<Card title="Demo" icon="bolt" href="/demo">See it in action.</Card>
-</Columns>
+<CardGrid>
+	<LinkCard title="Installation" href="/install/overview" description="How to set up." />
+	<LinkCard title="Demo" href="/demo" description="See it in action." />
+</CardGrid>
 
 ## MoQ
 
 To implement your own application using MoQ, you can refer to the following resources:
 
-<Columns cols={2}>
-	<Card title="MoQ" icon="arrow-up-right-from-square" href="/moq/overview">MoQ protocol overview and setup.</Card>
-</Columns>
+<CardGrid>
+	<LinkCard title="MoQ" href="/moq/overview" description="MoQ protocol overview and setup." />
+</CardGrid>
 
 ## MSF (Streaming Format)
 
 MSF defines the standard format for describing and organizing media content over MoQ:
 
-<Columns cols={2}>
-	<Card title="MSF" icon="arrow-up-right-from-square" href="/msf/overview">MOQT Streaming Format — catalogs, deltas, and timelines.</Card>
-</Columns>
+<CardGrid>
+	<LinkCard title="MSF" href="/msf/overview" description="MOQT Streaming Format — catalogs, deltas, and timelines." />
+</CardGrid>
 
 ## Feedback 📋
 

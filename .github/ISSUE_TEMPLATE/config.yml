@@ -4,7 +4,7 @@ contact_links:
     about: "Use Discussions for implementation and usage questions"
 
   - name: "📚 Documentation"
-    url: https://gomoqt.mintlify.site/
+    url: https://gomoqt-docs.pages.dev/
     about: "Project documentation"
 
   - name: "🔐 Security Report"

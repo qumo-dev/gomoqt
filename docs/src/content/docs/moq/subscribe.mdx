@@ -2,6 +2,8 @@
 title: "Subscribe"
 ---
 
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+
 Subscribing is the mechanism for receiving media tracks from a broadcast, either as a client or server.
 
 ## Subscribe to a Track
@@ -96,9 +98,9 @@ Call `TrackWriter.Redirect` directly when you need a custom fallback (such as se
 Before subscribing to a track, you may want to discover available broadcasts.
 To do this, peers can specify the prefix for the broadcast path they are interested in and listen for announcements.
 
-<Columns cols={2}>
-    <Card title="Discover Broadcasts" icon="arrow-up-right-from-square" href="/moq/announce_discover#discover-broadcasts"></Card>
-</Columns>
+<CardGrid>
+    <LinkCard title="Discover Broadcasts" href="/moq/announce_discover#discover-broadcasts" />
+</CardGrid>
 
 After receiving an `moqt.Announcement`, broadcast path can be obtained using the `Announcement.BroadcastPath` method.
 
@@ -136,6 +138,6 @@ If you specify some reason for closing, `TrackReader.CloseWithError` which notif
 
 ### Consuming a Track
 
-<Columns cols={2}>
-	<Card title="Consume a Track" icon="download" href="/moq/consume_track">How to consume a track.</Card>
-</Columns>
+<CardGrid>
+	<LinkCard title="Consume a Track" href="/moq/consume_track" description="How to consume a track." />
+</CardGrid>

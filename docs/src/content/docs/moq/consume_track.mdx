@@ -2,10 +2,13 @@
 title: "Consume a Track"
 ---
 
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+
 Consuming a track involves reading media data from a `moqt.TrackReader`, which provides access to groups and frames as they are received. This is typically done by the subscriber or receiver.
 `moqt.TrackReader` is created when calling `Session.Subscribe` method.
 
-<Accordion title="Overview">
+<details>
+<summary>Overview</summary>
 
 ```go
     // Create a new session
@@ -42,15 +45,15 @@ Consuming a track involves reading media data from a `moqt.TrackReader`, which p
     }
 ```
 
-</Accordion>
+</details>
 
 ## Subscribe to a Track
 
 By subscribing to a track, a `moqt.TrackReader` is created, allowing the receiver to read media data from the track.
 
-<Columns cols={2}>
-    <Card title="Subscribe to a Track" icon="arrow-up-right-from-square" href="/moq/subscribe#subscribe-to-a-track"></Card>
-</Columns>
+<CardGrid>
+    <LinkCard title="Subscribe to a Track" href="/moq/subscribe#subscribe-to-a-track" />
+</CardGrid>
 
 ## Accept a Group
 To receive the next available group from a track, use `TrackReader.AcceptGroup` method. This returns a `moqt.GroupReader` for reading frames from the group.
@@ -65,12 +68,12 @@ To receive the next available group from a track, use `TrackReader.AcceptGroup` 
     }
 ```
 
-<Note>
+:::note
 **Note: Closing a Group Reader**
 
 `moqt.GroupReader` has no `Close` method. A group ends on its own when `ReadFrame` returns `io.EOF`.
 Call `GroupReader.CancelRead` only when you want to stop reading before the end of the group.
-</Note>
+:::
 
 ## Read Frames
 
