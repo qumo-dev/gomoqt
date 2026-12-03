@@ -1323,7 +1323,7 @@ export class Session {
 				[num, , err] = await readVarint(stream);
 				if (err) {
 					console.error("Failed to read from unidirectional stream:", err);
-					return;
+					continue;
 				}
 
 				switch (num) {

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **BREAKING: `BroadcastPath.Extension` (`moqt`) and `extension` (`moq-web`).** A broadcast path names a broadcast, not a file, and nothing in gomoqt used either function. The Go version also returned a dot from an earlier segment (`/a.b/c` gave `.b/c`). If you need it, call `path.Ext(string(p))` in Go, or take the text after the last `.` of the last segment in TypeScript.
+
+### Fixed
+
+- **One bad unidirectional stream no longer stops media (`moq-web`).** If a unidirectional stream ended before its stream type could be read, the session stopped accepting unidirectional streams, so no group streams arrived after it. That stream is now skipped and the next one is accepted, as `moqt` already does.
+- **`Queue.dequeue` returns falsy items (`moq-web`, internal).** It skipped `0`, `""` and `false`. Nothing in the package queued such values, so no behavior changed.
+
 ## [v0.30.1] - 2026-12-03
 
 ### Fixed

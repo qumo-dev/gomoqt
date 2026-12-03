@@ -82,41 +82,6 @@ func TestBroadcastPath_Equal(t *testing.T) {
 	}
 }
 
-func TestBroadcastPath_Extension(t *testing.T) {
-	tests := map[string]struct {
-		path     BroadcastPath
-		expected string
-	}{
-		"no extension": {
-			path:     BroadcastPath("/test/path"),
-			expected: "",
-		},
-		"with extension": {
-			path:     BroadcastPath("/test/path.mp4"),
-			expected: ".mp4",
-		},
-		"multiple dots": {
-			path:     BroadcastPath("/test/path.backup.mp4"),
-			expected: ".mp4",
-		},
-		"path ending with dot": {
-			path:     BroadcastPath("/test/path."),
-			expected: ".",
-		},
-		"empty path": {
-			path:     BroadcastPath(""),
-			expected: "",
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			result := tt.path.Extension()
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
 func TestBroadcastPath_GetSuffix(t *testing.T) {
 	tests := map[string]struct {
 		path           BroadcastPath

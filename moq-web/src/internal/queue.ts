@@ -49,13 +49,9 @@ export class Queue<T> {
 			try {
 				// If we have items, return the first one
 				if (this.#items.length > 0) {
-					const item = this.#items.shift();
+					// The length check above makes shift return an item, falsy or not.
+					const item = this.#items.shift() as T;
 					this.#mutex.unlock();
-
-					// item is guaranteed to be defined here
-					if (!item) {
-						continue;
-					}
 					return item;
 				}
 

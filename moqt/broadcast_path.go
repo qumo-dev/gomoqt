@@ -35,15 +35,6 @@ func (bc BroadcastPath) GetSuffix(prefix string) (string, bool) {
 	return string(bc)[len(prefix):], true
 }
 
-// Extension returns the file extension of the path (e.g., ".mp4") if present.
-func (bc BroadcastPath) Extension() string {
-	if i := strings.LastIndexByte(string(bc), '.'); i >= 0 {
-		return string(bc)[i:]
-	}
-
-	return ""
-}
-
 // Equal checks if two broadcast paths are identical.
 func (bc BroadcastPath) Equal(target BroadcastPath) bool {
 	return bc == target

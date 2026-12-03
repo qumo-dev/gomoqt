@@ -961,10 +961,13 @@ Deno.test({
 		);
 
 		await t.step(
-			"a unidirectional stream that ends before its type does not close the session",
+			"a unidirectional stream that ends before its type is skipped, not fatal",
 			async () => {
 				const mock = new MockWebTransportSession({
-					acceptUniStreamData: [{ type: 0xff, data: truncatedStreamType }],
+					acceptUniStreamData: [
+						{ type: 0xff, data: truncatedStreamType },
+						{ type: unknownStreamType, data: new Uint8Array([unknownStreamType]) },
+					],
 				});
 
 				const session = new Session({ transport: mock });
@@ -973,10 +976,10 @@ Deno.test({
 				let closed = false;
 				session.closed.then(() => closed = true);
 
-				await waitUntil(() => mock.acceptUniStreamResets.length === 1);
-				// The failed read and any close it caused are promise
-				// continuations, so they have run once the timer queue turns.
-				await new Promise((resolve) => setTimeout(resolve, 0));
+				// The next stream is still read: listening went on past the
+				// truncated one.
+				await waitUntil(() => (mock.acceptUniStreamResets[1]?.length ?? 0) > 0);
+				assertEquals(mock.acceptUniStreamResets, [[], [streamNotSupported]]);
 				assertEquals(closed, false);
 				await session.close();
 			},
