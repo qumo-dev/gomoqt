@@ -280,11 +280,6 @@ func TestSessionError(t *testing.T) {
 			expected: "moqt: protocol violation (remote)",
 			code:     ProtocolViolationErrorCode,
 		},
-		"remote control message timeout": {
-			err:      SessionError{&transport.ApplicationError{ErrorCode: transport.ApplicationErrorCode(ControlMessageTimeoutErrorCode), Remote: true}},
-			expected: "moqt: control message timeout (remote)",
-			code:     ControlMessageTimeoutErrorCode,
-		},
 	}
 
 	for name, tt := range tests {

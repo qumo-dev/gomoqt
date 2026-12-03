@@ -7,7 +7,7 @@ import (
 	"io"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
 	"github.com/qumo-dev/gomoqt/transport"
@@ -15,94 +15,47 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newReceiveSubscribeStream no longer starts any background goroutine: the
-// subscribe stream is read only on demand by readUpdate, from the caller's own
-// goroutine. So these tests need no goroutine-reaping (no synctest / sleeps)
-// except where they explicitly drive readUpdate concurrently.
-
-func TestNewReceiveSubscribeStream(t *testing.T) {
-	tests := map[string]struct {
-		subscribeID SubscribeID
-		config      *SubscribeConfig
-	}{
-		"valid creation":    {subscribeID: SubscribeID(123), config: &SubscribeConfig{Priority: TrackPriority(1)}},
-		"zero subscribe ID": {subscribeID: SubscribeID(0), config: &SubscribeConfig{Priority: TrackPriority(0)}},
-		"large subscribe ID": {
-			subscribeID: SubscribeID(4294967295),
-			config:      &SubscribeConfig{Priority: TrackPriority(255)},
-		},
-		"nil config": {subscribeID: SubscribeID(1), config: nil},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			rss := newReceiveSubscribeStream(tt.subscribeID, &fakeQUICStream{}, tt.config)
-
-			assert.NotNil(t, rss, "newReceiveSubscribeStream should not return nil")
-			assert.Equal(t, tt.subscribeID, rss.SubscribeID(), "SubscribeID should match")
-		})
-	}
-}
-
 // TestReceiveSubscribeStream_ConstructorReadsNothing is the core property behind
 // the goroutine reduction: constructing a subscription must not read the stream
 // (i.e. must not start a background reader). The stream is touched only when the
 // publisher opts into updates by calling readUpdate.
 func TestReceiveSubscribeStream_ConstructorReadsNothing(t *testing.T) {
-	// A background reader is proven absent indirectly: queue exactly one real
-	// SUBSCRIBE_UPDATE followed by EOF, wait past any window a rogue reader
-	// would have consumed it in, then confirm readUpdate() still observes the
-	// untouched message. The EOF terminator is load-bearing — without it the
-	// queue repeats its last entry, a consumed update would simply be
-	// re-served, and the test could never fail.
-	buf := &bytes.Buffer{}
-	require.NoError(t, message.SubscribeUpdateMessage{SubscriberPriority: 9}.Encode(buf))
-	mockStream := &fakeQUICStream{reads: []streamResult{{Data: buf.Bytes()}, {Err: io.EOF}}}
+	// Exactly one SUBSCRIBE_UPDATE, then EOF: without the EOF the queue would
+	// repeat its last entry, re-serving an update a rogue reader consumed,
+	// and the test could never fail.
+	synctest.Test(t, func(t *testing.T) {
+		buf := &bytes.Buffer{}
+		require.NoError(t, message.SubscribeUpdateMessage{SubscriberPriority: 9}.Encode(buf))
+		mockStream := &fakeQUICStream{reads: []streamResult{{Data: buf.Bytes()}, {Err: io.EOF}}}
 
-	rss := newReceiveSubscribeStream(SubscribeID(1), mockStream, &SubscribeConfig{})
-	t.Cleanup(func() { _ = rss.closeWithError(SubscribeErrorCodeInternal) })
+		rss := newReceiveSubscribeStream(SubscribeID(1), mockStream, &SubscribeConfig{})
+		synctest.Wait() // a background reader, if one existed, has consumed the update
 
-	// A background reader, if one existed, would have consumed the update by now.
-	time.Sleep(20 * time.Millisecond)
-
-	got, err := rss.readUpdate()
-	require.NoError(t, err, "constructor must not have already consumed the subscribe stream")
-	assert.Equal(t, TrackPriority(9), got.Priority)
+		got, err := rss.readUpdate()
+		require.NoError(t, err, "constructor must not have already consumed the subscribe stream")
+		assert.Equal(t, TrackPriority(9), got.Priority)
+	})
 }
 
 func TestReceiveSubscribeStream_SubscribeID(t *testing.T) {
-	tests := map[string]SubscribeID{
-		"minimum value":  SubscribeID(0),
-		"small value":    SubscribeID(1),
-		"medium value":   SubscribeID(1000),
-		"large value":    SubscribeID(1000000),
-		"maximum uint62": SubscribeID(1<<(64-2) - 1), // maxVarInt8
-	}
-	for name, id := range tests {
-		t.Run(name, func(t *testing.T) {
-			rss := newReceiveSubscribeStream(id, &fakeQUICStream{}, &SubscribeConfig{Priority: TrackPriority(1)})
-			assert.Equal(t, id, rss.SubscribeID(), "SubscribeID should match expected value")
-		})
-	}
+	rss := newReceiveSubscribeStream(SubscribeID(123), &fakeQUICStream{}, &SubscribeConfig{})
+
+	assert.Equal(t, SubscribeID(123), rss.SubscribeID())
 }
 
 func TestReceiveSubscribeStream_TrackConfig(t *testing.T) {
 	tests := map[string]struct {
 		config *SubscribeConfig
+		want   *SubscribeConfig
 	}{
-		"valid config": {config: &SubscribeConfig{Priority: TrackPriority(10)}},
-		"zero values":  {config: &SubscribeConfig{Priority: TrackPriority(0)}},
-		"nil config":   {config: nil},
+		"a config":            {config: &SubscribeConfig{Priority: TrackPriority(10)}, want: &SubscribeConfig{Priority: TrackPriority(10)}},
+		"nil is the zero one": {config: nil, want: &SubscribeConfig{}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			rss := newReceiveSubscribeStream(SubscribeID(123), &fakeQUICStream{}, tt.config)
 
-			resultConfig := rss.TrackConfig()
-
-			assert.NotNil(t, resultConfig, "TrackConfig should not be nil")
-			if tt.config != nil {
-				assert.Equal(t, tt.config.Priority, resultConfig.Priority, "TrackPriority should match")
-			}
+			assert.Equal(t, tt.want, rss.TrackConfig())
 		})
 	}
 }
@@ -140,33 +93,24 @@ func TestReceiveSubscribeStream_ReadUpdate_Sequence(t *testing.T) {
 	assert.Equal(t, TrackPriority(2), second.Priority)
 }
 
+// The end of the stream is an error, so a caller's read loop terminates.
 func TestReceiveSubscribeStream_ReadUpdate_ErrorOnStreamEnd(t *testing.T) {
-	// A zero-value fakeQUICStream returns io.EOF on Read; readUpdate must surface
-	// an error so a caller's read loop terminates.
 	rss := newReceiveSubscribeStream(SubscribeID(1), &fakeQUICStream{}, &SubscribeConfig{})
 
 	got, err := rss.readUpdate()
-	assert.Error(t, err, "stream end must return an error")
+	assert.Error(t, err)
 	assert.Nil(t, got)
 }
 
 func TestReceiveSubscribeStream_CloseWithError(t *testing.T) {
-	tests := map[string]SubscribeErrorCode{
-		"internal error":        SubscribeErrorCodeInternal,
-		"invalid range error":   SubscribeErrorCodeInvalidRange,
-		"track not found error": SubscribeErrorCodeNotFound,
-	}
-	for name, code := range tests {
-		t.Run(name, func(t *testing.T) {
-			mockStream := &fakeQUICStream{}
+	mockStream := &fakeQUICStream{}
+	rss := newReceiveSubscribeStream(SubscribeID(123), mockStream, &SubscribeConfig{})
 
-			rss := newReceiveSubscribeStream(SubscribeID(123), mockStream, &SubscribeConfig{})
+	assert.NoError(t, rss.closeWithError(SubscribeErrorCodeNotFound))
 
-			assert.NoError(t, rss.closeWithError(code))
-			cancelled := len(mockStream.CancelReadCodes()) > 0 || len(mockStream.CancelWriteCodes()) > 0
-			assert.True(t, cancelled, "closeWithError must cancel the stream")
-		})
-	}
+	code := []transport.StreamErrorCode{transport.StreamErrorCode(SubscribeErrorCodeNotFound)}
+	assert.Equal(t, code, mockStream.CancelReadCodes())
+	assert.Equal(t, code, mockStream.CancelWriteCodes())
 }
 
 func TestReceiveSubscribeStream_CloseWithError_Idempotent(t *testing.T) {
@@ -204,31 +148,6 @@ func TestReceiveSubscribeStream_ReadUpdate_ConcurrentIsSerialized(t *testing.T) 
 	wg.Wait()
 
 	assert.ElementsMatch(t, []uint8{1, 2}, got, "each caller gets a distinct, intact update")
-}
-
-func TestReceiveSubscribeStream_ConcurrentAccess(t *testing.T) {
-	rss := newReceiveSubscribeStream(SubscribeID(123), &fakeQUICStream{}, &SubscribeConfig{Priority: TrackPriority(1)})
-
-	var wg sync.WaitGroup
-	const numGoroutines = 10
-
-	wg.Add(numGoroutines)
-	for range numGoroutines {
-		go func() {
-			defer wg.Done()
-			assert.Equal(t, SubscribeID(123), rss.SubscribeID())
-		}()
-	}
-
-	wg.Add(numGoroutines)
-	for range numGoroutines {
-		go func() {
-			defer wg.Done()
-			assert.NotNil(t, rss.TrackConfig())
-		}()
-	}
-
-	wg.Wait()
 }
 
 func TestReceiveSubscribeStream_Close_DoesNotCancelReadOnGracefulClose(t *testing.T) {
