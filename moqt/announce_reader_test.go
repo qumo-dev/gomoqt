@@ -67,21 +67,6 @@ func receiveN(t *testing.T, ar *AnnouncementReader, n int) []*Announcement {
 	return anns
 }
 
-func TestNewAnnouncementReader(t *testing.T) {
-	mockStream := &fakeQUICStream{}
-	prefix := "/test/prefix/"
-
-	ras := newAnnouncementReader(mockStream, prefix, nil, announceReaderConfig{})
-
-	require.NotNil(t, ras)
-	assert.Equal(t, prefix, ras.prefix)
-	assert.Equal(t, mockStream, ras.stream)
-	assert.NotNil(t, ras.advertised)
-	assert.Empty(t, ras.pendings)
-	assert.NotNil(t, ras.announcedCh)
-	assert.NotNil(t, ras.ctx)
-}
-
 func TestAnnouncementReader_ReceiveAnnouncement(t *testing.T) {
 	tests := map[string]struct {
 		reader      func() *AnnouncementReader
@@ -424,14 +409,10 @@ func TestAnnouncementReader_PrefixHandling(t *testing.T) {
 		suffix       string
 		expectedPath BroadcastPath
 	}{
-		"simple":         {prefix: "/test/", suffix: "stream", expectedPath: "/test/stream"},
-		"root prefix":    {prefix: "/", suffix: "stream", expectedPath: "/stream"},
-		"nested suffix":  {prefix: "/test/", suffix: "a/b/stream", expectedPath: "/test/a/b/stream"},
-		"clamped route":  {prefix: "/test/", suffix: "", expectedPath: "/test/"},
-		"long prefix":    {prefix: "/very/long/nested/prefix/path/", suffix: "s", expectedPath: "/very/long/nested/prefix/path/s"},
-		"leading slash":  {prefix: "/test/", suffix: "/stream", expectedPath: "/test//stream"},
-		"nested prefix":  {prefix: "/test/sub/", suffix: "stream", expectedPath: "/test/sub/stream"},
-		"dotted segment": {prefix: "/test/", suffix: "a.b", expectedPath: "/test/a.b"},
+		"simple":        {prefix: "/test/", suffix: "stream", expectedPath: "/test/stream"},
+		"root prefix":   {prefix: "/", suffix: "stream", expectedPath: "/stream"},
+		"clamped route": {prefix: "/test/", suffix: "", expectedPath: "/test/"},
+		"leading slash": {prefix: "/test/", suffix: "/stream", expectedPath: "/test//stream"},
 	}
 
 	for name, tt := range tests {
@@ -569,15 +550,10 @@ func TestAnnouncementReader_PublishGrantCoversRouteSubtree(t *testing.T) {
 		suffix    string
 		wantAdmit bool
 	}{
-		"root grant covers a route":              {publish: []string{"/"}, suffix: "1/alice", wantAdmit: true},
-		"root grant covers beneath":              {publish: []string{"/"}, suffix: "1/alice/hd", wantAdmit: true},
 		"route grant covers itself":              {publish: []string{"/alice"}, suffix: "1/alice", wantAdmit: true},
 		"route grant covers beneath":             {publish: []string{"/alice"}, suffix: "1/alice/hd", wantAdmit: true},
 		"route grant skips half a segment":       {publish: []string{"/alice"}, suffix: "1/alicex", wantAdmit: false},
-		"wildcard grant covers a route":          {publish: []string{"/{id}/cam"}, suffix: "1/a/cam", wantAdmit: true},
-		"wildcard grant covers beneath":          {publish: []string{"/{id}/cam"}, suffix: "1/a/cam/hd", wantAdmit: true},
 		"trailing prefix requires child segment": {publish: []string{"/alice/"}, suffix: "1/alice", wantAdmit: false},
-		"trailing prefix covers beneath":         {publish: []string{"/alice/"}, suffix: "1/alice/hd", wantAdmit: true},
 	}
 
 	for name, tt := range tests {

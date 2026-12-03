@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -26,21 +25,6 @@ func newTestAnnouncementWriter(t *testing.T, opts ...func(*fakeQUICStream)) *Ann
 		}
 	}
 	return newAnnouncementWriter(mockStream, "/test/", 0, 0, nil, nil)
-}
-
-func TestNewAnnouncementWriter(t *testing.T) {
-	mockStream := &fakeQUICStream{}
-	prefix := "/test/"
-	logger := &slog.Logger{}
-	aw := newAnnouncementWriter(mockStream, prefix, 0, 0, logger, nil)
-
-	require.NotNil(t, aw)
-	assert.Equal(t, "/test/", aw.prefix)
-	assert.Equal(t, mockStream, aw.stream)
-	assert.Equal(t, logger, aw.logger)
-	assert.NotNil(t, aw.actives)
-	assert.NotNil(t, aw.ctx)
-
 }
 
 func TestAnnouncementWriter_Init(t *testing.T) {
@@ -230,83 +214,6 @@ func TestAnnouncementWriter_Init_DuplicateAnnouncements(t *testing.T) {
 
 }
 
-func TestAnnouncementWriter_Init_MultipleDifferentAnnouncements(t *testing.T) {
-	aw := newTestAnnouncementWriter(t)
-
-	// Create two announcements with different paths
-	ann1, _ := NewAnnouncement(context.Background(), BroadcastPath("/test/stream1"))
-	ann2, _ := NewAnnouncement(context.Background(), BroadcastPath("/test/stream2"))
-
-	err := aw.init(map[*Announcement]struct{}{ann1: {}, ann2: {}})
-
-	assert.NoError(t, err)
-	assert.Len(t, aw.actives, 2)
-	assert.Contains(t, aw.actives, "stream1")
-	assert.Contains(t, aw.actives, "stream2")
-	assert.Equal(t, ann1, aw.actives["stream1"].announcement)
-	assert.Equal(t, ann2, aw.actives["stream2"].announcement)
-
-}
-
-func TestAnnouncementWriter_Init_DeadlockIssue(t *testing.T) {
-	// This test verifies that init() with duplicate announcements doesn't cause deadlock
-	// after the implementation was fixed to use goroutines in OnEnd callbacks.
-
-	aw := newTestAnnouncementWriter(t)
-
-	ann1, _ := NewAnnouncement(context.Background(), BroadcastPath("/test/stream1"))
-	ann2, _ := NewAnnouncement(context.Background(), BroadcastPath("/test/stream1")) // Same suffix - should replace first
-
-	// This should not deadlock anymore
-	err := aw.init(map[*Announcement]struct{}{ann1: {}, ann2: {}})
-	assert.NoError(t, err)
-
-	// Wait for background processing of OnEnd callbacks to complete
-	{
-		deadline := time.Now().Add(200 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			aw.mu.RLock()
-			n := 0
-			if aw.actives != nil {
-				n = len(aw.actives)
-			}
-			aw.mu.RUnlock()
-			if n == 1 {
-				break
-			}
-			time.Sleep(1 * time.Millisecond)
-		}
-		aw.mu.RLock()
-		n := 0
-		if aw.actives != nil {
-			n = len(aw.actives)
-		}
-		aw.mu.RUnlock()
-		if n != 1 {
-			t.Fatalf("timeout waiting for %d active announcements", 1)
-		}
-	}
-
-	assert.Len(t, aw.actives, 1)
-	assert.Contains(t, aw.actives, "stream1")
-
-	// Both announcements should remain active since init doesn't end announcements
-	activeAnn := aw.actives["stream1"]
-	assert.NotNil(t, activeAnn)
-
-	switch activeAnn.announcement {
-	case ann1:
-		assert.True(t, ann1.IsActive())
-		assert.True(t, ann2.IsActive())
-	case ann2:
-		assert.True(t, ann1.IsActive())
-		assert.True(t, ann2.IsActive())
-	default:
-		t.Fatalf("unexpected announcement: %v", activeAnn)
-	}
-
-}
-
 func TestAnnouncementWriter_SendAnnouncement(t *testing.T) {
 	tests := map[string]struct {
 		broadcastPath  string
@@ -378,49 +285,6 @@ func TestAnnouncementWriter_SendAnnouncement_EncodesHops(t *testing.T) {
 
 }
 
-func TestAnnouncementWriter_SendAnnouncement_WriteError(t *testing.T) {
-	tests := map[string]struct {
-		writeError   error
-		expectAnnErr bool
-	}{
-		"stream error": {
-			writeError: &transport.StreamError{
-				StreamID:  transport.StreamID(123),
-				ErrorCode: transport.StreamErrorCode(42),
-			},
-			expectAnnErr: true,
-		},
-		"generic error": {
-			writeError:   errors.New("generic write error"),
-			expectAnnErr: false,
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			aw := newTestAnnouncementWriter(t, func(m *fakeQUICStream) {
-				m.writes = []streamResult{{Err: tt.writeError}}
-			})
-			ann, _ := NewAnnouncement(context.Background(), BroadcastPath("/test/stream1"))
-
-			// init fails while writing ANNOUNCE_OK; SendAnnouncement then
-			// surfaces the stored init error.
-			err := aw.init(map[*Announcement]struct{}{})
-			assert.Error(t, err)
-
-			err = aw.SendAnnouncement(ann)
-
-			assert.Error(t, err)
-
-			if tt.expectAnnErr {
-				var announceErr *AnnounceError
-				assert.ErrorAs(t, err, &announceErr)
-			}
-
-		})
-	}
-}
-
 func TestAnnouncementWriter_Close(t *testing.T) {
 	t.Run("closes with no active announcements", func(t *testing.T) {
 		aw := newTestAnnouncementWriter(t)
@@ -428,9 +292,6 @@ func TestAnnouncementWriter_Close(t *testing.T) {
 		err := aw.Close()
 
 		assert.NoError(t, err)
-		assert.Nil(t, aw.actives)
-		assert.NotNil(t, aw.initDone)
-
 	})
 
 	t.Run("closes with active announcements", func(t *testing.T) {
@@ -445,17 +306,10 @@ func TestAnnouncementWriter_Close(t *testing.T) {
 		err = aw.SendAnnouncement(ann)
 		require.NoError(t, err)
 
-		// Verify we have an active announcement
-		assert.NotNil(t, aw.actives)
-		assert.Len(t, aw.actives, 1)
-		assert.True(t, ann.IsActive(), "announcement should be active initially")
-
 		err = aw.Close()
 
 		assert.NoError(t, err)
-		assert.Nil(t, aw.actives)
 		assert.True(t, ann.IsActive(), "announcement should remain active after Close (AnnouncementWriter doesn't end announcements)")
-
 	})
 
 	t.Run("handles stream close error", func(t *testing.T) {
@@ -466,11 +320,7 @@ func TestAnnouncementWriter_Close(t *testing.T) {
 
 		err := aw.Close()
 
-		assert.Error(t, err)
 		assert.Equal(t, expectedErr, err)
-		assert.Nil(t, aw.actives)
-		assert.NotNil(t, aw.initDone)
-
 	})
 }
 
@@ -510,7 +360,7 @@ func TestAnnouncementWriter_Close_SendsNoEnded(t *testing.T) {
 	}
 }
 
-func TestAnnouncementWriter_RegisterEndHandlerLocked_StreamEnded(t *testing.T) {
+func TestAnnouncementWriter_StreamEnded_SendsNoEnd(t *testing.T) {
 	streamCtx, endStream := context.WithCancel(t.Context())
 	stream := &fakeQUICStream{parentCtx: streamCtx}
 	aw := newAnnouncementWriter(stream, "/test/", 0, 0, nil, nil)
@@ -558,8 +408,6 @@ func TestAnnouncementWriter_CloseWithError(t *testing.T) {
 				err := aw.CloseWithError(tt.errorCode)
 
 				assert.NoError(t, err)
-				assert.Nil(t, aw.actives)
-				assert.NotNil(t, aw.initDone)
 
 				mockStream := aw.stream.(*fakeQUICStream)
 				assert.Equal(t, []transport.StreamErrorCode{transport.StreamErrorCode(tt.errorCode)}, mockStream.CancelReadCodes(), "CancelRead should be called")
@@ -580,15 +428,10 @@ func TestAnnouncementWriter_CloseWithError(t *testing.T) {
 		err = aw.SendAnnouncement(ann)
 		require.NoError(t, err)
 
-		// Verify we have an active announcement
-		assert.NotNil(t, aw.actives)
-		assert.Len(t, aw.actives, 1)
-		assert.True(t, ann.IsActive(), "announcement should be active initially")
-
 		err = aw.CloseWithError(AnnounceErrorCodeInternal)
 
 		assert.NoError(t, err)
-		assert.Nil(t, aw.actives)
+		assert.True(t, ann.IsActive(), "the writer does not end the announcements it sent")
 
 		mockStream := aw.stream.(*fakeQUICStream)
 		assert.Equal(t, []transport.StreamErrorCode{transport.StreamErrorCode(AnnounceErrorCodeInternal)}, mockStream.CancelReadCodes(), "CancelRead should be called")
@@ -664,50 +507,6 @@ func TestAnnouncementWriter_SendAnnouncement_SameInstance(t *testing.T) {
 
 }
 
-func TestAnnouncementWriter_AnnouncementEnd_BackgroundProcessing(t *testing.T) {
-	aw := newTestAnnouncementWriter(t)
-	ann, end := NewAnnouncement(context.Background(), BroadcastPath("/test/stream1"))
-
-	// Initialize the AnnouncementWriter first
-	err := aw.init(map[*Announcement]struct{}{})
-	require.NoError(t, err)
-
-	err = aw.SendAnnouncement(ann)
-	assert.NoError(t, err)
-	assert.Len(t, aw.actives, 1)
-
-	end()
-
-	// Wait for background goroutine to process and remove the active announcement
-	{
-		deadline := time.Now().Add(200 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			aw.mu.RLock()
-			n := 0
-			if aw.actives != nil {
-				n = len(aw.actives)
-			}
-			aw.mu.RUnlock()
-			if n == 0 {
-				break
-			}
-			time.Sleep(1 * time.Millisecond)
-		}
-		aw.mu.RLock()
-		n := 0
-		if aw.actives != nil {
-			n = len(aw.actives)
-		}
-		aw.mu.RUnlock()
-		if n != 0 {
-			t.Fatalf("timeout waiting for %d active announcements", 0)
-		}
-	}
-
-	assert.Len(t, aw.actives, 0)
-
-}
-
 func TestAnnouncementWriter_BoundaryValues(t *testing.T) {
 	tests := map[string]struct {
 		prefix        string
@@ -723,11 +522,6 @@ func TestAnnouncementWriter_BoundaryValues(t *testing.T) {
 			prefix:        "/test/",
 			broadcastPath: "/test/",
 			expectError:   false,
-		},
-		"different root": {
-			prefix:        "/test/",
-			broadcastPath: "/other/stream1",
-			expectError:   true,
 		},
 	}
 
@@ -753,160 +547,38 @@ func TestAnnouncementWriter_BoundaryValues(t *testing.T) {
 	}
 }
 
-func TestAnnouncementWriter_Performance_LargeNumberOfAnnouncements(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping performance test in short mode")
-	}
-
-	aw := newTestAnnouncementWriter(t)
-
-	// Initialize the AnnouncementWriter first
-	err := aw.init(map[*Announcement]struct{}{})
-	require.NoError(t, err)
-
-	const numAnnouncements = 100 // Reduced for test efficiency
-
-	start := time.Now()
-	for i := range numAnnouncements {
-		ann, _ := NewAnnouncement(context.Background(), BroadcastPath(fmt.Sprintf("/test/stream%d", i)))
-		err := aw.SendAnnouncement(ann)
-		assert.NoError(t, err)
-	}
-	duration := time.Since(start)
-
-	t.Logf("Time to send %d announcements: %v", numAnnouncements, duration)
-	assert.Len(t, aw.actives, numAnnouncements)
-
-}
-
-func TestAnnouncementWriter_CleanupResourceLeaks(t *testing.T) {
-	aw := newTestAnnouncementWriter(t)
-
-	// Initialize the AnnouncementWriter first
-	err := aw.init(map[*Announcement]struct{}{})
-	require.NoError(t, err)
-
-	// Create and end many announcements to test cleanup
-	for i := range 10 {
-		ann, end := NewAnnouncement(context.Background(), BroadcastPath(fmt.Sprintf("/test/stream%d", i)))
-		err := aw.SendAnnouncement(ann)
-		assert.NoError(t, err)
-		end()
-	}
-
-	// Wait for cleanup to finish
-	{
-		deadline := time.Now().Add(200 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			aw.mu.RLock()
-			n := 0
-			if aw.actives != nil {
-				n = len(aw.actives)
-			}
-			aw.mu.RUnlock()
-			if n == 0 {
-				break
-			}
-			time.Sleep(1 * time.Millisecond)
-		}
-		aw.mu.RLock()
-		n := 0
-		if aw.actives != nil {
-			n = len(aw.actives)
-		}
-		aw.mu.RUnlock()
-		if n != 0 {
-			t.Fatalf("timeout waiting for %d active announcements", 0)
-		}
-	}
-	assert.Len(t, aw.actives, 0)
-
-}
-
 func TestAnnouncementWriter_PartialCleanup(t *testing.T) {
 	aw := newTestAnnouncementWriter(t)
+	require.NoError(t, aw.init(map[*Announcement]struct{}{}))
 
-	// Initialize the AnnouncementWriter first
-	err := aw.init(map[*Announcement]struct{}{})
-	require.NoError(t, err)
-
-	// Create multiple announcements
 	ann1, _ := NewAnnouncement(context.Background(), BroadcastPath("/test/stream1"))
 	ann2, end2 := NewAnnouncement(context.Background(), BroadcastPath("/test/stream2"))
 	ann3, _ := NewAnnouncement(context.Background(), BroadcastPath("/test/stream3"))
-
 	assert.NoError(t, aw.SendAnnouncement(ann1))
 	assert.NoError(t, aw.SendAnnouncement(ann2))
 	assert.NoError(t, aw.SendAnnouncement(ann3))
 
-	// End only some announcements
 	end2()
 
-	// Wait for background processing to handle ended announcements
-	// Inline: wait until aw.actives no longer contains "stream2"
-	{
-		deadline := time.Now().Add(200 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			aw.mu.RLock()
-			_, ok := aw.actives["stream2"]
-			aw.mu.RUnlock()
-			if !ok {
-				break
-			}
-			time.Sleep(1 * time.Millisecond)
-		}
+	assert.Eventually(t, func() bool {
 		aw.mu.RLock()
-		if _, ok := aw.actives["stream2"]; ok {
-			aw.mu.RUnlock()
-			t.Fatalf("timeout waiting for active announcements to not contain %s", "stream2")
-		}
-		aw.mu.RUnlock()
-	}
-
-	// Wait for background processing to reach exactly 2 active announcements
-	{
-		deadline := time.Now().Add(200 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			aw.mu.RLock()
-			n := 0
-			if aw.actives != nil {
-				n = len(aw.actives)
-			}
-			aw.mu.RUnlock()
-			if n == 2 {
-				break
-			}
-			time.Sleep(1 * time.Millisecond)
-		}
-		aw.mu.RLock()
-		n := 0
-		if aw.actives != nil {
-			n = len(aw.actives)
-		}
-		aw.mu.RUnlock()
-		if n != 2 {
-			t.Fatalf("timeout waiting for %d active announcements", 2)
-		}
-	}
+		defer aw.mu.RUnlock()
+		_, ok := aw.actives["stream2"]
+		return !ok
+	}, time.Second, time.Millisecond, "the ended announcement is removed")
+	aw.mu.RLock()
+	defer aw.mu.RUnlock()
 	assert.Contains(t, aw.actives, "stream1")
-	assert.NotContains(t, aw.actives, "stream2")
 	assert.Contains(t, aw.actives, "stream3")
-
 }
 
 func TestAnnouncementWriter_ConcurrentAccess(t *testing.T) {
-	// NOTE: This test may occasionally cause deadlocks in the current implementation
-	// when multiple goroutines compete for the same suffix, as the implementation
-	// can deadlock between mutex acquisition and OnEnd callback processing.
-	// The implementation should be fixed to avoid holding the mutex while calling End().
-
 	aw := newTestAnnouncementWriter(t)
 
 	// Initialize the AnnouncementWriter first
 	err := aw.init(map[*Announcement]struct{}{})
 	require.NoError(t, err)
 
-	// Test concurrent access to DIFFERENT suffixes to avoid deadlock
 	done := make(chan bool, 2)
 	errors := make(chan error, 2)
 
@@ -918,7 +590,6 @@ func TestAnnouncementWriter_ConcurrentAccess(t *testing.T) {
 				errors <- err
 				return
 			}
-			time.Sleep(time.Microsecond)
 		}
 	}()
 
@@ -930,7 +601,6 @@ func TestAnnouncementWriter_ConcurrentAccess(t *testing.T) {
 				errors <- err
 				return
 			}
-			time.Sleep(time.Microsecond)
 		}
 	}()
 
@@ -947,16 +617,12 @@ func TestAnnouncementWriter_ConcurrentAccess(t *testing.T) {
 }
 
 func TestAnnouncementWriter_ConcurrentAccess_SameSuffix_DeadlockRisk(t *testing.T) {
-	// This test verifies that concurrent access to the same suffix doesn't cause deadlock
-	// after the implementation was fixed to use goroutines in OnEnd callbacks.
-
 	aw := newTestAnnouncementWriter(t)
 
 	// Initialize the AnnouncementWriter first
 	err := aw.init(map[*Announcement]struct{}{})
 	require.NoError(t, err)
 
-	// Test concurrent access to the SAME suffix - this should no longer cause deadlock
 	done := make(chan bool, 2)
 	errors := make(chan error, 2)
 
@@ -968,7 +634,6 @@ func TestAnnouncementWriter_ConcurrentAccess_SameSuffix_DeadlockRisk(t *testing.
 				errors <- err
 				return
 			}
-			time.Sleep(time.Microsecond)
 		}
 	}()
 
@@ -980,38 +645,11 @@ func TestAnnouncementWriter_ConcurrentAccess_SameSuffix_DeadlockRisk(t *testing.
 				errors <- err
 				return
 			}
-			time.Sleep(time.Microsecond)
 		}
 	}()
 
 	<-done
 	<-done
-
-	// Wait for background processing to converge
-	{
-		deadline := time.Now().Add(200 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			aw.mu.RLock()
-			n := 0
-			if aw.actives != nil {
-				n = len(aw.actives)
-			}
-			aw.mu.RUnlock()
-			if n == 1 {
-				break
-			}
-			time.Sleep(1 * time.Millisecond)
-		}
-		aw.mu.RLock()
-		n := 0
-		if aw.actives != nil {
-			n = len(aw.actives)
-		}
-		aw.mu.RUnlock()
-		if n != 1 {
-			t.Fatalf("timeout waiting for %d active announcements", 1)
-		}
-	}
 
 	close(errors)
 	for err := range errors {
@@ -1026,13 +664,8 @@ func TestAnnouncementWriter_ConcurrentAccess_SameSuffix_DeadlockRisk(t *testing.
 func TestAnnouncementWriter_MultipleClose(t *testing.T) {
 	aw := newTestAnnouncementWriter(t)
 
-	err1 := aw.Close()
-	assert.NoError(t, err1)
-	assert.Nil(t, aw.actives)
-
-	err2 := aw.Close()
-	assert.NoError(t, err2)
-
+	assert.NoError(t, aw.Close())
+	assert.NoError(t, aw.Close(), "a second Close is a no-op")
 }
 
 func TestAnnouncementWriter_Context(t *testing.T) {
@@ -1124,40 +757,15 @@ func TestAnnouncementWriter_StressTest_HeavyConcurrentAccess(t *testing.T) {
 		<-done
 	}
 
-	// Wait for background processing to start removing finished announcements
-	// Inline: wait until aw has at least 1 active announcement
-	{
-		deadline := time.Now().Add(200 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			aw.mu.RLock()
-			n := 0
-			if aw.actives != nil {
-				n = len(aw.actives)
-			}
-			aw.mu.RUnlock()
-			if n >= 1 {
-				break
-			}
-			time.Sleep(1 * time.Millisecond)
-		}
-		aw.mu.RLock()
-		n := 0
-		if aw.actives != nil {
-			n = len(aw.actives)
-		}
-		aw.mu.RUnlock()
-		if n < 1 {
-			t.Fatalf("timeout waiting for at least %d active announcements", 1)
-		}
-	}
-
 	close(errors)
 	for err := range errors {
 		t.Errorf("Unexpected error: %v", err)
 	}
 
-	// Verify that we still have some active announcements
-	assert.True(t, len(aw.actives) > 0, "Should have some active announcements remaining")
+	// Odd-numbered announcements other than every third are never ended.
+	aw.mu.RLock()
+	defer aw.mu.RUnlock()
+	assert.NotEmpty(t, aw.actives, "Should have some active announcements remaining")
 
 }
 

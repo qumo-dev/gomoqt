@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBroadcastRegisterAndServeTrack(t *testing.T) {
+func TestBroadcast_ServeTrack(t *testing.T) {
 	broadcast := NewBroadcast()
 
 	received := make(chan *TrackWriter, 1)
@@ -29,7 +29,7 @@ func TestBroadcastRegisterAndServeTrack(t *testing.T) {
 	}
 }
 
-func TestBroadcastRemoveClosesActiveTracks(t *testing.T) {
+func TestBroadcast_Remove_ClosesActiveTracks(t *testing.T) {
 	broadcast := NewBroadcast()
 
 	started := make(chan struct{})
@@ -70,7 +70,7 @@ func TestBroadcastRemoveClosesActiveTracks(t *testing.T) {
 	}
 }
 
-func TestBroadcastRegisterReplacementClosesPreviousActiveTracks(t *testing.T) {
+func TestBroadcast_Register_ReplacementClosesPreviousActiveTracks(t *testing.T) {
 	broadcast := NewBroadcast()
 
 	started := make(chan struct{})
@@ -125,62 +125,13 @@ func TestBroadcastRegisterReplacementClosesPreviousActiveTracks(t *testing.T) {
 	}
 }
 
-func TestBroadcastClose(t *testing.T) {
-	broadcast := NewBroadcast()
-
-	started := make(chan struct{})
-	closed := make(chan struct{})
-	done := make(chan struct{})
-
-	err := broadcast.Register("video", TrackHandlerFunc(func(tw *TrackWriter) {
-		close(started)
-		<-closed
-	}))
-	require.NoError(t, err)
-
-	tw := &TrackWriter{
-		TrackName:    "video",
-		groupManager: newGroupWriterManager(),
-		onCloseTrackFunc: func() {
-			close(closed)
-		},
-	}
-
-	go func() {
-		broadcast.ServeTrack(tw)
-		close(done)
-	}()
-
-	select {
-	case <-started:
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("expected handler to start serving track")
-	}
-
-	broadcast.Close()
-
-	select {
-	case <-done:
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("expected active track to stop after Close")
-	}
-
-	// Handler should be empty; ServeTrack should fall back to NotFoundTrackHandler
-	handler := broadcast.Handler("video")
-	assert.Equal(t, reflect.ValueOf(NotFoundTrackHandler).Pointer(), reflect.ValueOf(handler).Pointer())
-}
-
-func TestBroadcastClose_Empty(t *testing.T) {
-	broadcast := NewBroadcast()
-	broadcast.Close() // should not panic
-}
-
-func TestBroadcastClose_Nil(t *testing.T) {
+func TestBroadcast_Close_Nil(t *testing.T) {
 	var broadcast *Broadcast
-	broadcast.Close() // should not panic
+
+	assert.NotPanics(t, broadcast.Close)
 }
 
-func TestBroadcastClose_MultipleHandlers(t *testing.T) {
+func TestBroadcast_Close(t *testing.T) {
 	broadcast := NewBroadcast()
 
 	videoClosed := make(chan struct{})
@@ -259,36 +210,28 @@ func TestBroadcastClose_MultipleHandlers(t *testing.T) {
 func TestBroadcast_Remove(t *testing.T) {
 	dummyHandler := TrackHandlerFunc(func(*TrackWriter) {})
 
-	tests := []struct {
-		name      string
+	tests := map[string]struct {
 		broadcast *Broadcast
 		setup     func(*Broadcast)
 		trackName TrackName
 		want      bool
 	}{
-		{
-			name:      "nil broadcast",
+		"nil broadcast": {
 			broadcast: nil,
-			setup:     func(*Broadcast) {},
 			trackName: "video",
 			want:      false,
 		},
-		{
-			name:      "empty track name",
+		"empty track name": {
 			broadcast: NewBroadcast(),
-			setup:     func(*Broadcast) {},
 			trackName: "",
 			want:      false,
 		},
-		{
-			name:      "track not found",
+		"track not found": {
 			broadcast: NewBroadcast(),
-			setup:     func(*Broadcast) {},
 			trackName: "audio",
 			want:      false,
 		},
-		{
-			name:      "track removed successfully",
+		"track removed successfully": {
 			broadcast: NewBroadcast(),
 			setup: func(b *Broadcast) {
 				_ = b.Register("video", dummyHandler)
@@ -296,8 +239,7 @@ func TestBroadcast_Remove(t *testing.T) {
 			trackName: "video",
 			want:      true,
 		},
-		{
-			name:      "multiple removes of same track",
+		"multiple removes of same track": {
 			broadcast: NewBroadcast(),
 			setup: func(b *Broadcast) {
 				_ = b.Register("video", dummyHandler)
@@ -308,16 +250,15 @@ func TestBroadcast_Remove(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			if tt.setup != nil {
 				tt.setup(tt.broadcast)
 			}
 			got := tt.broadcast.Remove(tt.trackName)
 			assert.Equal(t, tt.want, got)
 
-			if tt.broadcast != nil && got {
-				// Verify it's actually removed
+			if got {
 				assert.Equal(t, reflect.ValueOf(NotFoundTrackHandler).Pointer(), reflect.ValueOf(tt.broadcast.Handler(tt.trackName)).Pointer())
 			}
 		})
@@ -326,76 +267,67 @@ func TestBroadcast_Remove(t *testing.T) {
 
 func TestBroadcast_Register(t *testing.T) {
 	dummyHandler := TrackHandlerFunc(func(*TrackWriter) {})
+	var nilMux *TrackMux
 
-	tests := []struct {
-		name      string
+	tests := map[string]struct {
 		broadcast *Broadcast
 		trackName TrackName
 		handler   TrackHandler
 		wantErr   string
 	}{
-		{
-			name:      "valid registration",
+		"valid registration": {
 			broadcast: NewBroadcast(),
 			trackName: "video",
 			handler:   dummyHandler,
-			wantErr:   "",
 		},
-		{
-			name:      "valid registration zero value",
+		"valid registration zero value": {
 			broadcast: &Broadcast{},
 			trackName: "video",
 			handler:   dummyHandler,
-			wantErr:   "",
 		},
-		{
-			name:      "nil broadcast",
+		"nil broadcast": {
 			broadcast: nil,
 			trackName: "video",
 			handler:   dummyHandler,
 			wantErr:   "moqt: nil broadcast",
 		},
-		{
-			name:      "empty track name",
+		"empty track name": {
 			broadcast: NewBroadcast(),
 			trackName: "",
 			handler:   dummyHandler,
 			wantErr:   "moqt: track name is required",
 		},
-		{
-			name:      "nil handler",
+		"nil handler": {
 			broadcast: NewBroadcast(),
 			trackName: "video",
 			handler:   nil,
 			wantErr:   "moqt: track handler cannot be nil",
 		},
-		{
-			name:      "typed nil handler func",
+		"typed nil handler func": {
 			broadcast: NewBroadcast(),
 			trackName: "video",
 			handler:   TrackHandlerFunc(nil),
 			wantErr:   "moqt: track handler function cannot be nil",
 		},
+		"typed nil TrackMux": {
+			broadcast: NewBroadcast(),
+			trackName: "video",
+			handler:   nilMux,
+			wantErr:   "moqt: track handler TrackMux cannot be nil",
+		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			err := tt.broadcast.Register(tt.trackName, tt.handler)
 			if tt.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.wantErr)
-			} else {
-				require.NoError(t, err)
-				assert.NotNil(t, tt.broadcast.trackHandlers)
-				assert.Contains(t, tt.broadcast.trackHandlers, tt.trackName)
+				return
 			}
+			require.NoError(t, err)
+			_, found := tt.broadcast.TrackInfo("", tt.trackName)
+			assert.True(t, found, "the registered track is served")
 		})
 	}
-}
-
-func TestNewBroadcast(t *testing.T) {
-	b := NewBroadcast()
-	assert.NotNil(t, b)
-	assert.NotNil(t, b.trackHandlers)
-	assert.Empty(t, b.trackHandlers)
 }

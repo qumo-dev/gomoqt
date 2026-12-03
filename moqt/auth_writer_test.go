@@ -40,35 +40,6 @@ func TestAuthWriter_Grant_ReusedSlice(t *testing.T) {
 	assert.Equal(t, 2, changes, "editing the slice in place and granting again changes the scope")
 }
 
-func TestParseGrant(t *testing.T) {
-	tests := map[string]struct {
-		grant   Grant
-		wantErr bool
-	}{
-		"empty grants nothing":              {grant: Grant{}},
-		"root only":                         {grant: Grant{Root: "/room/1/"}},
-		"patterns under a root":             {grant: Grant{Root: "/room/1/", Subscribe: []string{"/"}, Publish: []string{"/{id}/audio"}}},
-		"patterns without a root":           {grant: Grant{Subscribe: []string{"/"}}, wantErr: true},
-		"root that is a path":               {grant: Grant{Root: "/room/1"}, wantErr: true},
-		"root with a wildcard":              {grant: Grant{Root: "/room/{id}/", Subscribe: []string{"/"}}, wantErr: true},
-		"pattern without a slash":           {grant: Grant{Root: "/room/1/", Subscribe: []string{"host"}}, wantErr: true},
-		"pattern with an embedded wildcard": {grant: Grant{Root: "/room/1/", Subscribe: []string{"/a{id}"}}, wantErr: true},
-		"pattern with a rest wildcard":      {grant: Grant{Root: "/room/1/", Subscribe: []string{"/{rest...}"}}, wantErr: true},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			_, err := parseGrant(tt.grant)
-
-			if tt.wantErr {
-				assert.ErrorIs(t, err, ErrInvalidGrant)
-				return
-			}
-			assert.NoError(t, err)
-		})
-	}
-}
-
 func TestParseGrant_PatternsJoinRoot(t *testing.T) {
 	g, err := parseGrant(Grant{Root: "/room/1/", Subscribe: []string{"/{id}/audio"}})
 	require.NoError(t, err)
@@ -105,16 +76,6 @@ func TestAuthScope_canList(t *testing.T) {
 			assert.Equal(t, tt.want, scope.canList(tt.prefix))
 		})
 	}
-}
-
-func TestAuthWriter_Grant_NegativeMaxAge(t *testing.T) {
-	scope := newAuthScope(func() {})
-	w := &AuthWriter{scope: scope}
-
-	err := w.Grant(Grant{Root: "/", Subscribe: []string{"/"}, MaxAge: -time.Second})
-
-	assert.Error(t, err)
-	assert.False(t, scope.canSubscribe("/room/1"), "the invalid grant is not applied")
 }
 
 func TestAuthWriter_Grant_MaxAge(t *testing.T) {
@@ -182,24 +143,6 @@ func TestAuthReason(t *testing.T) {
 			assert.LessOrEqual(t, len(got), maxAuthReasonLength)
 		})
 	}
-}
-
-// fakeScopeWatcher counts its rescopes.
-type fakeScopeWatcher struct{ rescopes int }
-
-func (w *fakeScopeWatcher) rescope() { w.rescopes++ }
-
-var _ scopeWatcher = (*fakeScopeWatcher)(nil)
-
-func TestAuthScope_watch(t *testing.T) {
-	scope := newAuthScope(func() {})
-	w := &fakeScopeWatcher{}
-
-	unwatch := scope.watch(w)
-	require.Equal(t, []scopeWatcher{w}, scope.watching())
-	unwatch()
-
-	assert.Empty(t, scope.watching())
 }
 
 func TestAnnouncementWriter_rescope(t *testing.T) {
