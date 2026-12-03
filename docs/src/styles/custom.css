@@ -8,6 +8,15 @@
   --sl-color-bg-nav: #111111;
   --sl-color-bg-sidebar: #111111;
   --sl-color-hairline-shade: #222222;
+
+  /* Easy to scan: smaller headings than Starlight's defaults (h2 is 2.2rem
+     there), a slightly wider column, and more room between sections. */
+  --sl-content-width: 48rem;
+  --sl-text-h1: 2.25rem;
+  --sl-text-h2: 1.5rem;
+  --sl-text-h3: 1.25rem;
+  --sl-text-h4: 1.0625rem;
+  --sl-text-h5: 1rem;
 }
 :root[data-theme="light"] {
   --sl-color-accent-low: #d1fae5;
@@ -17,4 +26,22 @@
   --sl-color-bg-nav: #ffffff;
   --sl-color-bg-sidebar: #ffffff;
   --sl-color-hairline-shade: #eeeeee;
+}
+
+.sl-markdown-content h2 {
+  margin-top: 2.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--sl-color-hairline-light);
+}
+.sl-markdown-content h3 {
+  margin-top: 2rem;
+}
+.sl-markdown-content :is(h2, h3, h4) {
+  letter-spacing: -0.01em;
+}
+.sl-markdown-content :is(p, li) {
+  color: var(--sl-color-gray-2);
+}
+.sl-markdown-content table {
+  font-size: var(--sl-text-sm);
 }

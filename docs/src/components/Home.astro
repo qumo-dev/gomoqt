@@ -1,78 +1,96 @@
 ---
-// The home page's hero and feature grid, after the Hextra home layout the
-// site used before Mintlify.
-import { Code } from "astro:components";
+// The home page: what gomoqt is and the first step, without a click. The
+// hero carries the install command and a minimal server (as hono.dev and
+// connectrpc.com do); the cards say why, after the Hextra home the site had
+// before Mintlify.
+import { Code, Icon } from "@astrojs/starlight/components";
+
+const install = "go get github.com/qumo-dev/gomoqt";
 
 const serverExample = `server := moqt.Server{
     Addr:     ":9000",
-    TrackMux: mux,
+    TrackMux: moqt.NewTrackMux(0),
     Handler: moqt.HandleFunc(func(sess *moqt.Session) {
         <-sess.Context().Done()
     }),
 }
 server.ListenAndServe()`;
 
+// Each claim links to the page that backs it.
 const features = [
   {
-    title: "Familiar API design",
-    body: "Inspired by Go's net/http. Idiomatic and intuitive to write.",
-    code: serverExample,
+    icon: "seti:go",
+    title: "Feels like net/http",
+    body: "A server, a mux and handlers. Redirects and their checks work like their HTTP namesakes.",
+    href: "/moq/server/",
   },
   {
-    title: "Pure Go: fast and lightweight",
-    body: "No cgo or native dependencies, so cross-compiling stays easy. Goroutines, channels and contexts throughout.",
-    image: "https://go.dev/blog/go-brand/Go-Logo/PNG/Go-Logo_Aqua.png",
-    imageClass: "go",
+    icon: "random",
+    title: "Every transport",
+    body: "Native QUIC, WebTransport over HTTP/3, and QMux over WebSocket for browsers without WebTransport.",
+    href: "/moq/dialer/",
   },
   {
-    title: "MoQ Lite implementation",
-    body: "Focused on the practical core today, designed to extend tomorrow.",
-    image: "/images/moq-lite-draft.png",
+    icon: "laptop",
+    title: "Go and the browser",
+    body: "@qumo/moq is the TypeScript client with the same API, kept in step with Go by an interop suite.",
+    href: "/install/ts/",
   },
   {
-    title: "MIT licensed",
-    body: "Permissive open source: use, modify and redistribute for personal or commercial projects.",
+    icon: "signal",
+    title: "Built for relays",
+    body: "Hop IDs keep routes loop-free, publishers redirect subscriptions, and GOAWAY moves clients to a new server.",
+    href: "/moq/relay/",
   },
   {
-    title: "QUIC-agnostic",
-    body: "Not tied to a specific QUIC library; uses quic-go by default.",
+    icon: "approve-check",
+    title: "Access control built in",
+    body: "Grants scope a session to path patterns; the Auth Stream grants or withdraws access on a live session.",
+    href: "https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#Grant",
   },
   {
-    title: "Ready-to-run examples",
-    body: "Tiny server and client samples take you from learning to validation in minutes.",
+    icon: "rocket",
+    title: "Ready for live media",
+    body: "MSF catalogs, media timestamps, newest-first delivery and Max Age expiry keep playback at the live edge.",
+    href: "/msf/overview/",
   },
 ];
 ---
 
 <div class="home not-content">
-  <a class="badge" href="https://github.com/qumo-dev/gomoqt">
-    <span class="dot"></span>Free, open source<span aria-hidden="true">→</span>
-  </a>
-  <h1 class="headline">Build live media<br />with MoQ in Go</h1>
-  <p class="subtitle">
-    Fast, simply designed MoQ implementation<br />for building scalable real-time apps.
-  </p>
-  <div class="actions">
-    <a class="button primary" href="/introduction/">Get Started</a>
-    <a class="button secondary" href="/install/overview/">Install</a>
+  <div class="hero">
+    <div>
+      <a class="badge" href="https://github.com/qumo-dev/gomoqt">
+        <span class="dot"></span>Free, open source<span aria-hidden="true">→</span>
+      </a>
+      <h1 class="headline">Build live media<br />with MoQ in Go</h1>
+      <p class="subtitle">
+        Fast, simply designed MoQ implementation<br />for building scalable real-time apps.
+      </p>
+      <div class="install"><Code code={install} lang="sh" /></div>
+      <div class="actions">
+        <a class="button primary" href="/install/overview/">Get Started</a>
+        <a class="button secondary" href="/introduction/">Read the docs</a>
+      </div>
+    </div>
+    <div class="sample"><Code code={serverExample} lang="go" title="main.go" /></div>
   </div>
 
   <div class="grid">
     {
       features.map((f) => (
-        <div class:list={["card", { visual: f.code || f.image }]}>
+        <a class="card" href={f.href}>
+          <span class="icon"><Icon name={f.icon} size="1.25rem" /></span>
           <h3>{f.title}</h3>
           <p>{f.body}</p>
-          {f.code && (
-            <div class="code">
-              <Code code={f.code} lang="go" theme="github-dark" />
-            </div>
-          )}
-          {f.image && <img class:list={["art", f.imageClass]} src={f.image} alt="" loading="lazy" />}
-        </div>
+        </a>
       ))
     }
   </div>
+  <p class="more">
+    Pure Go, no cgo · moq-lite-06 · connection migration · MIT licensed ·
+    <a href="https://github.com/qumo-dev/gomoqt/tree/main/examples">ready-to-run examples</a>
+  </p>
 </div>
 
 <style>
@@ -120,7 +138,30 @@ const features = [
     display: flex;
     flex-wrap: wrap;
     gap: 0.75rem;
-    margin-top: 2.5rem;
+    margin-top: 1.5rem;
+  }
+  .hero {
+    display: grid;
+    gap: 2.5rem;
+    align-items: center;
+  }
+  @media (min-width: 64rem) {
+    .hero {
+      grid-template-columns: 1.1fr 1fr;
+    }
+  }
+  .install {
+    margin-top: 2rem;
+    max-width: 26rem;
+  }
+  .more {
+    margin-top: 1.5rem;
+    text-align: center;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+  }
+  .more a {
+    color: var(--sl-color-accent);
   }
   .button {
     padding: 0.75rem 1.75rem;
@@ -166,11 +207,24 @@ const features = [
     border-radius: 1.5rem;
     background: var(--sl-color-gray-7, var(--sl-color-black));
   }
-  .card.visual {
-    min-height: 20rem;
-    background: radial-gradient(ellipse at 50% 80%, rgb(16 185 129 / 0.18), transparent);
+  .card {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+    transition: border-color 0.15s;
+  }
+  .card:hover {
+    border-color: var(--sl-color-accent);
+  }
+  .icon {
+    display: inline-flex;
+    padding: 0.5rem;
+    border-radius: 0.75rem;
+    color: var(--sl-color-accent);
+    background: var(--sl-color-accent-low);
   }
   .card h3 {
+    margin-top: 1rem;
     font-size: var(--sl-text-lg);
     font-weight: 600;
     color: var(--sl-color-white);
@@ -180,37 +234,5 @@ const features = [
     color: var(--sl-color-gray-3);
     font-size: var(--sl-text-sm);
     line-height: 1.6;
-  }
-  .code {
-    position: absolute;
-    top: 45%;
-    left: 1.5rem;
-    width: 130%;
-    border-radius: 0.5rem;
-    overflow: hidden;
-    font-size: 0.8rem;
-    box-shadow: 0 10px 30px rgb(0 0 0 / 0.3);
-  }
-  .code :global(pre) {
-    margin: 0;
-    padding: 1rem;
-  }
-  .art {
-    position: absolute;
-    top: 45%;
-    left: 1.5rem;
-    width: 120%;
-    max-width: none;
-    border-radius: 0.375rem;
-    pointer-events: none;
-  }
-  .art.go {
-    top: auto;
-    bottom: 1.5rem;
-    left: 25%;
-    width: 50%;
-  }
-  :global([data-theme="dark"]) .art {
-    opacity: 0.85;
   }
 </style>
