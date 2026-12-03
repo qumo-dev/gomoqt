@@ -984,26 +984,56 @@ func TestServer_goAway_OpenStreamError(t *testing.T) {
 	conn := &fakeStreamConn{
 		openStreams: []biStreamResult{{Err: errors.New("stream error")}},
 	}
-
 	s := &Server{}
+
 	err := s.goAway(context.Background(), conn)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "stream error")
+
+	require.ErrorContains(t, err, "stream error")
+	assert.Contains(t, conn.CloseCalls(), closeCall{
+		Code:   transport.ConnErrorCode(GoAwayTimeoutErrorCode),
+		Reason: GoAwayTimeoutErrorCode.String(),
+	}, "a connection that cannot be told to go away is closed, not left open")
 }
 
 func TestServer_goAway_ContextCanceled(t *testing.T) {
-	stream := &fakeQUICStream{}
-
 	conn := &fakeStreamConn{
-		openStreams: []biStreamResult{{Stream: stream}},
+		openStreams: []biStreamResult{{Stream: &fakeQUICStream{}}},
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // Cancel immediately
-
+	cancel()
 	s := &Server{}
-	err := s.goAway(ctx, conn)
-	assert.NoError(t, err)
+
+	_ = s.goAway(ctx, conn) // not actionable: whether GOAWAY went out first races the close
+
+	assert.Contains(t, conn.CloseCalls(), closeCall{
+		Code:   transport.ConnErrorCode(GoAwayTimeoutErrorCode),
+		Reason: GoAwayTimeoutErrorCode.String(),
+	})
+}
+
+func TestServer_Shutdown_ReturnsWhenCtxEnds(t *testing.T) {
+	s := &Server{}
+	s.init()
+	// A connection whose session never leaves keeps the connection manager
+	// open, as a stream handler that never returns does.
+	conn := &fakeStreamConn{openStreams: []biStreamResult{{Stream: &fakeQUICStream{}}}}
+	s.connManager.addConn(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- s.Shutdown(ctx) }()
+
+	select {
+	case err := <-done:
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Shutdown outlived its context (#513)")
+	}
+	assert.Contains(t, conn.CloseCalls(), closeCall{
+		Code:   transport.ConnErrorCode(GoAwayTimeoutErrorCode),
+		Reason: GoAwayTimeoutErrorCode.String(),
+	}, "the connection still open is closed")
 }
 
 func TestServer_addListener_removeListener(t *testing.T) {

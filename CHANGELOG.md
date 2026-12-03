@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`Server.Shutdown(ctx)` returns when `ctx` ends (`moqt`).** It waited for every connection to close, without selecting on `ctx`, so a client that stopped reading its GOAWAY, a connection whose GOAWAY stream could not be opened, or a session whose handlers never returned kept it running: a relay could need SIGKILL after SIGTERM. Now the connections still open when `ctx` ends, or whose GOAWAY cannot be sent, are closed with `GoAwayTimeoutErrorCode`, and `Shutdown` returns `ctx`'s error, as `http.Server.Shutdown` does. (#513)
 - **`Frame.WriteTo` reports the bytes written by a write that failed partway**, as `io.WriterTo` asks, instead of 0.
 - **One `Frame` can be written to several groups at once (`moqt`).** The wire prefix was built in the frame's own buffer, so a frame shared by subscribers whose timestamp deltas differ (a group started partway) could reach one of them with the other's prefix.
 - **`GroupWriter.WriteFrame` refuses a `Timestamp` above the largest int64** with `ErrTimestampOutOfRange`; it was sent as a negative one, which the receiver rejects.
