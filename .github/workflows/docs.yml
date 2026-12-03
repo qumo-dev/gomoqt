@@ -1,16 +1,9 @@
 name: Docs
 
-# The documentation site (docs/, Starlight), served from Cloudflare Pages,
-# project gomoqt-docs.
-#
-# - Pull request touching docs/: build it (a broken internal link or anchor
-#   fails the build) and deploy a preview; the URL is in the job summary.
-# - Push to main touching docs/: build and deploy to production.
-# - Manual run: production only from main; from another branch, a preview.
-#
-# The deploy needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
-# secrets; without them (forks, Dependabot, or before they are set) the
-# workflow stops after the build.
+# The documentation site (docs/, Starlight). Cloudflare Pages (project gomoqt,
+# connected to this repository) builds and serves it: production from main,
+# a preview for every pull request. This workflow only checks that a docs
+# change builds and that no internal link or anchor is broken.
 on:
   push:
     branches: [main]
@@ -31,7 +24,7 @@ permissions:
   contents: read
 
 jobs:
-  build-and-deploy:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -51,22 +44,3 @@ jobs:
       - name: Build (checks internal links)
         working-directory: docs
         run: npm run build
-
-      - name: Deploy to Cloudflare Pages
-        working-directory: docs
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # Pages serves the "main" deployment as production, anything else
-          # as a preview.
-          BRANCH: ${{ github.head_ref || github.ref_name }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "No Cloudflare token for this run; skipping the deploy."
-            exit 0
-          fi
-          npx --yes wrangler@4.171.0 pages project create gomoqt-docs --production-branch=main || true
-          npx --yes wrangler@4.171.0 pages deploy dist --project-name=gomoqt-docs \
-            --branch="$BRANCH" --commit-dirty=true | tee deploy.log
-          url=$(grep -oE 'https://[a-z0-9.-]+\.pages\.dev' deploy.log | tail -1)
-          echo "Deployed ($BRANCH): $url" >> "$GITHUB_STEP_SUMMARY"

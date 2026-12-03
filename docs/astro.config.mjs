@@ -3,10 +3,10 @@ import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import starlightLinksValidator from "starlight-links-validator";
 
-// The gomoqt documentation site: built by .github/workflows/docs.yml and
-// served from Cloudflare Pages (project gomoqt-docs).
+// The gomoqt documentation site, built and served by Cloudflare Pages (project
+// gomoqt, connected to this repository).
 export default defineConfig({
-  site: "https://gomoqt-docs.pages.dev",
+  site: "https://gomoqt.pages.dev",
   integrations: [
     starlight({
       title: "gomoqt",

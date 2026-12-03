@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **docs:** The documentation site moves from Mintlify to [Starlight](https://starlight.astro.build) on Cloudflare Pages, from `https://gomoqt.mintlify.site/` to `https://gomoqt-docs.pages.dev/`. The 27 pages move to `docs/src/content/docs/` with the Mintlify components converted to Starlight's (`<Columns>`/`<Card>` → `<CardGrid>`/`<Card>`/`<LinkCard>`, `<Tab>` → `<TabItem>`, `<Accordion>` → `<details>`, `<Steps>` keeps its numbered list, `<Note>`/`<Tip>` → asides); the sidebar moves from `docs.json` to `docs/astro.config.mjs`. The build fails on a broken internal link or anchor, and every pull request touching `docs/` gets a preview deployment (`.github/workflows/docs.yml`). Search is built in (Pagefind). The two in-repo references (`.github/ISSUE_TEMPLATE/config.yml`, `moqt/README.md`) follow.
+- **docs:** The documentation site moves from Mintlify to [Starlight](https://starlight.astro.build) on Cloudflare Pages, from `https://gomoqt.mintlify.site/` to `https://gomoqt.pages.dev/`. The 27 pages move to `docs/src/content/docs/` with the Mintlify components converted to Starlight's (`<Columns>`/`<Card>` → `<CardGrid>`/`<Card>`/`<LinkCard>`, `<Tab>` → `<TabItem>`, `<Accordion>` → `<details>`, `<Steps>` keeps its numbered list, `<Note>`/`<Tip>` → asides); the sidebar moves from `docs.json` to `docs/astro.config.mjs`. The build fails on a broken internal link or anchor, and Cloudflare Pages builds a preview for every pull request (`.github/workflows/docs.yml` checks the build). Search is built in (Pagefind). The two in-repo references (`.github/ISSUE_TEMPLATE/config.yml`, `moqt/README.md`) follow.
 
 ## [v0.31.0] - 2026-12-03
 
