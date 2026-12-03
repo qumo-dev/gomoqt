@@ -890,6 +890,13 @@ func TestMux_ServeAnnouncements_MultipleListeners_ReceiveAnnouncement(t *testing
 		wg.Go(func() {
 			mux.serveAnnouncements(aw2)
 		})
+		// Deferred so a failed assertion still stops both writers before the
+		// bubble exits, instead of burying it under a synctest deadlock panic.
+		defer func() {
+			cancel1()
+			cancel2()
+			wg.Wait()
+		}()
 
 		// Wait until both serveAnnouncements are ready (saw initial Write or timed out)
 		select {
@@ -927,22 +934,6 @@ func TestMux_ServeAnnouncements_MultipleListeners_ReceiveAnnouncement(t *testing
 		if !got1 || !got2 {
 			t.Fatalf("expected Write on both streams: got1=%v got2=%v", got1, got2)
 		}
-
-		// Cleanup: end the announcement and cancel writer contexts so goroutines exit
-		end()
-		cancel1()
-		cancel2()
-
-		done := make(chan struct{})
-		go func() {
-			wg.Wait()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(500 * time.Millisecond):
-			t.Fatal("serveAnnouncements goroutines did not exit in time")
-		}
 	})
 }
 
@@ -961,6 +952,12 @@ func TestMux_Announce_ClosesBusySubscriber(t *testing.T) {
 		wg.Go(func() {
 			mux.serveAnnouncements(aw)
 		})
+		// Deferred so a failed assertion still stops the writer before the
+		// bubble exits; closing an already-closed writer is a no-op.
+		defer func() {
+			_ = aw.Close()
+			wg.Wait()
+		}()
 
 		// Subscribed, the writer is stuck in its slow ANNOUNCE_OK write.
 		synctest.Wait()
@@ -981,8 +978,6 @@ func TestMux_Announce_ClosesBusySubscriber(t *testing.T) {
 		}
 		assert.Contains(t, mockStream.CancelWriteCodes(), transport.StreamErrorCode(AnnounceErrorCodeInternal),
 			"a subscriber that falls behind is closed")
-
-		wg.Wait()
 	})
 }
 

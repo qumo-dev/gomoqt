@@ -283,6 +283,17 @@ export class MockWebTransportSession implements StreamConn {
 	}
 }
 
+/** Resolves once cond holds, polling each timer turn; fails after timeoutMs. */
+async function waitUntil(cond: () => boolean, timeoutMs = 2000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (!cond()) {
+		if (Date.now() > deadline) {
+			throw new Error(`condition not met within ${timeoutMs}ms`);
+		}
+		await new Promise((resolve) => setTimeout(resolve, 1));
+	}
+}
+
 Deno.test({
 	name: "Session",
 	sanitizeOps: false,
@@ -882,7 +893,8 @@ Deno.test({
 			},
 		);
 
-		// gomoqt's NOT_SUPPORTED stream error code.
+		// The NOT_SUPPORTED stream error code on the wire, pinned here so a
+		// renumbering in error.ts fails this test.
 		const streamNotSupported = 0x45;
 		// 0x3f is the largest one-byte varint, and no stream type.
 		const unknownStreamType = 0x3f;
@@ -900,7 +912,7 @@ Deno.test({
 				const session = new Session({ transport: mock });
 				await session.ready;
 
-				await new Promise((resolve) => setTimeout(resolve, 10));
+				await waitUntil(() => (mock.acceptStreamResets[0]?.length ?? 0) > 0);
 				assertEquals(mock.acceptStreamResets[0], [streamNotSupported]);
 				await session.close();
 			},
@@ -919,7 +931,7 @@ Deno.test({
 				const session = new Session({ transport: mock });
 				await session.ready;
 
-				await new Promise((resolve) => setTimeout(resolve, 10));
+				await waitUntil(() => (mock.acceptUniStreamResets[0]?.length ?? 0) > 0);
 				assertEquals(mock.acceptUniStreamResets[0], [streamNotSupported]);
 				await session.close();
 			},
@@ -942,7 +954,7 @@ Deno.test({
 				const session = new Session({ transport: mock });
 				await session.ready;
 
-				await new Promise((resolve) => setTimeout(resolve, 10));
+				await waitUntil(() => (mock.acceptStreamResets[1]?.length ?? 0) > 0);
 				assertEquals(mock.acceptStreamResets, [[], [streamNotSupported]]);
 				await session.close();
 			},
@@ -958,11 +970,14 @@ Deno.test({
 				const session = new Session({ transport: mock });
 				await session.ready;
 
-				const raced = await Promise.race([
-					session.closed.then(() => "closed" as const),
-					new Promise<"open">((r) => setTimeout(() => r("open"), 10)),
-				]);
-				assertEquals(raced, "open");
+				let closed = false;
+				session.closed.then(() => closed = true);
+
+				await waitUntil(() => mock.acceptUniStreamResets.length === 1);
+				// The failed read and any close it caused are promise
+				// continuations, so they have run once the timer queue turns.
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				assertEquals(closed, false);
 				await session.close();
 			},
 		);
