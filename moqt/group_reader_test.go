@@ -2,7 +2,6 @@ package moqt
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"testing"
 	"time"
@@ -12,133 +11,94 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newMockReceiveStreamWithCleanup(tb testing.TB) *fakeQUICReceiveStream {
+// encodedFrames returns payloads encoded as consecutive frames of one group.
+func encodedFrames(tb testing.TB, payloads ...string) []byte {
 	tb.Helper()
-	return &fakeQUICReceiveStream{}
+	var buf bytes.Buffer
+	for _, p := range payloads {
+		f := NewFrame(len(p))
+		_, _ = f.Write([]byte(p))
+		require.NoError(tb, f.encode(&buf, 0))
+	}
+	return buf.Bytes()
 }
 
-func TestNewReceiveGroupStream(t *testing.T) {
-	tests := map[string]struct {
-		sequence    GroupSequence
-		expectValid bool
-	}{
-		"valid creation": {
-			sequence:    GroupSequence(123),
-			expectValid: true,
-		},
-		"zero sequence": {
-			sequence:    GroupSequence(0),
-			expectValid: true,
-		},
-		"large sequence": {
-			sequence:    GroupSequence(4294967295),
-			expectValid: true,
-		},
-	}
+func TestGroupReader_GroupSequence(t *testing.T) {
+	rgs := newGroupReader(GroupSequence(123), &fakeQUICReceiveStream{}, nil)
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			mockStream := newMockReceiveStreamWithCleanup(t)
-
-			rgs := newGroupReader(tt.sequence, mockStream, nil)
-
-			assert.NotNil(t, rgs)
-			assert.Equal(t, tt.sequence, rgs.sequence)
-			assert.Equal(t, mockStream, rgs.stream)
-			assert.Equal(t, int64(0), rgs.frameCount)
-		})
-	}
+	assert.Equal(t, GroupSequence(123), rgs.GroupSequence())
 }
 
-func TestReceiveGroupStream_GroupSequence(t *testing.T) {
-	tests := map[string]struct {
-		sequence GroupSequence
-	}{
-		"minimum value": {
-			sequence: GroupSequence(0),
-		},
-		"small value": {
-			sequence: GroupSequence(1),
-		},
-		"medium value": {
-			sequence: GroupSequence(1000),
-		},
-		"large value": {
-			sequence: GroupSequence(1000000),
-		},
-		"maximum uint64": {
-			sequence: GroupSequence(1<<(64-2) - 1), // maxVarInt8
-		},
-	}
+func TestGroupReader_ReadFrame(t *testing.T) {
+	stream := &fakeQUICReceiveStream{reads: []streamResult{{Data: encodedFrames(t, "test data")}}}
+	rgs := newGroupReader(123, stream, nil)
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			mockStream := newMockReceiveStreamWithCleanup(t)
-			rgs := newGroupReader(tt.sequence, mockStream, nil)
-
-			result := rgs.GroupSequence()
-			assert.Equal(t, tt.sequence, result)
-		})
-	}
-}
-
-func TestReceiveGroupStream_ReadFrame_EOF(t *testing.T) {
-	mockStream := &fakeQUICReceiveStream{} // empty Reads queue returns EOF
-
-	rgs := newGroupReader(GroupSequence(123), mockStream, nil)
 	frame := NewFrame(0)
-	err := rgs.ReadFrame(frame)
-	assert.Error(t, err)
-	assert.Equal(t, io.EOF, err)
-	// ReadFrame doesn't modify frame on error, so frame object should still exist
-	assert.NotNil(t, frame)
+	require.NoError(t, rgs.ReadFrame(frame))
+
+	assert.Equal(t, []byte("test data"), frame.Body())
 }
 
-func TestReceiveGroupStream_CancelRead(t *testing.T) {
+func TestGroupReader_ReadFrame_EOF(t *testing.T) {
+	rgs := newGroupReader(GroupSequence(123), &fakeQUICReceiveStream{}, nil)
+
+	err := rgs.ReadFrame(NewFrame(0))
+
+	assert.Equal(t, io.EOF, err, "io.EOF itself, the clean end of the group")
+}
+
+func TestGroupReader_ReadFrame_StreamError(t *testing.T) {
+	strErr := &transport.StreamError{StreamID: 123, ErrorCode: transport.StreamErrorCode(ExpiredGroupErrorCode)}
+	stream := &fakeQUICReceiveStream{reads: []streamResult{{Err: strErr}}}
+	rgs := newGroupReader(123, stream, nil)
+
+	err := rgs.ReadFrame(NewFrame(0))
+
+	var groupErr *GroupError
+	require.ErrorAs(t, err, &groupErr)
+	assert.Equal(t, ExpiredGroupErrorCode, groupErr.GroupErrorCode())
+}
+
+func TestGroupReader_ReadFrame_OtherError(t *testing.T) {
+	stream := &fakeQUICReceiveStream{reads: []streamResult{{Err: assert.AnError}}}
+	rgs := newGroupReader(123, stream, nil)
+
+	err := rgs.ReadFrame(NewFrame(0))
+
+	assert.ErrorIs(t, err, assert.AnError)
+}
+
+func TestGroupReader_ReadFrame_NilFramePanics(t *testing.T) {
+	rgs := newGroupReader(123, &fakeQUICReceiveStream{}, nil)
+
+	assert.PanicsWithValue(t, "nil frame", func() {
+		_ = rgs.ReadFrame(nil)
+	})
+}
+
+func TestGroupReader_CancelRead(t *testing.T) {
 	tests := map[string]struct {
-		errorCode   GroupErrorCode
 		withManager bool
 	}{
-		"internal group error without manager": {
-			errorCode:   InternalGroupErrorCode,
-			withManager: false,
-		},
-		"out of range error without manager": {
-			errorCode:   NotFoundGroupErrorCode,
-			withManager: false,
-		},
-		"expired group error without manager": {
-			errorCode:   ExpiredGroupErrorCode,
-			withManager: false,
-		},
-		"internal group error with manager": {
-			errorCode:   InternalGroupErrorCode,
-			withManager: true,
-		},
+		"without manager": {withManager: false},
+		"with manager":    {withManager: true},
 	}
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			mockStream := &fakeQUICReceiveStream{}
-
+			stream := &fakeQUICReceiveStream{}
 			var mgr *groupReaderManager
 			if tt.withManager {
 				mgr = newGroupReaderManager()
 			}
-
-			rgs := newGroupReader(GroupSequence(123), mockStream, mgr)
-
+			rgs := newGroupReader(GroupSequence(123), stream, mgr)
 			if tt.withManager {
-				assert.Contains(t, mgr.activeGroups, rgs)
+				require.Contains(t, mgr.activeGroups, rgs)
 			}
 
-			rgs.CancelRead(tt.errorCode)
+			rgs.CancelRead(ExpiredGroupErrorCode)
 
-			_, readErr := mockStream.Read(make([]byte, 1))
-			var cancelReadErr *transport.StreamError
-			require.ErrorAs(t, readErr, &cancelReadErr)
-			assert.Equal(t, transport.StreamErrorCode(tt.errorCode), cancelReadErr.ErrorCode)
-
+			assert.Equal(t, []transport.StreamErrorCode{transport.StreamErrorCode(ExpiredGroupErrorCode)}, stream.CancelReadCodes())
 			if tt.withManager {
 				assert.NotContains(t, mgr.activeGroups, rgs)
 			}
@@ -146,229 +106,46 @@ func TestReceiveGroupStream_CancelRead(t *testing.T) {
 	}
 }
 
-func TestReceiveGroupStream_CancelRead_MultipleCalls(t *testing.T) {
-	mockStream := &fakeQUICReceiveStream{}
+func TestGroupReader_SetReadDeadline(t *testing.T) {
+	stream := &fakeQUICReceiveStream{setReadDeadlineErr: assert.AnError}
+	rgs := newGroupReader(123, stream, nil)
 
-	rgs := newGroupReader(GroupSequence(123), mockStream, nil)
+	err := rgs.SetReadDeadline(time.Now().Add(time.Hour))
 
-	// Cancel multiple times with the same error code
-	rgs.CancelRead(InternalGroupErrorCode)
-	rgs.CancelRead(InternalGroupErrorCode)
-
-	// Should reflect the last CancelRead invocation
-	expected := transport.StreamErrorCode(InternalGroupErrorCode)
-	_, readErr := mockStream.Read(make([]byte, 1))
-	var cancelReadErr *transport.StreamError
-	require.ErrorAs(t, readErr, &cancelReadErr)
-	assert.Equal(t, expected, cancelReadErr.ErrorCode)
-}
-
-func TestReceiveGroupStream_SetReadDeadline(t *testing.T) {
-	tests := map[string]struct {
-		setupMock func() *fakeQUICReceiveStream
-		deadline  time.Time
-		wantErr   bool
-	}{
-		"successful set deadline": {
-			setupMock: func() *fakeQUICReceiveStream {
-				return &fakeQUICReceiveStream{}
-			},
-			deadline: time.Now().Add(time.Hour),
-			wantErr:  false,
-		},
-		"set deadline with error": {
-			setupMock: func() *fakeQUICReceiveStream {
-				return &fakeQUICReceiveStream{
-					setReadDeadlineErr: assert.AnError,
-				}
-			},
-			deadline: time.Now().Add(time.Hour),
-			wantErr:  true,
-		},
-		"zero time deadline": {
-			setupMock: func() *fakeQUICReceiveStream {
-				return &fakeQUICReceiveStream{}
-			},
-			deadline: time.Time{},
-			wantErr:  false,
-		},
-		"deadline in the past": {
-			setupMock: func() *fakeQUICReceiveStream {
-				return &fakeQUICReceiveStream{}
-			},
-			deadline: time.Now().Add(-time.Hour),
-			wantErr:  false,
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			mockStream := tt.setupMock()
-			rgs := newGroupReader(123, mockStream, nil)
-
-			err := rgs.SetReadDeadline(tt.deadline)
-
-			if tt.wantErr {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestReceiveGroupStream_ReadFrame_StreamError(t *testing.T) {
-	mockStream := &fakeQUICReceiveStream{
-		reads: []streamResult{{Err: &transport.StreamError{
-			StreamID:  transport.StreamID(123),
-			ErrorCode: transport.StreamErrorCode(1),
-		}}},
-	}
-
-	rgs := newGroupReader(123, mockStream, nil)
-	frame := NewFrame(0)
-	err := rgs.ReadFrame(frame)
-	assert.Error(t, err)
-	// ReadFrame doesn't modify frame on error, so frame object should still exist
-	assert.NotNil(t, frame)
-
-	// Should be a GroupError
-	var groupErr *GroupError
-	assert.True(t, errors.As(err, &groupErr))
-}
-
-func TestGroupReader_ReadFrame(t *testing.T) {
-	tests := map[string]struct {
-		setupStream func() *fakeQUICReceiveStream
-		expectError bool
-		expectFrame bool
-	}{
-		"successful read": {
-			setupStream: func() *fakeQUICReceiveStream {
-				// Create a frame with some data
-				frame := NewFrame(10)
-				_, _ = frame.Write([]byte("test data"))
-				var buf bytes.Buffer
-				err := frame.encode(&buf, 0)
-				if err != nil {
-					panic(err)
-				}
-				data := buf.Bytes()
-
-				mockStream := &fakeQUICReceiveStream{
-					reads: []streamResult{{Data: data}},
-				}
-				return mockStream
-			},
-			expectError: false,
-			expectFrame: true,
-		},
-		"EOF": {
-			setupStream: func() *fakeQUICReceiveStream {
-				mockStream := &fakeQUICReceiveStream{}
-				return mockStream
-			},
-			expectError: true,
-			expectFrame: true, // ReadFrame doesn't modify frame on error
-		},
-		"generic error": {
-			setupStream: func() *fakeQUICReceiveStream {
-				mockStream := &fakeQUICReceiveStream{
-					reads: []streamResult{{Err: errors.New("generic decode error")}},
-				}
-				return mockStream
-			},
-			expectError: true,
-			expectFrame: true, // ReadFrame doesn't modify frame on error
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			mockStream := tt.setupStream()
-			rgs := newGroupReader(123, mockStream, nil)
-
-			frame := NewFrame(0)
-			err := rgs.ReadFrame(frame)
-			if tt.expectError {
-				assert.Error(t, err)
-				if tt.expectFrame {
-					assert.NotNil(t, frame)
-				} else {
-					assert.Nil(t, frame)
-				}
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, frame)
-			}
-		})
-	}
-
-	t.Run("nil frame panics", func(t *testing.T) {
-		mockStream := &fakeQUICReceiveStream{}
-		rgs := newGroupReader(123, mockStream, nil)
-		assert.PanicsWithValue(t, "nil frame", func() {
-			rgs.ReadFrame(nil)
-		})
-	})
+	assert.ErrorIs(t, err, assert.AnError, "the stream's error is passed on")
 }
 
 func TestGroupReader_Frames(t *testing.T) {
-	t.Run("returns iterator function", func(t *testing.T) {
-		mockStream := &fakeQUICReceiveStream{}
+	t.Run("yields every frame until the group ends", func(t *testing.T) {
+		stream := &fakeQUICReceiveStream{reads: []streamResult{{Data: encodedFrames(t, "a", "b")}, {Err: io.EOF}}}
+		rgs := newGroupReader(123, stream, nil)
 
-		rgs := newGroupReader(123, mockStream, nil)
-		iterator := rgs.Frames(nil)
-		assert.NotNil(t, iterator)
-	})
-
-	t.Run("iterates frames until error", func(t *testing.T) {
-		// Prepare a single encoded frame
-		frame := NewFrame(20)
-		_, _ = frame.Write([]byte("test"))
-
-		var buf bytes.Buffer
-		err := frame.encode(&buf, 0)
-		if err != nil {
-			t.Fatalf("failed to encode frame: %v", err)
-		}
-
-		encodedData := buf.Bytes()
-
-		mockStream := &fakeQUICReceiveStream{
-			reads: []streamResult{{Data: encodedData}},
-		}
-
-		rgs := newGroupReader(123, mockStream, nil)
-
-		frameCount := 0
-		var frames []*Frame
+		var got []string
 		for frame := range rgs.Frames(nil) {
-			frameCount++
-			// Clone the frame since GroupReader reuses the same frame object
-			frames = append(frames, frame.Clone())
-			if frameCount > 1 {
-				break
-			}
+			got = append(got, string(frame.Body()))
 		}
 
-		assert.GreaterOrEqual(t, frameCount, 1)
-		// Verify frames are not nil
-		for _, f := range frames {
-			assert.NotNil(t, f)
-		}
+		assert.Equal(t, []string{"a", "b"}, got)
 	})
 
-	t.Run("stops immediately on EOF", func(t *testing.T) {
-		mockStream := &fakeQUICReceiveStream{}
+	t.Run("reads no further once the loop breaks", func(t *testing.T) {
+		stream := &fakeQUICReceiveStream{reads: []streamResult{{Data: encodedFrames(t, "a", "b")}, {Err: io.EOF}}}
+		rgs := newGroupReader(123, stream, nil)
 
-		rgs := newGroupReader(123, mockStream, nil)
-
-		frameCount := 0
 		for range rgs.Frames(nil) {
-			frameCount++
+			break
 		}
 
-		assert.Equal(t, 0, frameCount)
+		next := NewFrame(0)
+		require.NoError(t, rgs.ReadFrame(next))
+		assert.Equal(t, []byte("b"), next.Body())
+	})
+
+	t.Run("yields nothing for an empty group", func(t *testing.T) {
+		rgs := newGroupReader(123, &fakeQUICReceiveStream{}, nil)
+
+		for range rgs.Frames(nil) {
+			t.Fatal("no frame expected")
+		}
 	})
 }

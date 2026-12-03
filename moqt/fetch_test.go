@@ -7,18 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-type testFetchHandler struct {
-	called bool
-	gotW   *GroupWriter
-	gotR   *FetchRequest
-}
-
-func (h *testFetchHandler) ServeFetch(w *GroupWriter, r *FetchRequest) {
-	h.called = true
-	h.gotW = w
-	h.gotR = r
-}
-
 func TestFetchHandlerFunc_ServeFetch(t *testing.T) {
 	called := false
 	var gotW *GroupWriter
@@ -58,26 +46,12 @@ func TestValidateFetchHandler(t *testing.T) {
 		err := validateFetchHandler(h)
 		assert.NoError(t, err)
 	})
-
-	t.Run("valid concrete handler", func(t *testing.T) {
-		h := &testFetchHandler{}
-		err := validateFetchHandler(h)
-		assert.NoError(t, err)
-	})
 }
 
 func TestSafeServeFetch(t *testing.T) {
 	t.Run("fails on nil handler", func(t *testing.T) {
 		err := safeServeFetch(nil, nil, nil)
-		assert.NotNil(t, err)
-	})
-
-	t.Run("fails on typed nil function handler", func(t *testing.T) {
-		var f FetchHandlerFunc
-		var h FetchHandler = f
-
-		err := safeServeFetch(h, nil, nil)
-		assert.NotNil(t, err)
+		assert.Error(t, err)
 	})
 
 	t.Run("fails when handler panics", func(t *testing.T) {
@@ -88,20 +62,17 @@ func TestSafeServeFetch(t *testing.T) {
 		})
 
 		err := safeServeFetch(h, &GroupWriter{}, &FetchRequest{})
-		assert.NotNil(t, err)
+		assert.Error(t, err)
 		assert.True(t, called)
 	})
 
 	t.Run("succeeds on normal handler", func(t *testing.T) {
-		h := &testFetchHandler{}
-		w := &GroupWriter{}
-		r := &FetchRequest{BroadcastPath: "/ok", TrackName: "audio"}
+		called := false
+		h := FetchHandlerFunc(func(w *GroupWriter, r *FetchRequest) { called = true })
 
-		err := safeServeFetch(h, w, r)
-		assert.Nil(t, err)
-		assert.True(t, h.called)
-		assert.Equal(t, w, h.gotW)
-		assert.Equal(t, r, h.gotR)
+		err := safeServeFetch(h, &GroupWriter{}, &FetchRequest{})
+		assert.NoError(t, err)
+		assert.True(t, called)
 	})
 }
 

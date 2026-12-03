@@ -37,21 +37,15 @@ package moqt
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
-	"log/slog"
-	"net"
 	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/quic-go/quic-go"
 )
 
 // BenchmarkFanOut_ViewerConnections measures the VIEWER-CONNECTIONS fan-out regime:
@@ -209,28 +203,7 @@ func readFanout(b *testing.B, addr string, numSubs, frameSize int, latency bool,
 // parked) so all N subscribes complete before any publisher blasts.
 func readTracksPerConnection(b *testing.B, addr string, numTracks, frameSize int, ready chan struct{}) {
 	ctx := b.Context()
-
-	client := Dialer{
-		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
-		TLSConfig: &tls.Config{InsecureSkipVerify: true},
-	}
-	// Retry dial until the asynchronously-bound listener is ready (same pattern as
-	// dialAndSubscribe).
-	dialCtx, cancelWait := context.WithTimeout(ctx, 5*time.Second)
-	var sess *Session
-	for {
-		s, derr := client.Dial(dialCtx, addr, nil)
-		if derr == nil {
-			sess = s
-			cancelWait()
-			break
-		}
-		if dialCtx.Err() != nil {
-			cancelWait()
-			b.Fatalf("dial %s: %v (listener not ready or upgrade failed)", addr, derr)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	sess := dialBenchSession(b, ctx, addr)
 
 	annRecv, err := sess.AcceptAnnounce("/")
 	if err != nil {
@@ -570,28 +543,7 @@ func setupFanoutLatencyServer(tb testing.TB, ctx context.Context, frameSize, fra
 		tb.Fatalf("frameSize must be >= 8 for latency stamping, got %d", frameSize)
 	}
 
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		tb.Fatalf("failed to find available port: %v", err)
-	}
-	addr := pc.LocalAddr().String()
-	_ = pc.Close()
-
 	mux := NewTrackMux(0)
-
-	server := &Server{
-		Addr: addr,
-		TLSConfig: &tls.Config{
-			NextProtos:         []string{NextProtoH3, NextProtoMOQ},
-			Certificates:       []tls.Certificate{generateTestCert(tb)},
-			InsecureSkipVerify: true,
-		},
-		QUICConfig: &quic.Config{Allow0RTT: true, EnableDatagrams: true},
-		TrackMux:   mux,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Handler:    HandleFunc(func(sess *Session) { <-sess.Context().Done() }),
-	}
-
 	mux.PublishFunc(ctx, "/server.broadcast", func(tw *TrackWriter) {
 		// Respond to the SUBSCRIBE explicitly with ensureOk so the viewer's
 		// Subscribe() handshake completes during dialing, BEFORE the gate blocks.
@@ -639,13 +591,7 @@ func setupFanoutLatencyServer(tb testing.TB, ctx context.Context, frameSize, fra
 		}
 	})
 
-	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, ErrServerClosed) {
-			tb.Logf("server error: %v", err)
-		}
-	}()
-
-	return server, "https://" + addr + "/broadcast"
+	return startBenchServer(tb, mux)
 }
 
 // setupMultiTrackServer starts a real QUIC/WebTransport server that publishes
@@ -653,8 +599,7 @@ func setupFanoutLatencyServer(tb testing.TB, ctx context.Context, frameSize, fra
 // each with an UNPACED publisher (no ticker) like setupSaturatingServer. QUIC flow
 // control paces each to its subscriber's drain rate. A single client subscribes to
 // all N tracks over ONE connection (see readTracksPerConnection) — the
-// tracks-per-connection regime. The server config mirrors setupSaturatingServer
-// verbatim; only the per-track publish loop differs. Each publisher is GATED on
+// tracks-per-connection regime. Each publisher is GATED on
 // ready: it ensureOks to flush the SUBSCRIBE_OK, then blocks until ready is
 // closed (by fanoutReaders, once readers are parked) before blasting. Without the
 // gate, already-blasting publishers starve later subscribes' OKs and the handshake
@@ -662,28 +607,7 @@ func setupFanoutLatencyServer(tb testing.TB, ctx context.Context, frameSize, fra
 func setupMultiTrackServer(tb testing.TB, ctx context.Context, frameSize, framesPerGroup, numTracks int, ready <-chan struct{}) (*Server, string) {
 	tb.Helper()
 
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		tb.Fatalf("failed to find available port: %v", err)
-	}
-	addr := pc.LocalAddr().String()
-	_ = pc.Close()
-
 	mux := NewTrackMux(0)
-
-	server := &Server{
-		Addr: addr,
-		TLSConfig: &tls.Config{
-			NextProtos:         []string{NextProtoH3, NextProtoMOQ},
-			Certificates:       []tls.Certificate{generateTestCert(tb)},
-			InsecureSkipVerify: true,
-		},
-		QUICConfig: &quic.Config{Allow0RTT: true, EnableDatagrams: true},
-		TrackMux:   mux,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Handler:    HandleFunc(func(sess *Session) { <-sess.Context().Done() }),
-	}
-
 	for t := range numTracks {
 		path := fmt.Sprintf("/server.t%d", t)
 		mux.PublishFunc(ctx, BroadcastPath(path), func(tw *TrackWriter) {
@@ -731,11 +655,5 @@ func setupMultiTrackServer(tb testing.TB, ctx context.Context, frameSize, frames
 		})
 	}
 
-	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, ErrServerClosed) {
-			tb.Logf("server error: %v", err)
-		}
-	}()
-
-	return server, "https://" + addr + "/moqt"
+	return startBenchServer(tb, mux)
 }

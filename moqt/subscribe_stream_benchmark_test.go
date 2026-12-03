@@ -13,17 +13,14 @@ import (
 // control-plane (per subscribe/update, not per frame), so they guard against
 // regressions and surface per-call allocations — notably the 1-byte type-prefix
 // writes ([]byte{byte(msgType)}) and the 1-byte head read (make([]byte, 1)) —
-// rather than chase data-plane throughput.
-
-// discardStream returns a transport.Stream whose Write is a no-op success, so
-// the encode path is measured with no sink allocation on the writer side.
-func discardStream() *fakeQUICStream { return &fakeQUICStream{} }
+// rather than chase data-plane throughput. A zero fakeQUICStream's Write is a
+// no-op success, so the writer side adds no sink allocation.
 
 // BenchmarkReceiveSubscribeStream_WriteOk measures writeOkLocked: it writes
 // a 1-byte SUBSCRIBE_OK type prefix ([]byte{...} — one allocation) then encodes
 // a SubscribeOkMessage to the stream. Runs once per subscribe response.
 func BenchmarkReceiveSubscribeStream_WriteOk(b *testing.B) {
-	substr := &receiveSubscribeStream{stream: discardStream()}
+	substr := &receiveSubscribeStream{stream: &fakeQUICStream{}}
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -43,7 +40,7 @@ func BenchmarkReceiveSubscribeStream_WriteOk(b *testing.B) {
 func BenchmarkReceiveSubscribeStream_WriteDrop(b *testing.B) {
 	drop := SubscribeDrop{StartGroup: 1, EndGroup: 10, ErrorCode: 0}
 	substr := &receiveSubscribeStream{
-		stream:          discardStream(),
+		stream:          &fakeQUICStream{},
 		responseStarted: true,
 	}
 
@@ -65,7 +62,7 @@ func BenchmarkSendSubscribeStream_UpdateSubscribe(b *testing.B) {
 		Priority: TrackPriority(3),
 		MaxAge:   time.Second,
 	}
-	substr := &sendSubscribeStream{stream: discardStream()}
+	substr := &sendSubscribeStream{stream: &fakeQUICStream{}}
 
 	b.ReportAllocs()
 	b.ResetTimer()

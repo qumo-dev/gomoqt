@@ -51,7 +51,6 @@ func TestFetchMessage_EncodeDecode(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			var buf bytes.Buffer
 
 			err := tc.input.Encode(&buf)
@@ -86,7 +85,6 @@ func TestFetchMessage_DecodeErrors(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			buf := bytes.NewReader(tc.data)
 			var fm message.FetchMessage
 			err := fm.Decode(buf)
@@ -104,9 +102,11 @@ func TestFetchMessage_Len(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := msg.Encode(&buf)
-	require.NoError(t, err)
+	require.NoError(t, msg.Encode(&buf))
 
-	// Len should match the payload size (excluding the message length prefix)
-	assert.Greater(t, msg.Len(), 0)
+	// Len is the body the length prefix announces, without the prefix.
+	length, err := message.ReadMessageLength(&buf)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(msg.Len()), length)
+	assert.Equal(t, msg.Len(), buf.Len())
 }

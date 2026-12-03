@@ -135,7 +135,8 @@ func TestDial_WebTransport_QUICConfig(t *testing.T) {
 					NextProtos:   []string{NextProtoH3, NextProtoMOQ},
 					Certificates: []tls.Certificate{generateTestCert(t)},
 				},
-				Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+				TrackMux: NewTrackMux(0),
+				Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 				Handler: HandleFunc(func(sess *Session) {
 					<-sess.Context().Done()
 				}),

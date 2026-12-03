@@ -45,28 +45,6 @@ func BenchmarkTrackReader_EnqueueDequeue(b *testing.B) {
 	}
 }
 
-// BenchmarkTrackReader_AcceptGroup benchmarks accepting groups with queued data
-func BenchmarkTrackReader_AcceptGroup(b *testing.B) {
-	mockStream := &fakeQUICStream{}
-	ctx := context.Background()
-	substr := newTestSendSubscribeStreamFromStream(mockStream, &SubscribeConfig{})
-	reader := newTrackReader("/test", "video", substr, func() {})
-
-	b.ReportAllocs()
-
-	for i := 0; b.Loop(); i++ {
-		// Enqueue a group for this iteration
-		mockRecvStream := &fakeQUICReceiveStream{}
-		reader.enqueueGroup(GroupSequence(i), mockRecvStream)
-
-		// Accept it immediately (non-blocking since queue has data)
-		group, err := reader.AcceptGroup(ctx)
-		if err == nil && group != nil {
-			group.CancelRead(InternalGroupErrorCode)
-		}
-	}
-}
-
 // BenchmarkTrackReader_ConcurrentAccess benchmarks concurrent enqueue/dequeue operations
 func BenchmarkTrackReader_ConcurrentAccess(b *testing.B) {
 	concurrency := []int{2, 10, 50}
@@ -115,41 +93,26 @@ func BenchmarkTrackReader_ConcurrentAccess(b *testing.B) {
 	}
 }
 
-// BenchmarkTrackWriter_OpenGroup benchmarks opening groups
+// BenchmarkTrackWriter_OpenGroup benchmarks opening and closing one group at
+// a time.
 func BenchmarkTrackWriter_OpenGroup(b *testing.B) {
-	sizes := []int{10, 100, 1000}
-
-	for _, size := range sizes {
-		b.Run(fmt.Sprintf("groups-%d", size), func(b *testing.B) {
-			mockStream := &fakeQUICStream{}
-
-			substr := newReceiveSubscribeStream(SubscribeID(1), mockStream, &SubscribeConfig{})
-
-			var streamMu sync.Mutex
-			openUniStreamFunc := func(_ context.Context) (transport.SendStream, error) {
-				streamMu.Lock()
-				defer streamMu.Unlock()
-
-				mockSendStream := &fakeQUICSendStream{}
-				return mockSendStream, nil
-			}
-
-			writer := newTrackWriter("/broadcastpath", "trackname", substr, openUniStreamFunc, func() {})
-
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for i := 0; b.Loop(); i++ {
-				group, err := writer.OpenGroup(context.Background())
-				if err == nil && group != nil {
-					_ = group.Close()
-				}
-			}
-
-			b.StopTimer()
-			_ = writer.Close()
-		})
+	substr := newReceiveSubscribeStream(SubscribeID(1), &fakeQUICStream{}, &SubscribeConfig{})
+	openUniStreamFunc := func(_ context.Context) (transport.SendStream, error) {
+		return &fakeQUICSendStream{}, nil
 	}
+	writer := newTrackWriter("/broadcastpath", "trackname", substr, openUniStreamFunc, func() {})
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		group, err := writer.OpenGroup(context.Background())
+		if err == nil && group != nil {
+			_ = group.Close()
+		}
+	}
+
+	b.StopTimer()
+	_ = writer.Close()
 }
 
 // BenchmarkTrackWriter_ConcurrentOpenGroup benchmarks concurrent group opening.
@@ -157,9 +120,8 @@ func BenchmarkTrackWriter_OpenGroup(b *testing.B) {
 // The openUniStreamFunc stand-in allocates a fresh fakeQUICSendStream per call
 // WITHOUT taking a shared mutex. Production's OpenUniStream (quic-go) draws a
 // stream from a connection-wide pool and does not serialize callers on a single
-// global lock, so the previous version's artificial streamMu inflated lock
-// contention beyond what the real transport imposes. This version measures only
-// the contention that TrackWriter itself introduces (groupManager.mu and the
+// global lock, so a shared lock here would add contention the real transport
+// does not. The benchmark measures only the contention that TrackWriter itself introduces (groupManager.mu and the
 // writer's RWMutex during OpenGroup/Close).
 func BenchmarkTrackWriter_ConcurrentOpenGroup(b *testing.B) {
 	concurrency := []int{2, 10, 50}

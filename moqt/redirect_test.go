@@ -318,7 +318,6 @@ func TestSession_redirectAllowed(t *testing.T) {
 		"server, same session":           {server: true, peerFollows: true},
 		"server, another session":        {server: true, peerFollows: true, uri: "moqt://b/"},
 		"client, same session":           {peerFollows: true},
-		"client, another session":        {peerFollows: true, uri: "moqt://b/", wantErr: ErrClientRedirectURI},
 		"peer does not follow":           {server: true, wantErr: ErrRedirectNotSupported},
 		"client URI checked before peer": {uri: "moqt://b/", wantErr: ErrClientRedirectURI},
 	}

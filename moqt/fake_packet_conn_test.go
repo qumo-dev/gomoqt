@@ -13,12 +13,11 @@ var _ net.PacketConn = (*fakeLink)(nil)
 // fakeLink is a real UDP socket whose network can be cut: while down, it
 // drops every datagram it sends or receives, as a lost network does, and
 // writes report success. It counts the datagrams it reads, to show which
-// path the server sends over, and records whether it was closed.
+// path the server sends over.
 type fakeLink struct {
 	net.PacketConn
-	down   atomic.Bool
-	reads  atomic.Int64
-	closed atomic.Bool
+	down  atomic.Bool
+	reads atomic.Int64
 }
 
 func (c *fakeLink) ReadFrom(p []byte) (int, net.Addr, error) {
@@ -39,9 +38,4 @@ func (c *fakeLink) WriteTo(p []byte, addr net.Addr) (int, error) {
 		return len(p), nil
 	}
 	return c.PacketConn.WriteTo(p, addr)
-}
-
-func (c *fakeLink) Close() error {
-	c.closed.Store(true)
-	return c.PacketConn.Close()
 }

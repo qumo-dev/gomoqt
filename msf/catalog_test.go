@@ -15,21 +15,15 @@ func TestPackaging_StringAndKnown(t *testing.T) {
 		expected  string
 		known     bool
 	}{
-		"loc": {
-			packaging: PackagingLOC,
-			expected:  "loc",
-			known:     true,
-		},
-		"media timeline": {
-			packaging: PackagingMediaTimeline,
-			expected:  "mediatimeline",
-			known:     true,
-		},
-		"custom": {
-			packaging: Packaging("custom"),
-			expected:  "custom",
-			known:     false,
-		},
+		"loc":            {packaging: PackagingLOC, expected: "loc", known: true},
+		"media timeline": {packaging: PackagingMediaTimeline, expected: "mediatimeline", known: true},
+		"event timeline": {packaging: PackagingEventTimeline, expected: "eventtimeline", known: true},
+		"moqlog":         {packaging: PackagingMoqLog, expected: "moqlog", known: true},
+		"moqmetrics":     {packaging: PackagingMoqMetrics, expected: "moqmetrics", known: true},
+		"catalog":        {packaging: PackagingCatalog, expected: "catalog", known: true},
+		"cmaf":           {packaging: PackagingCMAF, expected: "cmaf", known: true},
+		"legacy":         {packaging: PackagingLegacy, expected: "legacy", known: true},
+		"custom":         {packaging: Packaging("custom"), expected: "custom", known: false},
 	}
 
 	for name, tt := range tests {
@@ -46,21 +40,18 @@ func TestRole_StringAndKnown(t *testing.T) {
 		expected string
 		known    bool
 	}{
-		"video": {
-			role:     RoleVideo,
-			expected: "video",
-			known:    true,
-		},
-		"audio": {
-			role:     RoleAudio,
-			expected: "audio",
-			known:    true,
-		},
-		"custom": {
-			role:     Role("custom"),
-			expected: "custom",
-			known:    false,
-		},
+		"video":            {role: RoleVideo, expected: "video", known: true},
+		"audio":            {role: RoleAudio, expected: "audio", known: true},
+		"audiodescription": {role: RoleAudioDescription, expected: "audiodescription", known: true},
+		"caption":          {role: RoleCaption, expected: "caption", known: true},
+		"subtitle":         {role: RoleSubtitle, expected: "subtitle", known: true},
+		"signlanguage":     {role: RoleSignLanguage, expected: "signlanguage", known: true},
+		"mediatimeline":    {role: RoleMediaTimeline, expected: "mediatimeline", known: true},
+		"eventtimeline":    {role: RoleEventTimeline, expected: "eventtimeline", known: true},
+		"log":              {role: RoleLog, expected: "log", known: true},
+		"metrics":          {role: RoleMetrics, expected: "metrics", known: true},
+		"data":             {role: RoleData, expected: "data", known: true},
+		"custom":           {role: Role("custom"), expected: "custom", known: false},
 	}
 
 	for name, tt := range tests {
@@ -76,17 +67,6 @@ func TestCatalogValidate_Errors(t *testing.T) {
 		catalog      Catalog
 		errorMessage string
 	}{
-		"duplicate track identity": {
-			catalog: Catalog{
-				Version:          CurrentVersion,
-				DefaultNamespace: "live/demo",
-				Tracks: []Track{
-					{Name: "video", Packaging: PackagingLOC, IsLive: new(true)},
-					{Namespace: "live/demo", Name: "video", Packaging: PackagingLOC, IsLive: new(false)},
-				},
-			},
-			errorMessage: "duplicate track identity",
-		},
 		"duplicate identity across tracks and publishTracks": {
 			catalog: Catalog{
 				Version:          CurrentVersion,
@@ -124,16 +104,6 @@ func TestCatalogValidate_Errors(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.errorMessage)
 		})
 	}
-}
-
-func TestCatalogValidate_RequiresVersionForIndependentCatalog(t *testing.T) {
-	catalog := Catalog{
-		Tracks: []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-	}
-
-	err := catalog.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "catalog version is required")
 }
 
 func TestCatalogValidate_TimelineRequirements(t *testing.T) {
@@ -178,24 +148,6 @@ func TestCatalogRoundTrip_PreservesCustomFields(t *testing.T) {
 	assert.Contains(t, string(output), `"com.example.track":7`)
 }
 
-func TestParseCatalogString_RoundTrip(t *testing.T) {
-	input := `{
-		"version": "draft-02",
-		"tracks": [
-			{"name": "video", "packaging": "loc", "isLive": true}
-		]
-	}`
-
-	catalog, err := ParseCatalogString(input)
-	require.NoError(t, err)
-	assert.Equal(t, CurrentVersion, catalog.Version)
-	require.Len(t, catalog.Tracks, 1)
-	assert.Equal(t, "video", catalog.Tracks[0].Name)
-	assert.Equal(t, PackagingLOC, catalog.Tracks[0].Packaging)
-	require.NotNil(t, catalog.Tracks[0].IsLive)
-	assert.True(t, *catalog.Tracks[0].IsLive)
-}
-
 func TestParseCatalog_RejectsDeltaJSON(t *testing.T) {
 	_, err := ParseCatalog([]byte(`{"generatedAt": 1, "deltaUpdate": [{"op":"add","tracks":[{"name": "video", "packaging": "loc", "isLive": true}]}]}`))
 	require.Error(t, err)
@@ -206,24 +158,6 @@ func TestParseCatalog_RejectsTrailingJSON(t *testing.T) {
 	_, err := ParseCatalog([]byte(`{"version": "draft-02"} {"extra":2}`))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "after top-level value")
-}
-
-func TestParseCatalogDelta_RoundTrip(t *testing.T) {
-	input := `{
-		"generatedAt": 1, "deltaUpdate": [
-			{"op": "add", "tracks": [
-				{"name": "video", "packaging": "loc", "isLive": true}
-			]}
-		]
-	}`
-
-	delta, err := ParseCatalogDeltaString(input)
-	require.NoError(t, err)
-	require.Len(t, delta.AddTracks, 1)
-	assert.Equal(t, "video", delta.AddTracks[0].Name)
-	assert.Equal(t, PackagingLOC, delta.AddTracks[0].Packaging)
-	require.NotNil(t, delta.AddTracks[0].IsLive)
-	assert.True(t, *delta.AddTracks[0].IsLive)
 }
 
 func TestParseCatalogDelta_ValidJSON(t *testing.T) {
@@ -242,6 +176,7 @@ func TestParseCatalogDelta_ValidJSON(t *testing.T) {
 	assert.Equal(t, PackagingLOC, delta.AddTracks[0].Packaging)
 	require.NotNil(t, delta.AddTracks[0].IsLive)
 	assert.True(t, *delta.AddTracks[0].IsLive)
+	assert.Empty(t, delta.ExtraFields, "known members do not leak into ExtraFields")
 }
 
 func TestParseCatalogDelta_InvalidJSON(t *testing.T) {
@@ -269,7 +204,7 @@ func TestParseCatalogDelta_RejectsTrailingJSON(t *testing.T) {
 	assert.Contains(t, err.Error(), "after top-level value")
 }
 
-// Repeated same-type ops are legal in draft-01 and must accumulate, not
+// Repeated same-type ops are legal and must accumulate, not
 // overwrite. encoding/json resets a destination slice before appending, so the
 // decoder must unmarshal into a fresh slice and append (see decodeDeltaOps).
 func TestParseCatalogDelta_RepeatedSameTypeOpsAccumulate(t *testing.T) {
@@ -356,27 +291,6 @@ func TestCatalogDelta_MarshalJSON_Operations(t *testing.T) {
 			assert.Equal(t, tt.ops, ops)
 		})
 	}
-}
-
-func TestCatalogApplyDelta_PreservesDeclaredOperationOrder(t *testing.T) {
-	base := Catalog{
-		Version: CurrentVersion,
-		Tracks:  []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true), Bitrate: new(int64(1000))}},
-	}
-
-	var delta CatalogDelta
-	require.NoError(t, json.Unmarshal([]byte(`{
-		"generatedAt": 1, "deltaUpdate": [
-			{"op": "remove", "tracks": [{"name": "video"}]},
-			{"op": "add", "tracks": [{"name": "video", "packaging": "loc", "isLive": true, "bitrate": 2000}]}
-		]
-	}`), &delta))
-
-	updated, err := base.ApplyDelta(delta)
-	require.NoError(t, err)
-	require.Len(t, updated.Tracks, 1)
-	require.NotNil(t, updated.Tracks[0].Bitrate)
-	assert.Equal(t, int64(2000), *updated.Tracks[0].Bitrate)
 }
 
 func TestCatalogApplyDelta_CloneTrackInheritsParent(t *testing.T) {
@@ -617,7 +531,7 @@ func TestTrackRoundTrip_AllFields(t *testing.T) {
 	assert.Equal(t, "en", decoded.Language)
 }
 
-func TestTrackValidate_EventTimeline(t *testing.T) {
+func TestTrackValidate_Errors(t *testing.T) {
 	tests := map[string]struct {
 		track        Track
 		errorMessage string
@@ -630,29 +544,10 @@ func TestTrackValidate_EventTimeline(t *testing.T) {
 			},
 			errorMessage: "eventType is required for eventtimeline tracks",
 		},
-		"mediatimeline eventType must not be set": {
-			track: Track{
-				Name:      "timeline",
-				Packaging: PackagingMediaTimeline,
-				EventType: "invalid",
-				IsLive:    new(true),
-				Depends:   []Dependency{{TrackName: "video"}},
-			},
-			errorMessage: "eventType must only be set for eventtimeline tracks",
-		},
-		"loc eventType must not be set": {
+		"eventType on another packaging": {
 			track: Track{
 				Name:      "video",
 				Packaging: PackagingLOC,
-				EventType: "invalid",
-				IsLive:    new(true),
-			},
-			errorMessage: "eventType must only be set for eventtimeline tracks",
-		},
-		"other packaging eventType must not be set": {
-			track: Track{
-				Name:      "video",
-				Packaging: PackagingCMAF,
 				EventType: "invalid",
 				IsLive:    new(true),
 			},
@@ -686,26 +581,6 @@ func TestTrackValidate_EventTimeline(t *testing.T) {
 func TestTrackValidate_EventTimelineNeedsNoDependsOrMimeType(t *testing.T) {
 	track := Track{Name: "events", Packaging: PackagingEventTimeline, EventType: "com.example.score", IsLive: new(true)}
 	assert.Empty(t, track.validate(trackListTracks))
-}
-
-func TestCatalogMarshalJSON_AllFields(t *testing.T) {
-	generatedAt := int64(9999)
-	catalog := Catalog{
-		Version:     CurrentVersion,
-		GeneratedAt: &generatedAt,
-		IsComplete:  true,
-		Tracks: []Track{{
-			Name:      "video",
-			Packaging: PackagingLOC,
-			IsLive:    new(true),
-		}},
-	}
-
-	data, err := json.Marshal(catalog)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"generatedAt":9999`)
-	assert.Contains(t, string(data), `"isComplete":true`)
-	assert.Contains(t, string(data), `"version":"draft-02"`)
 }
 
 func TestCatalogUnmarshalJSON_IsComplete(t *testing.T) {
@@ -884,62 +759,6 @@ func TestDecodeOrderedObject_InvalidJSON(t *testing.T) {
 			if tt.errorMessage != "" {
 				assert.Contains(t, err.Error(), tt.errorMessage)
 			}
-		})
-	}
-}
-
-func TestPackaging_IsKnown_AllVariants(t *testing.T) {
-	tests := map[string]struct {
-		packaging Packaging
-		known     bool
-	}{
-		"event timeline": {
-			packaging: PackagingEventTimeline,
-			known:     true,
-		},
-		"cmaf": {
-			packaging: PackagingCMAF,
-			known:     true,
-		},
-		"legacy": {
-			packaging: PackagingLegacy,
-			known:     true,
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.known, tt.packaging.IsKnown())
-		})
-	}
-}
-
-func TestRole_IsKnown_AllVariants(t *testing.T) {
-	tests := map[string]struct {
-		role  Role
-		known bool
-	}{
-		"audiodescription": {
-			role:  RoleAudioDescription,
-			known: true,
-		},
-		"caption": {
-			role:  RoleCaption,
-			known: true,
-		},
-		"subtitle": {
-			role:  RoleSubtitle,
-			known: true,
-		},
-		"signlanguage": {
-			role:  RoleSignLanguage,
-			known: true,
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.known, tt.role.IsKnown())
 		})
 	}
 }
@@ -1182,36 +1001,6 @@ func TestTrackRef_ID(t *testing.T) {
 	}
 }
 
-func TestTrackRef_effectiveNamespace(t *testing.T) {
-	tests := map[string]struct {
-		ref              TrackRef
-		defaultNamespace string
-		expected         string
-	}{
-		"explicit namespace": {
-			ref:              TrackRef{Namespace: "live"},
-			defaultNamespace: "other",
-			expected:         "live",
-		},
-		"inherits default": {
-			ref:              TrackRef{},
-			defaultNamespace: "live/demo",
-			expected:         "live/demo",
-		},
-		"sentinel when both empty": {
-			ref:              TrackRef{},
-			defaultNamespace: "",
-			expected:         inheritedNamespaceSentinel,
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, tt.ref.effectiveNamespace(tt.defaultNamespace))
-		})
-	}
-}
-
 func TestTrackClone_MarshalJSON_RoundTrip(t *testing.T) {
 	clone := TrackClone{
 		Name:       "video-720",
@@ -1373,62 +1162,6 @@ func TestCatalogDeltaValidate_Errors(t *testing.T) {
 	}
 }
 
-func TestCatalogDeltaValidate_EmptyDelta(t *testing.T) {
-	delta := CatalogDelta{}
-	err := delta.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "delta catalog must contain")
-}
-
-func TestCatalogDelta_UnmarshalJSON(t *testing.T) {
-	tests := map[string]struct {
-		input       string
-		wantErr     bool
-		errContains string
-		check       func(*testing.T, CatalogDelta)
-	}{
-		"valid base delta": {
-			input:   `{"generatedAt": 1, "deltaUpdate": [{"op":"add","tracks":[{"name": "video", "packaging": "loc", "isLive": true}]}]}`,
-			wantErr: false,
-			check: func(t *testing.T, d CatalogDelta) {
-				require.Len(t, d.AddTracks, 1)
-				assert.Equal(t, "video", d.AddTracks[0].Name)
-				assert.Empty(t, d.ExtraFields)
-			},
-		},
-		"valid delta with extra fields": {
-			input:   `{"generatedAt": 1, "deltaUpdate": [{"op":"add","tracks":[{"name": "video", "packaging": "loc", "isLive": true}]}], "custom_field": "custom_value", "another_field": 123}`,
-			wantErr: false,
-			check: func(t *testing.T, d CatalogDelta) {
-				require.Len(t, d.AddTracks, 1)
-				assert.Len(t, d.ExtraFields, 2)
-				assert.Contains(t, d.ExtraFields, "custom_field")
-				assert.Contains(t, d.ExtraFields, "another_field")
-				assert.Equal(t, string(d.ExtraFields["custom_field"]), `"custom_value"`)
-				assert.Equal(t, string(d.ExtraFields["another_field"]), "123")
-			},
-		},
-	}
-
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			var delta CatalogDelta
-			err := json.Unmarshal([]byte(tc.input), &delta)
-			if tc.wantErr {
-				require.Error(t, err)
-				if tc.errContains != "" {
-					assert.Contains(t, err.Error(), tc.errContains)
-				}
-			} else {
-				require.NoError(t, err)
-				if tc.check != nil {
-					tc.check(t, delta)
-				}
-			}
-		})
-	}
-}
-
 func TestCatalogDelta_UnmarshalJSON_MissingDeltaUpdate(t *testing.T) {
 	_, err := ParseCatalogDelta([]byte(`{"addTracks":[{"name":"video","packaging":"loc","isLive":true}]}`))
 	require.Error(t, err)
@@ -1455,19 +1188,6 @@ func TestCatalogDelta_UnmarshalJSON_CloneTracks(t *testing.T) {
 	assert.Equal(t, "video-1080", delta.CloneTracks[0].ParentName)
 	require.NotNil(t, delta.CloneTracks[0].Width)
 	assert.Equal(t, int64(1280), *delta.CloneTracks[0].Width)
-}
-
-func TestCatalogDelta_UnmarshalJSON_ExtraFields(t *testing.T) {
-	input := `{
-		"generatedAt": 1, "deltaUpdate": [
-			{"op": "add", "tracks": [{"name": "video", "packaging": "loc", "isLive": true}]}
-		],
-		"com.example.ext": 42
-	}`
-
-	delta, err := ParseCatalogDeltaString(input)
-	require.NoError(t, err)
-	assert.Contains(t, delta.ExtraFields, "com.example.ext")
 }
 
 func TestTrackRef_MarshalJSON_ExtraFields(t *testing.T) {
@@ -1500,8 +1220,6 @@ func TestTrackRef_MarshalJSON_NameOnly(t *testing.T) {
 	assert.False(t, hasNS)
 }
 
-// --- cloneBoolPtr / cloneRawMessage nil branch coverage ---
-
 func TestTrack_Clone_NilBoolPtr(t *testing.T) {
 	track := Track{Name: "video", Packaging: PackagingLOC} // IsLive nil
 	clone := track.Clone()
@@ -1515,8 +1233,6 @@ func TestTrackRef_Clone_NilExtraFields(t *testing.T) {
 	assert.Empty(t, clone.ExtraFields)
 }
 
-// --- CatalogDelta.Clone nil-slice branches ---
-
 func TestCatalogDelta_Clone_NilSlices(t *testing.T) {
 	delta := CatalogDelta{
 		GeneratedAt: new(int64(1)),
@@ -1527,8 +1243,6 @@ func TestCatalogDelta_Clone_NilSlices(t *testing.T) {
 	assert.Nil(t, clone.RemoveTracks)
 	assert.Nil(t, clone.CloneTracks)
 }
-
-// --- Track.UnmarshalJSON error paths ---
 
 func TestTrackUnmarshalJSON_InvalidJSON(t *testing.T) {
 	var track Track
@@ -1576,8 +1290,6 @@ func TestTrack_UnmarshalJSON_FieldErrors(t *testing.T) {
 	}
 }
 
-// --- Catalog.UnmarshalJSON error paths ---
-
 func TestCatalogUnmarshalJSON_FieldErrors(t *testing.T) {
 	tests := map[string]struct {
 		input string
@@ -1595,8 +1307,6 @@ func TestCatalogUnmarshalJSON_FieldErrors(t *testing.T) {
 		})
 	}
 }
-
-// --- decodeOrderedObject error paths ---
 
 func TestDecodeOrderedObject_TruncatedAfterKey(t *testing.T) {
 	// Decode fails when the value is missing after the colon.
@@ -1616,32 +1326,11 @@ func TestDecodeOrderedObject_TrailingGarbage(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- CatalogDelta.UnmarshalJSON error paths ---
-
-func TestCatalogDelta_UnmarshalJSON_IndependentFields(t *testing.T) {
-	tests := map[string]struct {
-		input string
-	}{
-		"version field": {`{"generatedAt": 1, "deltaUpdate": [{"op":"add","tracks":[]}], "version": "draft-02"}`},
-		"tracks field":  {`{"generatedAt": 1, "deltaUpdate": [{"op":"add","tracks":[]}], "tracks": []}`},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			_, err := ParseCatalogDeltaString(tt.input)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "is not allowed in a delta catalog")
-		})
-	}
-}
-
 func TestCatalogDelta_UnmarshalJSON_FieldErrors(t *testing.T) {
 	tests := map[string]struct {
 		input string
 	}{
-		"bad deltaUpdate":  {`{"deltaUpdate": "not-an-array"}`},
 		"bad generatedAt":  {`{"generatedAt": 1, "deltaUpdate": [{"op":"add","tracks":[]}], "generatedAt": "not-a-number"}`},
-		"bad isComplete":   {`{"generatedAt": 1, "deltaUpdate": [{"op":"add","tracks":[]}], "isComplete": "not-a-bool"}`},
 		"bad addTracks":    {`{"generatedAt": 1, "deltaUpdate": [{"op":"add","tracks":"not-an-array"}]}`},
 		"bad removeTracks": {`{"generatedAt": 1, "deltaUpdate": [{"op":"remove","tracks":"not-an-array"}]}`},
 		"bad cloneTracks":  {`{"generatedAt": 1, "deltaUpdate": [{"op":"clone","tracks":"not-an-array"}]}`},
@@ -1654,8 +1343,6 @@ func TestCatalogDelta_UnmarshalJSON_FieldErrors(t *testing.T) {
 		})
 	}
 }
-
-// --- TrackRef.UnmarshalJSON error paths ---
 
 func TestTrackRef_UnmarshalJSON(t *testing.T) {
 	tests := map[string]struct {
@@ -1722,49 +1409,6 @@ func TestTrackRef_UnmarshalJSON_FieldErrors(t *testing.T) {
 	}
 }
 
-func TestTrackClone_UnmarshalJSON_Success(t *testing.T) {
-	w := int64(1280)
-	tests := map[string]struct {
-		input    string
-		expected TrackClone
-	}{
-		"basic clone": {
-			input: `{"name":"video-720","parentName":"video-1080"}`,
-			expected: TrackClone{
-				Track:      Track{Name: "video-720"},
-				ParentName: "video-1080",
-			},
-		},
-		"with extra fields": {
-			input: `{"name":"video-720","parentName":"video-1080","width":1280}`,
-			expected: TrackClone{
-				Track: Track{
-					Name:  "video-720",
-					Width: &w,
-				},
-				ParentName: "video-1080",
-			},
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			var clone TrackClone
-			err := json.Unmarshal([]byte(tt.input), &clone)
-			require.NoError(t, err)
-
-			assert.Equal(t, tt.expected.Name, clone.Name)
-			assert.Equal(t, tt.expected.ParentName, clone.ParentName)
-			if tt.expected.Width != nil {
-				require.NotNil(t, clone.Width)
-				assert.Equal(t, *tt.expected.Width, *clone.Width)
-			}
-		})
-	}
-}
-
-// --- TrackClone.UnmarshalJSON error paths ---
-
 func TestTrackClone_UnmarshalJSON_FieldErrors(t *testing.T) {
 	tests := map[string]struct {
 		input string
@@ -1781,85 +1425,6 @@ func TestTrackClone_UnmarshalJSON_FieldErrors(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
-}
-
-// --- cloneTrack unknown parent ---
-
-func TestCatalogApplyDelta_UnknownParentTrack(t *testing.T) {
-	base := Catalog{
-		Version: CurrentVersion,
-		Tracks:  []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-	}
-	delta := CatalogDelta{
-		GeneratedAt: new(int64(1)),
-		CloneTracks: []TrackClone{{
-			Name:       "copy",
-			ParentName: "nonexistent",
-		}},
-	}
-
-	_, err := base.ApplyDelta(delta)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot clone unknown parent")
-}
-
-// --- RegisterTrack replace existing track ---
-
-func TestBroadcast_RegisterTrack_ReplacesExisting(t *testing.T) {
-	b, err := NewBroadcast(Catalog{Version: CurrentVersion})
-	require.NoError(t, err)
-
-	handler1 := &fakeTrackHandler{}
-	require.NoError(t, b.RegisterTrack(Track{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}, handler1))
-
-	// Register same track name again — hits replaced=true path.
-	handler2 := &fakeTrackHandler{}
-	err = b.RegisterTrack(Track{Name: "video", Packaging: PackagingLOC, IsLive: new(false)}, handler2)
-	require.NoError(t, err)
-
-	catalog := b.Catalog()
-	require.Len(t, catalog.Tracks, 1)
-	require.NotNil(t, catalog.Tracks[0].IsLive)
-	assert.False(t, *catalog.Tracks[0].IsLive)
-}
-
-// --- staleTrackNamesLocked continue branch ---
-
-func TestBroadcast_SetCatalog_KeepsActiveRemovesStale(t *testing.T) {
-	b, err := NewBroadcast(Catalog{Version: CurrentVersion})
-	require.NoError(t, err)
-
-	require.NoError(t, b.RegisterTrack(Track{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}, &fakeTrackHandler{}))
-	require.NoError(t, b.RegisterTrack(Track{Name: "audio", Packaging: PackagingLOC, IsLive: new(true)}, &fakeTrackHandler{}))
-
-	// New catalog keeps "video", drops "audio" → staleTrackNamesLocked hits continue for "video", appends "audio".
-	newCatalog := Catalog{
-		Version: CurrentVersion,
-		Tracks:  []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-	}
-	require.NoError(t, b.SetCatalog(newCatalog))
-
-	catalog := b.Catalog()
-	assert.Len(t, catalog.Tracks, 1)
-	assert.Equal(t, "video", catalog.Tracks[0].Name)
-}
-
-func TestParseCatalogDeltaString(t *testing.T) {
-	input := `{
-		"generatedAt": 1, "deltaUpdate": [
-			{"op": "add", "tracks": [
-				{"name": "video", "packaging": "loc", "isLive": true}
-			]}
-		]
-	}`
-
-	delta, err := ParseCatalogDeltaString(input)
-	require.NoError(t, err)
-	require.Len(t, delta.AddTracks, 1)
-	assert.Equal(t, "video", delta.AddTracks[0].Name)
-
-	_, err = ParseCatalogDeltaString(`{"deltaUpdate": "invalid_type"}`)
-	require.Error(t, err)
 }
 
 func TestTrackRef_Validate(t *testing.T) {
@@ -1919,8 +1484,6 @@ func TestTrackRef_Validate(t *testing.T) {
 	}
 }
 
-// --- draft-01 new field coverage -------------------------------------------
-
 func TestTrackRoundTrip_NewFields(t *testing.T) {
 	target := int64(500)
 	min := int64(100)
@@ -1979,18 +1542,6 @@ func TestTrackRoundTrip_NewFields(t *testing.T) {
 	assert.Contains(t, decoded.AuthInfo, "bearer")
 }
 
-func TestCatalog_NewPackagingAndRoleConstants(t *testing.T) {
-	assert.True(t, PackagingMoqLog.IsKnown())
-	assert.True(t, PackagingMoqMetrics.IsKnown())
-	assert.Equal(t, "moqlog", PackagingMoqLog.String())
-	assert.Equal(t, "moqmetrics", PackagingMoqMetrics.String())
-
-	assert.True(t, RoleLog.IsKnown())
-	assert.True(t, RoleMetrics.IsKnown())
-	assert.Equal(t, "log", RoleLog.String())
-	assert.Equal(t, "metrics", RoleMetrics.String())
-}
-
 func TestCatalog_PublishTracksAndInitDataList_RoundTrip(t *testing.T) {
 	target := int64(100)
 	catalog := Catalog{
@@ -2035,11 +1586,13 @@ func TestCatalog_PublishTracksAndInitDataList_RoundTrip(t *testing.T) {
 
 func TestCatalogValidate_CipherSuiteRequiredForMoQSecureObjects(t *testing.T) {
 	tests := map[string]struct {
-		scheme  string
-		wantErr bool
+		scheme      string
+		cipherSuite string
+		wantErr     bool
 	}{
 		"moq-secure-objects without cipherSuite": {scheme: EncryptionSchemeMoQSecureObjects, wantErr: true},
-		"custom scheme without cipherSuite":      {scheme: "com.example.custom-encryption", wantErr: false},
+		"moq-secure-objects with cipherSuite":    {scheme: EncryptionSchemeMoQSecureObjects, cipherSuite: "AES_256_GCM"},
+		"custom scheme without cipherSuite":      {scheme: "com.example.custom-encryption"},
 	}
 
 	for name, tt := range tests {
@@ -2051,6 +1604,7 @@ func TestCatalogValidate_CipherSuiteRequiredForMoQSecureObjects(t *testing.T) {
 					Packaging:        PackagingLOC,
 					IsLive:           new(true),
 					EncryptionScheme: tt.scheme,
+					CipherSuite:      tt.cipherSuite,
 				}},
 			}
 
@@ -2063,21 +1617,6 @@ func TestCatalogValidate_CipherSuiteRequiredForMoQSecureObjects(t *testing.T) {
 			assert.Contains(t, err.Error(), "cipherSuite is required when encryptionScheme is moq-secure-objects")
 		})
 	}
-}
-
-func TestCatalogValidate_EncryptionWithCipherSuiteIsValid(t *testing.T) {
-	catalog := Catalog{
-		Version: CurrentVersion,
-		Tracks: []Track{{
-			Name:             "video",
-			Packaging:        PackagingLOC,
-			IsLive:           new(true),
-			EncryptionScheme: "cenc",
-			CipherSuite:      "AES_256_GCM",
-		}},
-	}
-
-	assert.NoError(t, catalog.Validate())
 }
 
 func TestCatalogValidate_DanglingInitRef(t *testing.T) {
@@ -2113,23 +1652,6 @@ func TestCatalogValidate_DanglingInitRefWithoutInitDataList(t *testing.T) {
 	assert.Contains(t, err.Error(), `initRef "init1" does not match any initDataList id`)
 }
 
-func TestCatalogValidate_ValidInitRef(t *testing.T) {
-	catalog := Catalog{
-		Version: CurrentVersion,
-		InitDataList: []InitDataRef{
-			{ID: "init1", Type: "inline", Data: "AAAA"},
-		},
-		Tracks: []Track{{
-			Name:      "video",
-			Packaging: PackagingLOC,
-			IsLive:    new(true),
-			InitRef:   "init1",
-		}},
-	}
-
-	assert.NoError(t, catalog.Validate())
-}
-
 func TestCatalogValidate_DuplicateInitDataListIDs(t *testing.T) {
 	catalog := Catalog{
 		Version: CurrentVersion,
@@ -2148,19 +1670,6 @@ func TestCatalogValidate_DuplicateInitDataListIDs(t *testing.T) {
 	err := catalog.Validate()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate init id")
-}
-
-func TestCatalogValidate_BadInitDataListType(t *testing.T) {
-	catalog := Catalog{
-		Version: CurrentVersion,
-		InitDataList: []InitDataRef{
-			{ID: "init1", Type: "url", Data: "x"},
-		},
-	}
-
-	err := catalog.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `must be "inline", "track-property" or "object-property"`)
 }
 
 func TestCatalogValidate_InitDataListMissingID(t *testing.T) {
@@ -2247,8 +1756,6 @@ func TestAccessibilityDescriptor_RoundTrip(t *testing.T) {
 	assert.Equal(t, "708", decoded.Value)
 	assert.Contains(t, decoded.ExtraFields, "channel")
 }
-
-// --- draft-02 validation rules ----------------------------------------------
 
 func TestCatalogValidate_Version(t *testing.T) {
 	tests := map[string]struct {

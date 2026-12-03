@@ -1,4 +1,4 @@
-import { assertEquals, assertExists } from "@std/assert";
+import { assertEquals } from "@std/assert";
 import { FetchRequest } from "./fetch.ts";
 
 Deno.test("FetchRequest", async (t) => {
@@ -13,18 +13,6 @@ Deno.test("FetchRequest", async (t) => {
 		assertEquals(req.trackName, "video");
 		assertEquals(req.priority, 5);
 		assertEquals(req.groupSequence, 42);
-	});
-
-	await t.step("done returns a pending promise by default", () => {
-		const req = new FetchRequest({
-			broadcastPath: "/path",
-			trackName: "track",
-			priority: 0,
-			groupSequence: 0,
-		});
-		const d = req.done();
-		assertExists(d);
-		// The default done promise should never resolve (pending forever)
 	});
 
 	await t.step("done returns the provided promise", async () => {

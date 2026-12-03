@@ -13,10 +13,11 @@ import (
 
 func TestReadSubscribeResponse_AllTypes(t *testing.T) {
 	tests := map[string]struct {
-		build   func(t *testing.T) []byte
-		wantOK  bool
-		wantEnd bool
-		wantErr bool
+		build    func(t *testing.T) []byte
+		wantOK   bool
+		wantEnd  bool
+		wantDrop bool
+		wantErr  bool
 	}{
 		"subscribe ok": {
 			build: func(t *testing.T) []byte {
@@ -42,6 +43,7 @@ func TestReadSubscribeResponse_AllTypes(t *testing.T) {
 				}).Encode(&b))
 				return append([]byte{byte(message.MessageTypeSubscribeDrop)}, b.Bytes()...)
 			},
+			wantDrop: true,
 		},
 		"unknown type": {
 			build:   func(t *testing.T) []byte { return []byte{0x09} },
@@ -67,13 +69,12 @@ func TestReadSubscribeResponse_AllTypes(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantOK, resp.ok != nil)
 			assert.Equal(t, tt.wantEnd, resp.end != nil)
+			assert.Equal(t, tt.wantDrop, resp.drop != nil)
 		})
 	}
 }
 
-// TestSendSubscribeStream_ReadSubscribeResponses_EndAndDrop drives the
-// background reader with OK, END, and DROP messages and asserts the
-// subscriber-side state transitions (resolvedStart, ended, drops).
+// The response reader applies OK, END and DROP to the subscription.
 func TestSendSubscribeStream_ReadSubscribeResponses_EndAndDrop(t *testing.T) {
 	var buf bytes.Buffer
 
@@ -106,26 +107,14 @@ func TestSendSubscribeStream_ReadSubscribeResponses_EndAndDrop(t *testing.T) {
 		t.Fatal("readSubscribeResponses did not drain the stream")
 	}
 
-	assert.True(t, substr.okReceived, "OK should mark okReceived")
-	assert.Equal(t, GroupSequence(5), substr.resolvedStart)
-	assert.Equal(t, GroupSequence(5), substr.resolvedStartGroup(), "getter mirrors field")
-	assert.True(t, substr.hasEnded(), "END should mark ended")
-	assert.Equal(t, GroupSequence(11), substr.endGroup)
+	start, ok := substr.resolvedStartOK()
+	assert.True(t, ok, "OK resolves the start")
+	assert.Equal(t, GroupSequence(5), start)
+	end, ended := substr.end()
+	assert.True(t, ended, "END ends the track")
+	assert.Equal(t, GroupSequence(11), end)
 
 	drops := substr.pendingDrops()
 	require.Len(t, drops, 1)
 	assert.Equal(t, SubscribeDrop{StartGroup: 2, EndGroup: 3, ErrorCode: 4}, drops[0])
-}
-
-// TestSendSubscribeStream_SetEnd_Direct exercises the setEnd path (used when
-// the first publisher response is SUBSCRIBE_END with no preceding OK).
-func TestSendSubscribeStream_SetEnd_Direct(t *testing.T) {
-	stream := &fakeQUICStream{}
-	substr := newSendSubscribeStream(SubscribeID(2), stream, &SubscribeConfig{})
-
-	substr.setEnd(GroupSequence(42))
-
-	assert.True(t, substr.ended)
-	assert.Equal(t, GroupSequence(42), substr.endGroup)
-
 }

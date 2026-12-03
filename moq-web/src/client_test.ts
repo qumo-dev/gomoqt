@@ -1,9 +1,6 @@
 import { assertEquals, assertExists, assertRejects } from "@std/assert";
 import { FakeTime } from "@std/testing/time";
 
-// Note: This test file uses simplified unit testing approach.
-// Full integration tests with Session would require complex mock data encoding.
-
 // Mock WebTransport for testing
 // deno-lint-ignore-file no-explicit-any
 class MockWebTransport implements WebTransport {
@@ -76,15 +73,7 @@ class MockWebTransport implements WebTransport {
 	}
 }
 
-// Save original WebTransport
-const OriginalWebTransport = (globalThis as any).WebTransport;
-
-// Setup mock WebTransport globally
-(globalThis as any).WebTransport = MockWebTransport;
-
-// Import after setting up mocks
 import { ALPN, Client, connect, connectAny } from "./client.ts";
-import { TrackMux } from "./track_mux.ts";
 import type { ConnectInit } from "./options.ts";
 
 Deno.test("connect - uses default WebTransport options", async () => {
@@ -128,16 +117,38 @@ Deno.test("connect - merges custom transportOptions", async () => {
 	assertEquals(capturedOptions!.requireUnreliable, true);
 });
 
-Deno.test("connect - accepts URL object", () => {
-	const p = connect(new URL("https://example.com"));
-	p.catch(() => {});
-	assertExists(p);
+Deno.test("connect opens the global WebTransport when given no transportFactory", async () => {
+	const opened: string[] = [];
+	const original = (globalThis as any).WebTransport;
+	(globalThis as any).WebTransport = class extends MockWebTransport {
+		constructor(url: string | URL, options?: WebTransportOptions) {
+			super(url, options);
+			opened.push(String(url));
+		}
+	};
+	try {
+		const session = await connect(new URL("https://example.com/moq"));
+		await session.close();
+	} finally {
+		(globalThis as any).WebTransport = original;
+	}
+
+	assertEquals(opened, ["https://example.com/moq"]);
 });
 
-Deno.test("connect - accepts mux in init", () => {
-	const p = connect("https://example.com", { mux: new TrackMux() });
-	p.catch(() => {});
-	assertExists(p);
+Deno.test("Client.dial connects with the init it was made with", async () => {
+	const opened: string[] = [];
+	const client = new Client({
+		transportFactory: (u, o) => {
+			opened.push(String(u));
+			return new MockWebTransport(u, o);
+		},
+	});
+
+	const session = await client.dial("https://example.com");
+	await session.close();
+
+	assertEquals(opened, ["https://example.com"]);
 });
 
 Deno.test("connect - propagates transport errors", async () => {
@@ -156,31 +167,6 @@ Deno.test("connect - propagates transport errors", async () => {
 			}),
 		Error,
 	);
-});
-
-Deno.test("connect - passes onGoaway to session", async () => {
-	let received: string | undefined;
-	const init: ConnectInit = {
-		onGoaway: (uri) => {
-			received = uri;
-		},
-		transportFactory: (u, o) => new MockWebTransport(u, o),
-	};
-
-	try {
-		await connect("https://example.com", init);
-	} catch {
-		// Expected
-	}
-	assertEquals(received, undefined);
-});
-
-// Back-compat: Client shim still works
-Deno.test("Client shim - dial() delegates to connect()", () => {
-	const client = new Client();
-	assertExists(client.dial);
-	const p = client.dial("https://example.com");
-	p.catch(() => {});
 });
 
 Deno.test("Client - ALPN constant is moq-lite-06", () => {
@@ -361,11 +347,6 @@ Deno.test("connectAny lets a webSocketURL that throws reject with its own error"
 	);
 
 	assertEquals(got, err);
-});
-
-// Restore original WebTransport after all tests
-Deno.test("Client - Cleanup", () => {
-	(globalThis as any).WebTransport = OriginalWebTransport;
 });
 
 /**

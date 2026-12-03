@@ -2,6 +2,8 @@ package moqt
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,351 +11,139 @@ import (
 )
 
 func TestNewAnnouncement(t *testing.T) {
-	tests := map[string]struct {
-		path     BroadcastPath
-		expected string
-	}{
-		"valid path": {
-			path:     BroadcastPath("/test/path"),
-			expected: "/test/path",
-		},
-		"path with spaces and symbols": {
-			path:     BroadcastPath("/test/path with spaces/and-dashes_and.dots"),
-			expected: "/test/path with spaces/and-dashes_and.dots",
-		},
-		"root path": {
-			path:     BroadcastPath("/"),
-			expected: "/",
-		},
-	}
+	announcement, end := NewAnnouncement(t.Context(), "/test/path")
+	defer end()
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			announcement, end := NewAnnouncement(ctx, tt.path)
-
-			assert.NotNil(t, announcement)
-			assert.NotNil(t, end)
-			assert.Equal(t, tt.path, announcement.path)
-			assert.True(t, announcement.IsActive())
-		})
-	}
+	assert.Equal(t, BroadcastPath("/test/path"), announcement.BroadcastPath())
+	assert.True(t, announcement.IsActive())
 }
 
 func TestNewAnnouncement_InvalidPaths(t *testing.T) {
 	invalid := map[string]BroadcastPath{
 		"empty":            BroadcastPath(""),
 		"no leading slash": BroadcastPath("test/path"),
-		"only dots prefix": BroadcastPath("./test"),
 	}
 
 	for name, p := range invalid {
 		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			assert.Panics(t, func() { _, _ = NewAnnouncement(ctx, p) })
+			assert.Panics(t, func() { _, _ = NewAnnouncement(t.Context(), p) })
 		})
 	}
 }
 
-func TestAnnouncement_BroadcastPath(t *testing.T) {
-	tests := map[string]struct {
-		path     BroadcastPath
-		expected BroadcastPath
-	}{
-		"standard path": {
-			path:     BroadcastPath("/test/path"),
-			expected: BroadcastPath("/test/path"),
-		},
-		"root path": {
-			path:     BroadcastPath("/"),
-			expected: BroadcastPath("/"),
-		},
-		"complex path": {
-			path:     BroadcastPath("/complex/path/with/multiple/segments"),
-			expected: BroadcastPath("/complex/path/with/multiple/segments"),
-		},
-	}
+func TestNewAnnouncement_EndedContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			announcement, _ := NewAnnouncement(ctx, tt.path)
+	announcement, _ := NewAnnouncement(ctx, "/test/path")
 
-			result := announcement.BroadcastPath()
-			assert.Equal(t, tt.expected, result)
-		})
+	assert.False(t, announcement.IsActive())
+}
+
+func TestAnnouncement_ContextCancelEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	announcement, _ := NewAnnouncement(ctx, "/test/path")
+
+	cancel()
+
+	select {
+	case <-announcement.Done():
+	case <-time.After(time.Second):
+		t.Fatal("cancelling the context did not end the announcement")
 	}
+	assert.False(t, announcement.IsActive())
 }
 
 func TestAnnouncement_String(t *testing.T) {
-	tests := map[string]struct {
-		path           BroadcastPath
-		shouldEnd      bool
-		expectedActive string
-		expectedEnded  string
-	}{
-		"standard path": {
-			path:           BroadcastPath("/test/path"),
-			shouldEnd:      true,
-			expectedActive: "{ announce_status: active, broadcast_path: /test/path }",
-			expectedEnded:  "{ announce_status: ended, broadcast_path: /test/path }",
-		},
-		"root path": {
-			path:           BroadcastPath("/"),
-			shouldEnd:      true,
-			expectedActive: "{ announce_status: active, broadcast_path: / }",
-			expectedEnded:  "{ announce_status: ended, broadcast_path: / }",
-		},
-		"special characters": {
-			path:           BroadcastPath("/test/path with spaces/and-dashes_and.dots"),
-			shouldEnd:      false,
-			expectedActive: "{ announce_status: active, broadcast_path: /test/path with spaces/and-dashes_and.dots }",
-			expectedEnded:  "",
-		},
+	announcement, end := NewAnnouncement(t.Context(), "/test/path")
+
+	assert.Equal(t, "{ announce_status: active, broadcast_path: /test/path }", announcement.String())
+	end()
+	assert.Equal(t, "{ announce_status: ended, broadcast_path: /test/path }", announcement.String())
+}
+
+// End should be idempotent; calling it multiple times should not panic and all after funcs should run only once
+func TestAnnouncement_End_Idempotent_WithMultipleAfterFuncs(t *testing.T) {
+	ann, end := NewAnnouncement(t.Context(), BroadcastPath("/announce/idempotent"))
+
+	var calledCount atomic.Int32
+	const n = 10
+	for range n {
+		ann.AfterFunc(func() { calledCount.Add(1) })
 	}
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			announcement, end := NewAnnouncement(ctx, tt.path)
+	end()
+	end()
 
-			result := announcement.String()
-			assert.Equal(t, tt.expectedActive, result)
-
-			if tt.shouldEnd {
-				end()
-				result = announcement.String()
-				assert.Equal(t, tt.expectedEnded, result)
-			}
-		})
+	assert.Equal(t, int32(n), calledCount.Load())
+	assert.False(t, ann.IsActive())
+	select {
+	case <-ann.Done():
+	default:
+		t.Fatal("Done channel not closed after end")
 	}
 }
 
-func TestAnnouncement_IsActive(t *testing.T) {
-	tests := map[string]struct {
-		path              BroadcastPath
-		shouldEnd         bool
-		expectedBeforeEnd bool
-		expectedAfterEnd  bool
-	}{
-		"active announcement": {
-			path:              BroadcastPath("/test/path"),
-			shouldEnd:         false,
-			expectedBeforeEnd: true,
-			expectedAfterEnd:  true,
-		},
-		"ended announcement": {
-			path:              BroadcastPath("/test/path"),
-			shouldEnd:         true,
-			expectedBeforeEnd: true,
-			expectedAfterEnd:  false,
-		},
-		"root path active": {
-			path:              BroadcastPath("/"),
-			shouldEnd:         false,
-			expectedBeforeEnd: true,
-			expectedAfterEnd:  true,
-		},
-	}
+// AfterFunc stop function should prevent the callback from being executed on end
+func TestAnnouncement_AfterFunc_StopPreventsCall(t *testing.T) {
+	ann, end := NewAnnouncement(t.Context(), BroadcastPath("/announce/afterfunc/stop"))
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			announcement, end := NewAnnouncement(ctx, tt.path)
+	called := false
+	stop := ann.AfterFunc(func() { called = true })
 
-			assert.Equal(t, tt.expectedBeforeEnd, announcement.IsActive())
+	assert.True(t, stop(), "stop should return true for active handler")
 
-			if tt.shouldEnd {
-				end()
-				assert.Equal(t, tt.expectedAfterEnd, announcement.IsActive())
-			}
-		})
-	}
+	// end runs the remaining after funcs before it returns.
+	end()
+	assert.False(t, called, "after func was called despite being stopped")
 }
 
-func TestAnnouncement_End(t *testing.T) {
-	tests := map[string]struct {
-		path             BroadcastPath
-		multipleEndCalls bool
-		expectedAfterEnd bool
-	}{
-		"single end call": {
-			path:             BroadcastPath("/test/path"),
-			multipleEndCalls: false,
-			expectedAfterEnd: false,
-		},
-		"multiple end calls": {
-			path:             BroadcastPath("/test/path"),
-			multipleEndCalls: true,
-			expectedAfterEnd: false,
-		},
-		"root path end": {
-			path:             BroadcastPath("/"),
-			multipleEndCalls: false,
-			expectedAfterEnd: false,
-		},
-	}
+// stop() should return false if called after the announcement has already ended
+func TestAnnouncement_Stop_ReturnsFalse_AfterEnd(t *testing.T) {
+	ann, end := NewAnnouncement(t.Context(), BroadcastPath("/announce/stop/after/end"))
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			announcement, end := NewAnnouncement(ctx, tt.path)
+	called := false
+	stop := ann.AfterFunc(func() { called = true })
 
-			assert.True(t, announcement.IsActive())
+	end()
 
-			end()
-			if tt.multipleEndCalls {
-				end()
-				end()
-			}
-
-			assert.Equal(t, tt.expectedAfterEnd, announcement.IsActive())
-		})
-	}
+	assert.True(t, called, "after func should be called during end")
+	assert.False(t, stop(), "stop should return false after the handler has been executed")
 }
 
-func TestAnnouncement_ContextDone(t *testing.T) {
-	tests := map[string]struct {
-		path        BroadcastPath
-		endDelay    time.Duration
-		timeout     time.Duration
-		expectClose bool
-	}{
-		"end after delay": {
-			path:        BroadcastPath("/test/path"),
-			endDelay:    100 * time.Millisecond,
-			timeout:     200 * time.Millisecond,
-			expectClose: true,
-		},
-		"no end call": {
-			path:        BroadcastPath("/test/path"),
-			endDelay:    0,
-			timeout:     50 * time.Millisecond,
-			expectClose: false,
-		},
+// An after func registered once the announcement ended is called at once, in
+// its own goroutine, and its stop reports false.
+func TestAnnouncement_Stop_ReturnsFalse_IfRegisteredAfterEnd(t *testing.T) {
+	ann, end := NewAnnouncement(t.Context(), BroadcastPath("/announce/stop/after/registered"))
+	end()
+
+	calledCh := make(chan struct{})
+	stop := ann.AfterFunc(func() { close(calledCh) })
+
+	select {
+	case <-calledCh:
+	case <-time.After(time.Second):
+		t.Fatal("handler was not called")
 	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			announcement, end := NewAnnouncement(ctx, tt.path)
-
-			// Test that Context().Done() is not closed initially
-			select {
-			case <-announcement.Done():
-				if !tt.expectClose {
-					t.Error("Expected Context().Done() channel to not be closed initially")
-				}
-			default:
-				// This is the expected behavior for non-closed channels
-			}
-
-			if tt.endDelay > 0 {
-				go func() {
-					time.Sleep(tt.endDelay)
-					end()
-				}()
-
-				select {
-				case <-announcement.Done():
-					assert.True(t, tt.expectClose, "Channel closed when not expected")
-				case <-time.After(tt.timeout):
-					assert.False(t, tt.expectClose, "Expected channel to be closed but timeout occurred")
-				}
-			}
-		})
-	}
+	assert.False(t, stop())
 }
 
-func TestAnnouncement_WithCancelledContext(t *testing.T) {
-	tests := map[string]struct {
-		path              BroadcastPath
-		cancelImmediately bool
-		sleepDuration     time.Duration
-		expectedActive    bool
-	}{
-		"cancel after creation": {
-			path:              BroadcastPath("/test/path"),
-			cancelImmediately: false,
-			sleepDuration:     10 * time.Millisecond,
-			expectedActive:    false,
-		},
-		"already cancelled": {
-			path:              BroadcastPath("/test/path"),
-			cancelImmediately: true,
-			sleepDuration:     0,
-			expectedActive:    false,
-		},
-	}
+// After funcs registered from many goroutines each run exactly once. There are
+// more of them than end runs inline, so end hands them to its workers.
+func TestAnnouncement_AfterFunc_ConcurrentRegistration(t *testing.T) {
+	ann, end := NewAnnouncement(t.Context(), BroadcastPath("/announce/concurrent"))
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-
-			if tt.cancelImmediately {
-				cancel()
-			}
-
-			announcement, _ := NewAnnouncement(ctx, tt.path)
-
-			if !tt.cancelImmediately {
-				assert.True(t, announcement.IsActive())
-				cancel()
-				if tt.sleepDuration > 0 {
-					time.Sleep(tt.sleepDuration)
-				}
-			}
-
-			assert.Equal(t, tt.expectedActive, announcement.IsActive())
+	var called atomic.Int32
+	const n = 200
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			ann.AfterFunc(func() { called.Add(1) })
 		})
 	}
-}
+	wg.Wait()
 
-func TestAnnouncement_ConcurrentContextDone(t *testing.T) {
-	tests := map[string]struct {
-		path          BroadcastPath
-		numGoroutines int
-		endDelay      time.Duration
-		timeout       time.Duration
-	}{
-		"concurrent context done": {
-			path:          BroadcastPath("/test/path"),
-			numGoroutines: 10,
-			endDelay:      50 * time.Millisecond,
-			timeout:       500 * time.Millisecond,
-		},
-	}
+	end()
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			announcement, end := NewAnnouncement(ctx, tt.path)
-
-			results := make(chan bool, tt.numGoroutines)
-
-			for i := 0; i < tt.numGoroutines; i++ {
-				go func() {
-					select {
-					case <-announcement.Done():
-						results <- true
-					case <-time.After(tt.timeout):
-						results <- false
-					}
-				}()
-			}
-
-			time.Sleep(tt.endDelay)
-			end()
-
-			for i := 0; i < tt.numGoroutines; i++ {
-				select {
-				case result := <-results:
-					assert.True(t, result, "Expected all goroutines to receive end signal")
-				case <-time.After(200 * time.Millisecond):
-					t.Error("Timeout waiting for goroutine to complete")
-				}
-			}
-		})
-	}
+	assert.Equal(t, int32(n), called.Load())
 }

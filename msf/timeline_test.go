@@ -20,13 +20,6 @@ func TestLocationJSON(t *testing.T) {
 	assert.Equal(t, location, decoded)
 }
 
-func TestLocation_MarshalJSON(t *testing.T) {
-	loc := Location{GroupID: 42, ObjectID: 100}
-	data, err := loc.MarshalJSON()
-	require.NoError(t, err)
-	assert.Equal(t, []byte(`[42,100]`), data)
-}
-
 func TestLocationJSON_InvalidEntryLength(t *testing.T) {
 	tests := []string{
 		`[1]`,
@@ -41,18 +34,6 @@ func TestLocationJSON_InvalidEntryLength(t *testing.T) {
 			assert.Contains(t, err.Error(), "exactly 2 items")
 		})
 	}
-}
-
-func TestMediaTimelineEntry_MarshalJSON(t *testing.T) {
-	entry := MediaTimelineEntry{
-		MediaTime: 2002,
-		Location:  Location{GroupID: 1, ObjectID: 0},
-		Wallclock: 1759924160383,
-	}
-
-	data, err := entry.MarshalJSON()
-	require.NoError(t, err)
-	assert.JSONEq(t, `[2002,[1,0],1759924160383]`, string(data))
 }
 
 func TestMediaTimelineEntryJSON(t *testing.T) {
@@ -79,40 +60,6 @@ func TestMediaTimelineEntryJSON_InvalidEntryLength(t *testing.T) {
 	assert.Contains(t, err.Error(), "exactly 3 items")
 }
 
-func TestEventTimelineRecordJSONAndValidation(t *testing.T) {
-	wallclock := int64(1756885678361)
-	record := EventTimelineRecord{
-		Wallclock: &wallclock,
-		Data:      json.RawMessage(`{"status":"in_progress"}`),
-	}
-
-	require.NoError(t, record.Validate())
-	data, err := json.Marshal(record)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"T":1756885678361,"data":{"status":"in_progress"}}`, string(data))
-
-	var decoded EventTimelineRecord
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	require.NoError(t, decoded.Validate())
-	require.NotNil(t, decoded.Wallclock)
-	assert.Equal(t, wallclock, *decoded.Wallclock)
-	assert.JSONEq(t, `{"status":"in_progress"}`, string(decoded.Data))
-}
-
-func TestEventTimelineRecordValidate_RejectsMultipleIndexes(t *testing.T) {
-	wallclock := int64(1)
-	mediaTime := int64(2)
-	record := EventTimelineRecord{
-		Wallclock: &wallclock,
-		MediaTime: &mediaTime,
-		Data:      json.RawMessage(`{}`),
-	}
-
-	err := record.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exactly one of T, L, or M")
-}
-
 func TestEventTimelineRecordValidate_Errors(t *testing.T) {
 	tests := map[string]struct {
 		record       EventTimelineRecord
@@ -120,6 +67,10 @@ func TestEventTimelineRecordValidate_Errors(t *testing.T) {
 	}{
 		"missing selector": {
 			record:       EventTimelineRecord{Data: json.RawMessage(`{}`)},
+			errorMessage: "exactly one of T, L, or M",
+		},
+		"two selectors": {
+			record:       EventTimelineRecord{Wallclock: new(int64(1)), MediaTime: new(int64(2)), Data: json.RawMessage(`{}`)},
 			errorMessage: "exactly one of T, L, or M",
 		},
 		"missing data": {
@@ -137,116 +88,14 @@ func TestEventTimelineRecordValidate_Errors(t *testing.T) {
 	}
 }
 
-func TestEventTimelineRecordJSON_PreservesExtraFields(t *testing.T) {
-	record := EventTimelineRecord{
-		Wallclock:   new(int64(1756885678361)),
-		Data:        json.RawMessage(`{"status":"ready"}`),
-		ExtraFields: map[string]json.RawMessage{"ext": json.RawMessage(`42`)},
-	}
-
-	data, err := json.Marshal(record)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"ext":42`)
-
-	var decoded EventTimelineRecord
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	assert.Contains(t, decoded.ExtraFields, "ext")
-	assert.Equal(t, json.RawMessage(`42`), decoded.ExtraFields["ext"])
-}
-
-func TestEventTimelineRecord_LocationSelector(t *testing.T) {
-	loc := Location{GroupID: 5, ObjectID: 2}
-	record := EventTimelineRecord{
-		Location: &loc,
-		Data:     json.RawMessage(`{"scene":"forest"}`),
-	}
-
-	require.NoError(t, record.Validate())
-
-	data, err := json.Marshal(record)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"L":[5,2]`)
-	assert.Contains(t, string(data), `"data":`)
-
-	var decoded EventTimelineRecord
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	require.NoError(t, decoded.Validate())
-	require.NotNil(t, decoded.Location)
-	assert.Equal(t, uint64(5), decoded.Location.GroupID)
-	assert.Equal(t, uint64(2), decoded.Location.ObjectID)
-	assert.Nil(t, decoded.Wallclock)
-	assert.Nil(t, decoded.MediaTime)
-}
-
-func TestEventTimelineRecord_MediaTimeSelector(t *testing.T) {
-	mediaTime := int64(90000)
-	record := EventTimelineRecord{
-		MediaTime: &mediaTime,
-		Data:      json.RawMessage(`{"type":"keyframe"}`),
-	}
-
-	require.NoError(t, record.Validate())
-
-	data, err := json.Marshal(record)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"M":90000`)
-	assert.Contains(t, string(data), `"data":`)
-
-	var decoded EventTimelineRecord
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	require.NoError(t, decoded.Validate())
-	require.NotNil(t, decoded.MediaTime)
-	assert.Equal(t, int64(90000), *decoded.MediaTime)
-	assert.Nil(t, decoded.Wallclock)
-	assert.Nil(t, decoded.Location)
-}
-
-func TestEventTimelineRecord_AllThreeSelectorsInvalid(t *testing.T) {
-	record := EventTimelineRecord{
-		Wallclock: new(int64(1)),
-		Location:  &Location{GroupID: 1, ObjectID: 0},
-		MediaTime: new(int64(2)),
-		Data:      json.RawMessage(`{}`),
-	}
-
-	err := record.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exactly one of T, L, or M")
-}
-
-func TestLocationJSON_InvalidTypes(t *testing.T) {
-	var loc Location
-	err := json.Unmarshal([]byte(`"not an array"`), &loc)
-	require.Error(t, err)
-}
-
-func TestMediaTimelineEntryJSON_InvalidLocation(t *testing.T) {
-	var entry MediaTimelineEntry
-	err := json.Unmarshal([]byte(`[1,"not a location",2]`), &entry)
-	require.Error(t, err)
-}
-
-func TestMediaTimelineEntryJSON_InvalidTypes(t *testing.T) {
-	var entry MediaTimelineEntry
-	err := json.Unmarshal([]byte(`"not an array"`), &entry)
-	require.Error(t, err)
-}
-
-func TestEventTimelineRecordJSON_InvalidTypes(t *testing.T) {
-	var record EventTimelineRecord
-	err := json.Unmarshal([]byte(`"not an object"`), &record)
-	require.Error(t, err)
-}
-
-// --- UnmarshalJSON error paths ---
-
 func TestEventTimelineRecord_UnmarshalJSON_FieldErrors(t *testing.T) {
 	tests := map[string]struct {
 		input string
 	}{
-		"bad t": {`{"T": "not-a-number", "data": {}}`},
-		"bad l": {`{"L": "not-an-array", "data": {}}`},
-		"bad m": {`{"M": "not-a-number", "data": {}}`},
+		"not an object": {`"not an object"`},
+		"bad t":         {`{"T": "not-a-number", "data": {}}`},
+		"bad l":         {`{"L": "not-an-array", "data": {}}`},
+		"bad m":         {`{"M": "not-a-number", "data": {}}`},
 	}
 
 	for name, tt := range tests {
@@ -262,6 +111,7 @@ func TestLocation_UnmarshalJSON_InvalidElementTypes(t *testing.T) {
 	tests := map[string]struct {
 		input string
 	}{
+		"not an array":              {`"not an array"`},
 		"first element not number":  {`["not-uint", 3]`},
 		"second element not number": {`[5, "not-uint"]`},
 	}
@@ -279,6 +129,7 @@ func TestMediaTimelineEntry_UnmarshalJSON_FieldErrors(t *testing.T) {
 	tests := map[string]struct {
 		input string
 	}{
+		"not an array":  {`"not an array"`},
 		"bad mediaTime": {`["not-a-number", [1,0], 12345]`},
 		"bad location":  {`[2002, "not-an-array", 12345]`},
 		"bad wallclock": {`[2002, [1,0], "not-a-number"]`},
@@ -293,58 +144,13 @@ func TestMediaTimelineEntry_UnmarshalJSON_FieldErrors(t *testing.T) {
 	}
 }
 
-func TestEventTimelineRecord_MarshalJSON(t *testing.T) {
-	tests := map[string]struct {
-		record EventTimelineRecord
-		want   string
-	}{
-		"wallclock": {
-			record: EventTimelineRecord{
-				Wallclock: func() *int64 { v := int64(100); return &v }(),
-				Data:      json.RawMessage(`{"a":1}`),
-			},
-			want: `{"T":100,"data":{"a":1}}`,
-		},
-		"location": {
-			record: EventTimelineRecord{
-				Location: &Location{GroupID: 1, ObjectID: 2},
-				Data:     json.RawMessage(`{"a":1}`),
-			},
-			want: `{"L":[1,2],"data":{"a":1}}`,
-		},
-		"media_time": {
-			record: EventTimelineRecord{
-				MediaTime: func() *int64 { v := int64(200); return &v }(),
-				Data:      json.RawMessage(`{"a":1}`),
-			},
-			want: `{"M":200,"data":{"a":1}}`,
-		},
-		"extra_fields": {
-			record: EventTimelineRecord{
-				Wallclock:   func() *int64 { v := int64(100); return &v }(),
-				Data:        json.RawMessage(`{"a":1}`),
-				ExtraFields: map[string]json.RawMessage{"ext": json.RawMessage(`42`)},
-			},
-			want: `{"T":100,"data":{"a":1},"ext":42}`,
-		},
-		"no_data": {
-			record: EventTimelineRecord{
-				Wallclock: func() *int64 { v := int64(100); return &v }(),
-			},
-			want: `{"T":100}`,
-		},
-	}
+func TestEventTimelineRecord_MarshalJSON_OmitsAbsentData(t *testing.T) {
+	record := EventTimelineRecord{Wallclock: new(int64(100))}
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			b, err := tt.record.MarshalJSON()
-			require.NoError(t, err)
-			assert.JSONEq(t, tt.want, string(b))
-		})
-	}
+	data, err := json.Marshal(record)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"T":100}`, string(data))
 }
-
-// --- Template (draft-ietf-moq-msf-01 §5.2.15 / §7.4) -----------------------
 
 func TestTemplate_RoundTrip(t *testing.T) {
 	tmpl := Template{
@@ -473,6 +279,7 @@ func TestEventTimelineRecord_Draft02Keys(t *testing.T) {
 		"media time index":        {input: `{"M":23051,"data":"text"}`},
 		"null data":               {input: `{"M":1,"data":null}`},
 		"number data":             {input: `{"M":1,"data":42}`},
+		"unknown member is kept":  {input: `{"T":1,"data":{},"com.example":42}`},
 		"lowercase key is legacy": {input: `{"t":1,"data":{}}`, wantErr: true},
 		"missing data":            {input: `{"T":1}`, wantErr: true},
 	}

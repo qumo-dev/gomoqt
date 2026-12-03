@@ -44,7 +44,7 @@ func NewAnnouncement(ctx context.Context, path BroadcastPath) (*Announcement, En
 // The key behaviors are:
 // - Done() returns a channel that is closed once when the announcement ends.
 // - AfterFunc registers a callback to be invoked once when the announcement ends.
-// - If the announcement has already ended, the callback is invoked synchronously.
+// - If the announcement has already ended, the callback runs at once in its own goroutine.
 // - The stop function (returned by AfterFunc) removes the callback if it hasn't executed yet and returns true; otherwise it returns false.
 //
 // Methods are safe to call concurrently.

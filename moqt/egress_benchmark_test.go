@@ -3,15 +3,11 @@ package moqt
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"testing"
 	"time"
-
-	"github.com/quic-go/quic-go"
 )
 
 // This file adds a SATURATING, unpaced real-QUIC egress benchmark — the harness
@@ -113,39 +109,11 @@ func BenchmarkEgress_Saturating(b *testing.B) {
 
 // setupSaturatingServer starts a real QUIC/WebTransport server whose publisher
 // streams frames back-to-back (NO ticker), writing framesPerGroup frames per
-// group. It reuses the proven TLS/quic/server wiring from
-// broadcast_benchmark_test.go verbatim; only the publisher pacing differs.
-// It takes testing.TB so both benchmarks (*testing.B) and tests (*testing.T)
-// can reuse it.
+// group. Only the publisher pacing differs from setupBroadcastServer.
 func setupSaturatingServer(tb testing.TB, ctx context.Context, frameSize, framesPerGroup int) (*Server, string) {
 	tb.Helper()
 
-	// Grab a free UDP port for the QUIC listener.
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		tb.Fatalf("failed to find available port: %v", err)
-	}
-	addr := pc.LocalAddr().String()
-	_ = pc.Close()
-
-	// Dedicated TrackMux (not the package-global DefaultMux) so this server is
-	// isolated from other tests that mutate DefaultMux.
 	mux := NewTrackMux(0)
-
-	server := &Server{
-		Addr: addr,
-		TLSConfig: &tls.Config{
-			NextProtos:         []string{NextProtoH3, NextProtoMOQ},
-			Certificates:       []tls.Certificate{generateTestCert(tb)},
-			InsecureSkipVerify: true,
-		},
-		QUICConfig: &quic.Config{Allow0RTT: true, EnableDatagrams: true},
-		TrackMux:   mux,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Handler:    HandleFunc(func(sess *Session) { <-sess.Context().Done() }),
-	}
-
-	// Publish the broadcast track on the dedicated mux. Unpaced: no ticker.
 	mux.PublishFunc(ctx, "/server.broadcast", func(tw *TrackWriter) {
 		frame := NewFrame(frameSize)
 		data := make([]byte, frameSize)
@@ -178,20 +146,12 @@ func setupSaturatingServer(tb testing.TB, ctx context.Context, frameSize, frames
 		}
 	})
 
-	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, ErrServerClosed) {
-			tb.Logf("server error: %v", err)
-		}
-	}()
-
-	return server, "https://" + addr + "/broadcast"
+	return startBenchServer(tb, mux)
 }
 
-// dialAndSubscribe connects a single client and subscribes to the broadcast
-// track, retrying the dial until the asynchronously-bound listener is ready
-// (same pattern as stream_io_benchmark_test.go). testing.TB so tests and
-// benchmarks can share it.
-func dialAndSubscribe(tb testing.TB, ctx context.Context, addr string) (*Session, *TrackReader) {
+// dialBenchSession dials addr, retrying until the asynchronously-bound
+// listener of startBenchServer is ready.
+func dialBenchSession(tb testing.TB, ctx context.Context, addr string) *Session {
 	tb.Helper()
 
 	client := Dialer{
@@ -202,20 +162,25 @@ func dialAndSubscribe(tb testing.TB, ctx context.Context, addr string) (*Session
 	}
 
 	ready, cancelWait := context.WithTimeout(ctx, 5*time.Second)
-	var sess *Session
+	defer cancelWait()
 	for {
-		s, derr := client.Dial(ready, addr, nil)
-		if derr == nil {
-			sess = s
-			cancelWait()
-			break
+		sess, err := client.Dial(ready, addr, nil)
+		if err == nil {
+			return sess
 		}
 		if ready.Err() != nil {
-			cancelWait()
-			tb.Fatalf("dial %s: %v (listener not ready or upgrade failed)", addr, derr)
+			tb.Fatalf("dial %s: %v (listener not ready or upgrade failed)", addr, err)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// dialAndSubscribe connects a single client and subscribes to the first track
+// announced.
+func dialAndSubscribe(tb testing.TB, ctx context.Context, addr string) (*Session, *TrackReader) {
+	tb.Helper()
+
+	sess := dialBenchSession(tb, ctx, addr)
 
 	annRecv, err := sess.AcceptAnnounce("/")
 	if err != nil {

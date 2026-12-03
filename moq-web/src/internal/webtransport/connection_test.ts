@@ -2,6 +2,7 @@ import { assertEquals, assertInstanceOf } from "@std/assert";
 import { WebTransportSession } from "./connection.ts";
 import { StreamConnError } from "./error.ts";
 import { SendStream } from "./send_stream.ts";
+import { Stream } from "./stream.ts";
 import { ContextCancelledError } from "@okdaichi/golikejs/context";
 
 class FailingMockWebTransport {
@@ -105,7 +106,7 @@ Deno.test("WebTransportSession.openUniStream returns thrown error from createUni
 	assertEquals(err?.message, "uni stream failed");
 });
 
-Deno.test("WebTransportSession.openStream returns Stream with readable/writable wrappers", async () => {
+Deno.test("WebTransportSession.openStream returns a Stream", async () => {
 	const mockWritableStream = {
 		getWriter() {
 			return {
@@ -144,42 +145,24 @@ Deno.test("WebTransportSession.openStream returns Stream with readable/writable 
 	const session = new WebTransportSession(mock);
 	const [stream, err] = await session.openStream();
 	assertEquals(err, undefined);
-	assertEquals(typeof stream?.readable, "object");
-	assertEquals(typeof stream?.writable, "object");
-	assertEquals(typeof stream?.readable?.cancel, "function");
-	assertEquals(typeof stream?.writable?.close, "function");
+	assertInstanceOf(stream, Stream);
 });
 
-Deno.test("WebTransportSession.openUniStream returns SendStream wrapper", async () => {
-	const mockWritableStream = {
-		getWriter() {
-			return {
-				ready: Promise.resolve(),
-				write: async () => {},
-				close: async () => {},
-				abort: async () => {},
-				releaseLock: () => {},
-				closed: Promise.resolve(),
-			};
-		},
-	};
-
+Deno.test("WebTransportSession.openUniStream returns a SendStream", async () => {
 	const mock = {
 		incomingBidirectionalStreams: new ReadableStream({ start(_c) {} }),
 		incomingUnidirectionalStreams: new ReadableStream({ start(_c) {} }),
 		ready: Promise.resolve(),
 		closed: Promise.resolve({ closeCode: undefined, reason: undefined }),
 		async createUnidirectionalStream() {
-			return mockWritableStream;
+			return new WritableStream<Uint8Array>();
 		},
 	} as any;
 
 	const session = new WebTransportSession(mock);
 	const [stream, err] = await session.openUniStream();
 	assertEquals(err, undefined);
-	assertEquals(typeof stream?.close, "function");
-	assertEquals(typeof stream?.cancel, "function");
-	assertEquals(typeof stream?.closed, "function");
+	assertInstanceOf(stream, SendStream);
 });
 
 Deno.test("WebTransportSession.close closes transport", async () => {

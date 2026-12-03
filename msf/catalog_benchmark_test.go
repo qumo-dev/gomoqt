@@ -8,8 +8,7 @@ import (
 )
 
 // BenchmarkCatalog_Validate measures the happy-path (no errors) cost of
-// Catalog.Validate, where per-track fmt.Sprintf prefix formatting is paid on
-// every iteration regardless of whether problems exist.
+// Catalog.Validate on a small catalog.
 func BenchmarkCatalog_Validate(b *testing.B) {
 	catalog := Catalog{
 		Version:          CurrentVersion,

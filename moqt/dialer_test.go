@@ -50,6 +50,35 @@ func TestDialer_Dial_HTTPSRoutesToDialWebTransport(t *testing.T) {
 	})
 }
 
+// webTransportDialer returns a Dialer whose WebTransport dial succeeds with a
+// fake session and records in target the URL it was asked to dial.
+func webTransportDialer(target *string) *Dialer {
+	return &Dialer{
+		Config: &Config{SetupTimeout: 50 * time.Millisecond},
+		DialWebTransportFunc: func(_ context.Context, addr string, _ http.Header, _ *tls.Config, _ *quic.Config) (*http.Response, WebTransportSession, error) {
+			*target = addr
+			conn := &fakeWebTransportSession{}
+			conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
+			conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
+			return &http.Response{StatusCode: http.StatusOK}, conn, nil
+		},
+	}
+}
+
+// nativeQUICDialer returns a Dialer whose native-QUIC dial succeeds with a
+// fake connection.
+func nativeQUICDialer() *Dialer {
+	return &Dialer{
+		Config: &Config{SetupTimeout: 50 * time.Millisecond},
+		DialQUICFunc: func(context.Context, string, *tls.Config, *quic.Config) (StreamConn, error) {
+			conn := &fakeStreamConn{}
+			conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
+			conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
+			return conn, nil
+		},
+	}
+}
+
 func TestDialer_Dial_MOQTRoutesToDialQUIC(t *testing.T) {
 	called := false
 	dialer := &Dialer{
@@ -88,61 +117,6 @@ func TestDialer_Dial_InvalidScheme(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidScheme)
 }
 
-func TestDialer_Dial_WebTransportDefaultPath(t *testing.T) {
-	recordedTarget := ""
-	dialer := &Dialer{
-		Config: &Config{SetupTimeout: 25 * time.Millisecond},
-		DialWebTransportFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
-			recordedTarget = addr
-			conn := &fakeWebTransportSession{}
-			conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
-			conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
-			conn.localAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443}
-			conn.remoteAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}
-			return &http.Response{StatusCode: http.StatusOK}, conn, nil
-		},
-	}
-
-	sess, err := dialer.Dial(context.Background(), "https://example.com:8443", nil)
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	assert.Equal(t, "https://example.com:8443/", recordedTarget)
-
-	t.Cleanup(func() {
-		_ = sess.CloseWithError(NoError, "")
-	})
-}
-
-func TestDialer_Dial_QUICDefaultTLSConfig(t *testing.T) {
-	recordedTLS := (*tls.Config)(nil)
-	recordedDeadline := time.Time{}
-	dialer := &Dialer{
-		Config: &Config{SetupTimeout: 25 * time.Millisecond},
-		DialQUICFunc: func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error) {
-			recordedTLS = tlsConfig
-			deadline, ok := ctx.Deadline()
-			require.True(t, ok)
-			recordedDeadline = deadline
-			assert.Equal(t, "example.com:9000", addr)
-			assert.Nil(t, quicConfig)
-			assert.Equal(t, []string{NextProtoMOQ}, tlsConfig.NextProtos)
-
-			conn := &fakeStreamConn{}
-			return conn, nil
-		},
-	}
-
-	sess, err := dialer.Dial(context.Background(), "moqt://example.com:9000/", nil)
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	require.NotNil(t, recordedTLS)
-	assert.False(t, recordedDeadline.IsZero())
-
-	t.Cleanup(func() {
-		_ = sess.CloseWithError(NoError, "")
-	})
-}
-
 func TestDialer_Dial_WebTransportCustomDialError(t *testing.T) {
 	dialErr := errors.New("dial failed")
 	dialer := &Dialer{
@@ -161,24 +135,9 @@ func TestDialer_Dial_WebTransportCustomDialError(t *testing.T) {
 // TestDialer_Dial_PopulatesSessionPath verifies Session.RequestURI reports the path
 // that was actually dialed, on both bindings.
 func TestDialer_Dial_PopulatesSessionPath(t *testing.T) {
-	newWebTransportDialer := func(recordTarget *string) *Dialer {
-		return &Dialer{
-			Config: &Config{SetupTimeout: 50 * time.Millisecond},
-			DialWebTransportFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
-				*recordTarget = addr
-				conn := &fakeWebTransportSession{}
-				conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
-				conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
-				conn.localAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443}
-				conn.remoteAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}
-				return &http.Response{StatusCode: http.StatusOK}, conn, nil
-			},
-		}
-	}
-
 	t.Run("WebTransport", func(t *testing.T) {
 		var target string
-		sess, err := newWebTransportDialer(&target).Dial(context.Background(), "https://example.com:443/live/alice", nil)
+		sess, err := webTransportDialer(&target).Dial(context.Background(), "https://example.com:443/live/alice", nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
@@ -188,7 +147,7 @@ func TestDialer_Dial_PopulatesSessionPath(t *testing.T) {
 
 	t.Run("WebTransportNoPathDefaultsToRoot", func(t *testing.T) {
 		var target string
-		sess, err := newWebTransportDialer(&target).Dial(context.Background(), "https://example.com:443", nil)
+		sess, err := webTransportDialer(&target).Dial(context.Background(), "https://example.com:443", nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
@@ -197,17 +156,7 @@ func TestDialer_Dial_PopulatesSessionPath(t *testing.T) {
 	})
 
 	t.Run("NativeQUIC", func(t *testing.T) {
-		d := &Dialer{
-			Config: &Config{SetupTimeout: 50 * time.Millisecond},
-			DialQUICFunc: func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error) {
-				conn := &fakeStreamConn{}
-				conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
-				conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
-				return conn, nil
-			},
-		}
-
-		sess, err := d.Dial(context.Background(), "moqt://example.com:9000/live/alice", nil)
+		sess, err := nativeQUICDialer().Dial(context.Background(), "moqt://example.com:9000/live/alice", nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
@@ -215,17 +164,7 @@ func TestDialer_Dial_PopulatesSessionPath(t *testing.T) {
 	})
 
 	t.Run("NativeQUICNoPathDefaultsToRoot", func(t *testing.T) {
-		d := &Dialer{
-			Config: &Config{SetupTimeout: 50 * time.Millisecond},
-			DialQUICFunc: func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error) {
-				conn := &fakeStreamConn{}
-				conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
-				conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
-				return conn, nil
-			},
-		}
-
-		sess, err := d.Dial(context.Background(), "moqt://example.com:9000", nil)
+		sess, err := nativeQUICDialer().Dial(context.Background(), "moqt://example.com:9000", nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
@@ -238,20 +177,7 @@ func TestDialer_Dial_PopulatesSessionPath(t *testing.T) {
 // "https://" + host + url.Path, which discarded it.
 func TestDialer_Dial_PreservesQuery(t *testing.T) {
 	var target string
-	d := &Dialer{
-		Config: &Config{SetupTimeout: 50 * time.Millisecond},
-		DialWebTransportFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
-			target = addr
-			conn := &fakeWebTransportSession{}
-			conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
-			conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
-			conn.localAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443}
-			conn.remoteAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}
-			return &http.Response{StatusCode: http.StatusOK}, conn, nil
-		},
-	}
-
-	sess, err := d.Dial(context.Background(), "https://example.com:443/session?token=abc&hub=east", nil)
+	sess, err := webTransportDialer(&target).Dial(context.Background(), "https://example.com:443/session?token=abc&hub=east", nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
@@ -264,20 +190,7 @@ func TestDialer_Dial_PreservesQuery(t *testing.T) {
 // A fragment is client-side only and has no place in a request URI.
 func TestDialer_Dial_StripsFragment(t *testing.T) {
 	var target string
-	d := &Dialer{
-		Config: &Config{SetupTimeout: 50 * time.Millisecond},
-		DialWebTransportFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
-			target = addr
-			conn := &fakeWebTransportSession{}
-			conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
-			conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
-			conn.localAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443}
-			conn.remoteAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}
-			return &http.Response{StatusCode: http.StatusOK}, conn, nil
-		},
-	}
-
-	sess, err := d.Dial(context.Background(), "https://example.com:443/session#frag", nil)
+	sess, err := webTransportDialer(&target).Dial(context.Background(), "https://example.com:443/session#frag", nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
@@ -358,20 +271,7 @@ func sentSetupPath(t *testing.T, written []byte) string {
 // DialWebTransportFunc and to anything logging the target.
 func TestDialer_Dial_DropsUserinfo(t *testing.T) {
 	var target string
-	d := &Dialer{
-		Config: &Config{SetupTimeout: 50 * time.Millisecond},
-		DialWebTransportFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
-			target = addr
-			conn := &fakeWebTransportSession{}
-			conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
-			conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
-			conn.localAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443}
-			conn.remoteAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}
-			return &http.Response{StatusCode: http.StatusOK}, conn, nil
-		},
-	}
-
-	sess, err := d.Dial(context.Background(), "https://user:hunter2@example.com:443/live", nil)
+	sess, err := webTransportDialer(&target).Dial(context.Background(), "https://user:hunter2@example.com:443/live", nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
@@ -386,20 +286,7 @@ func TestDialer_Dial_DropsUserinfo(t *testing.T) {
 func TestDialer_Dial_BareQuestionMarkIsNotAQuery(t *testing.T) {
 	t.Run("WebTransportDoesNotDialIt", func(t *testing.T) {
 		var target string
-		d := &Dialer{
-			Config: &Config{SetupTimeout: 50 * time.Millisecond},
-			DialWebTransportFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
-				target = addr
-				conn := &fakeWebTransportSession{}
-				conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
-				conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
-				conn.localAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443}
-				conn.remoteAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}
-				return &http.Response{StatusCode: http.StatusOK}, conn, nil
-			},
-		}
-
-		sess, err := d.Dial(context.Background(), "https://example.com:443/live?", nil)
+		sess, err := webTransportDialer(&target).Dial(context.Background(), "https://example.com:443/live?", nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
@@ -407,17 +294,7 @@ func TestDialer_Dial_BareQuestionMarkIsNotAQuery(t *testing.T) {
 	})
 
 	t.Run("NativeQUICAcceptsIt", func(t *testing.T) {
-		d := &Dialer{
-			Config: &Config{SetupTimeout: 50 * time.Millisecond},
-			DialQUICFunc: func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error) {
-				conn := &fakeStreamConn{}
-				conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
-				conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
-				return conn, nil
-			},
-		}
-
-		sess, err := d.Dial(context.Background(), "moqt://example.com:9000/live?", nil)
+		sess, err := nativeQUICDialer().Dial(context.Background(), "moqt://example.com:9000/live?", nil)
 		require.NoError(t, err, "a bare ? carries no query")
 		t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 

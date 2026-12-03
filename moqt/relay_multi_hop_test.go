@@ -37,10 +37,10 @@ type relayEdge struct {
 	addr   string
 }
 
-// newRelayFixture starts a hub and numEdges relay edges, waiting for every edge
-// to announce the track locally before returning. The returned cleanup function
-// closes all servers; call it via defer.
-func newRelayFixture(tb testing.TB, ctx context.Context, numEdges int) (*relayFixture, func()) {
+// newRelayFixture starts a hub and numEdges relay edges, edgeDelay apart,
+// waiting for every edge to announce the track locally before returning. The
+// returned cleanup function closes all servers; call it via defer.
+func newRelayFixture(tb testing.TB, ctx context.Context, numEdges int, edgeDelay time.Duration) (*relayFixture, func()) {
 	tb.Helper()
 
 	cert := generateTestCert(tb)
@@ -79,6 +79,9 @@ func newRelayFixture(tb testing.TB, ctx context.Context, numEdges int) (*relayFi
 	edges := make([]*relayEdge, numEdges)
 	ready := make([]chan struct{}, numEdges)
 	for i := range numEdges {
+		if i > 0 {
+			time.Sleep(edgeDelay)
+		}
 		edgeAddr := freePort(tb)
 		edgeMux := NewTrackMux(0)
 		edge := &Server{
@@ -114,10 +117,10 @@ func newRelayFixture(tb testing.TB, ctx context.Context, numEdges int) (*relayFi
 
 	fixture := &relayFixture{hub: hub, edges: edges}
 	cleanup := func() {
-		closeServer(tb, hub)
 		for _, e := range edges {
 			closeServer(tb, e.server)
 		}
+		closeServer(tb, hub)
 	}
 	return fixture, cleanup
 }
@@ -224,7 +227,7 @@ func relayInstallLazyHandler(tb testing.TB, ctx context.Context, hubAddr string,
 
 // relaySubscribeAndReadOne dials addr, subscribes to the announced track, and
 // reads a single frame, reporting success/failure without leaving the session
-// open (unless keepAlive is true, in which case the caller owns the session).
+// open.
 func relaySubscribeAndReadOne(ctx context.Context, addr string, timeout time.Duration) error {
 	subCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -273,7 +276,7 @@ func TestRelay_LazyHandlerFanOut(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 
-			fixture, cleanup := newRelayFixture(t, ctx, numEdges)
+			fixture, cleanup := newRelayFixture(t, ctx, numEdges, 0)
 			defer cleanup()
 
 			const subscribersPerEdge = 5
@@ -320,7 +323,7 @@ func TestRelay_SubscriberDisconnectReconnect(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 
-			fixture, cleanup := newRelayFixture(t, ctx, numEdges)
+			fixture, cleanup := newRelayFixture(t, ctx, numEdges, 0)
 			defer cleanup()
 
 			const wave1Subscribers = 5
@@ -386,80 +389,8 @@ func TestRelay_DelayedEdgeConnections(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
 
-			cert := generateTestCert(t)
-			hubAddr := freePort(t)
-			hubMux := NewTrackMux(0)
-			hub := &Server{
-				Addr: hubAddr,
-				TLSConfig: &tls.Config{
-					NextProtos:         []string{NextProtoMOQ},
-					Certificates:       []tls.Certificate{cert},
-					InsecureSkipVerify: true,
-				},
-				QUICConfig: &quic.Config{Allow0RTT: true, EnableDatagrams: true},
-				TrackMux:   hubMux,
-				Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-				Handler:    HandleFunc(func(sess *Session) { <-sess.Context().Done() }),
-			}
-			hubMux.PublishFunc(ctx, relayTestTrackPath, relayCarryHandler)
-			go func() {
-				if err := hub.ListenAndServe(); err != nil && !errors.Is(err, ErrServerClosed) {
-					t.Logf("hub: %v", err)
-				}
-			}()
-			defer closeServer(t, hub)
-
-			require.Eventually(t, func() bool {
-				sess, err := (&Dialer{TLSConfig: &tls.Config{InsecureSkipVerify: true}}).Dial(ctx, "moqt://"+hubAddr, nil)
-				if err != nil {
-					return false
-				}
-				_ = sess.CloseWithError(NoError, "probe")
-				return true
-			}, 10*time.Second, 50*time.Millisecond)
-
-			edges := make([]*relayEdge, numEdges)
-			ready := make([]chan struct{}, numEdges)
-			for i := range numEdges {
-				if i > 0 {
-					time.Sleep(2 * time.Second)
-				}
-				edgeAddr := freePort(t)
-				edgeMux := NewTrackMux(0)
-				edgeSrv := &Server{
-					Addr: edgeAddr,
-					TLSConfig: &tls.Config{
-						NextProtos:         []string{NextProtoMOQ},
-						Certificates:       []tls.Certificate{cert},
-						InsecureSkipVerify: true,
-					},
-					QUICConfig: &quic.Config{Allow0RTT: true, EnableDatagrams: true},
-					TrackMux:   edgeMux,
-					Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-					Handler:    HandleFunc(func(sess *Session) { <-sess.Context().Done() }),
-				}
-				go func() {
-					if err := edgeSrv.ListenAndServe(); err != nil && !errors.Is(err, ErrServerClosed) {
-						t.Logf("edge server: %v", err)
-					}
-				}()
-				edges[i] = &relayEdge{server: edgeSrv, addr: edgeAddr}
-				ready[i] = make(chan struct{})
-				go relayInstallLazyHandler(t, ctx, hubAddr, edgeMux, ready[i])
-			}
-			defer func() {
-				for _, e := range edges {
-					closeServer(t, e.server)
-				}
-			}()
-
-			for i, ch := range ready {
-				select {
-				case <-ch:
-				case <-time.After(15 * time.Second):
-					t.Fatalf("edge%d: relay handler not installed in time", i)
-				}
-			}
+			fixture, cleanup := newRelayFixture(t, ctx, numEdges, 2*time.Second)
+			defer cleanup()
 
 			const subscribersPerEdge = 5
 			type result struct {
@@ -468,7 +399,7 @@ func TestRelay_DelayedEdgeConnections(t *testing.T) {
 			}
 			results := make(chan result, numEdges*subscribersPerEdge)
 			var wg sync.WaitGroup
-			for i, edge := range edges {
+			for i, edge := range fixture.edges {
 				for range subscribersPerEdge {
 					wg.Add(1)
 					go func(edgeIdx int, addr string) {

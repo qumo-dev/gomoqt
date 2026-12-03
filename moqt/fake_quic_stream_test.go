@@ -106,10 +106,7 @@ type fakeQUICStream struct {
 	parentCtx context.Context // optional parent context; default: context.Background()
 
 	// Error overrides; zero value means the call succeeds.
-	closeErr            error
-	setDeadlineErr      error
-	setReadDeadlineErr  error
-	setWriteDeadlineErr error
+	closeErr error
 
 	// readGate, when set, also releases a read parked on a Block entry, so a
 	// test can decide when the peer speaks again.
@@ -422,23 +419,9 @@ func (f *fakeQUICStream) Context() context.Context {
 	return f.ctx
 }
 
-func (f *fakeQUICStream) SetDeadline(t time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.setDeadlineErr
-}
-
-func (f *fakeQUICStream) SetReadDeadline(t time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.setReadDeadlineErr
-}
-
-func (f *fakeQUICStream) SetWriteDeadline(t time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.setWriteDeadlineErr
-}
+func (f *fakeQUICStream) SetDeadline(time.Time) error      { return nil }
+func (f *fakeQUICStream) SetReadDeadline(time.Time) error  { return nil }
+func (f *fakeQUICStream) SetWriteDeadline(time.Time) error { return nil }
 
 func (f *fakeQUICStream) SetPriority(urgency int8, incremental bool) {
 	f.mu.Lock()

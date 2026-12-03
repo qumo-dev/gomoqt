@@ -1,9 +1,9 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertInstanceOf } from "@std/assert";
 import { SubscribeDropMessage } from "./subscribe_drop.ts";
 import { Buffer } from "@okdaichi/golikejs/bytes";
-import type { Writer } from "@okdaichi/golikejs/io";
+import { EOFError, type Writer } from "@okdaichi/golikejs/io";
 
-Deno.test("SubscribeDropMessage - encode/decode roundtrip - multiple scenarios", async (t) => {
+Deno.test("SubscribeDropMessage - encode/decode roundtrip", async (t) => {
 	const testCases = {
 		"normal case": { groupStart: 10, groupEnd: 20, errorCode: 1 },
 		"zero values": { groupStart: 0, groupEnd: 0, errorCode: 0 },
@@ -14,36 +14,28 @@ Deno.test("SubscribeDropMessage - encode/decode roundtrip - multiple scenarios",
 		await t.step(caseName, async () => {
 			const buffer = Buffer.make(100);
 			const msg = new SubscribeDropMessage(input);
-			const encodeErr = await msg.encode(buffer);
-			assertEquals(encodeErr, undefined, `encode failed for ${caseName}`);
+			assertEquals(await msg.encode(buffer), undefined);
 
-			const readBuffer = Buffer.make(100);
-			await readBuffer.write(buffer.bytes());
 			const decoded = new SubscribeDropMessage({});
-			const decodeErr = await decoded.decode(readBuffer);
-			assertEquals(decodeErr, undefined, `decode failed for ${caseName}`);
-			assertEquals(decoded.groupStart, input.groupStart, `groupStart ${caseName}`);
-			assertEquals(decoded.groupEnd, input.groupEnd, `groupEnd ${caseName}`);
-			assertEquals(decoded.errorCode, input.errorCode, `errorCode ${caseName}`);
+			assertEquals(await decoded.decode(buffer), undefined);
+			assertEquals(decoded, msg);
 		});
 	}
 });
 
 Deno.test("SubscribeDropMessage - error cases", async (t) => {
-	await t.step("encode returns error when the write fails", async () => {
+	await t.step("encode returns the writer's error", async () => {
+		const writeErr = new Error("Write failed");
 		const writer: Writer = {
-			write: async (_p: Uint8Array): Promise<[number, Error | undefined]> => [
-				0,
-				new Error("Write failed"),
-			],
+			write: async (_p: Uint8Array): Promise<[number, Error | undefined]> => [0, writeErr],
 		};
 		const err = await new SubscribeDropMessage({ groupStart: 1 }).encode(writer);
-		assertEquals(err instanceof Error, true);
+		assertEquals(err, writeErr);
 	});
 
-	await t.step("decode returns error when readVarint fails for message length", async () => {
-		const buffer = Buffer.make(0); // empty: no length prefix
+	await t.step("decode returns EOFError on empty input", async () => {
+		const buffer = Buffer.make(0);
 		const err = await new SubscribeDropMessage({}).decode(buffer);
-		assertEquals(err !== undefined, true);
+		assertInstanceOf(err, EOFError);
 	});
 });

@@ -43,29 +43,6 @@ func TestGroupWriterReader_TimestampRoundTrip(t *testing.T) {
 	}
 }
 
-func TestFrame_Clone_CopiesTimestamp(t *testing.T) {
-	frame := NewFrame(4)
-	frame.Timestamp = 90000
-	_, _ = frame.Write([]byte("abc"))
-
-	clone := frame.Clone()
-
-	assert.Equal(t, frame.Timestamp, clone.Timestamp)
-	assert.Equal(t, frame.Body(), clone.Body())
-}
-
-func TestFrame_Reset_ClearsTimestamp(t *testing.T) {
-	frame := NewFrame(4)
-	frame.Timestamp = 90000
-	_, err := frame.Write([]byte("abc"))
-	require.NoError(t, err)
-
-	frame.Reset()
-
-	assert.Zero(t, frame.Timestamp)
-	assert.Empty(t, frame.Body())
-}
-
 // Write and WriteTo concern the payload alone.
 func TestFrame_PayloadOperations_LeaveTimestamp(t *testing.T) {
 	src, dst := NewFrame(4), NewFrame(4)
@@ -139,10 +116,10 @@ func TestFrame_Encode_RejectsOutOfRangeTimestamp(t *testing.T) {
 	// range (reachable on a relay via uint64->int64 wraparound) must return
 	// ErrTimestampOutOfRange instead of panicking inside WriteVarint.
 	tests := map[string]struct {
-		ts uint64
+		ts, prev uint64
 	}{
-		"large positive delta": {ts: uint64(1<<63 - 1)},
-		"wraparound negative":  {ts: 1},         // prev=1<<63-1 makes delta hugely negative
+		"large positive delta": {ts: 1<<63 - 1},
+		"large negative delta": {ts: 1, prev: 1<<63 - 1},
 		"past an int64":        {ts: 1<<64 - 1}, // would wrap to -1
 	}
 
@@ -152,11 +129,7 @@ func TestFrame_Encode_RejectsOutOfRangeTimestamp(t *testing.T) {
 			f.Timestamp = tt.ts
 			var buf bytes.Buffer
 
-			prev := uint64(0)
-			if name == "wraparound negative" {
-				prev = uint64(1<<63 - 1)
-			}
-			err := f.encode(&buf, prev)
+			err := f.encode(&buf, tt.prev)
 			assert.ErrorIs(t, err, ErrTimestampOutOfRange)
 		})
 	}

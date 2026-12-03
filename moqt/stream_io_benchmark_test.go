@@ -2,10 +2,8 @@ package moqt
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -13,15 +11,10 @@ import (
 	"github.com/qumo-dev/gomoqt/transport"
 )
 
-// This file adds REAL-stream and memcpy-backed throughput benchmarks plus
-// write-count instrumentation. It deliberately does NOT change any production
-// write/buffering behavior — it only adds measurement scaffolding.
-//
-// Background (why this exists):
-// Every I/O benchmark except broadcast_benchmark_test.go writes to io.Discard,
-// whose Write is a no-op. BenchmarkGroupWriter_WriteFrame/size-65536 on main
-// reports ~4.8M MB/s because the Write under test does zero work. These
-// benchmarks make the real Write cost visible.
+// This file holds REAL-stream and memcpy-backed throughput benchmarks plus
+// write-count instrumentation. BenchmarkGroupWriter_WriteFrame writes to
+// io.Discard, whose Write is a no-op, so it reports a throughput no real
+// stream reaches. These benchmarks make the real Write cost visible.
 
 // ---------------------------------------------------------------------------
 // Real-QUIC single-stream throughput benchmark
@@ -41,9 +34,6 @@ import (
 // exercises a REAL QUIC stream and is the right place to compare payload
 // sizes. For unpaced Write-side throughput see BenchmarkWriteThroughput_Memcpy
 // (memcpy-backed fallback).
-//
-// Note: ns/op and MB/s are PRELIMINARY — concurrent worktrees may perturb
-// timing. Treat numbers as comparative across payload sizes within one run.
 func BenchmarkStreamIo_RealQUIC(b *testing.B) {
 	if testing.Short() {
 		b.Skip("real-QUIC integration benchmark; skipped in -short")
@@ -54,55 +44,11 @@ func BenchmarkStreamIo_RealQUIC(b *testing.B) {
 		b.Run(fmt.Sprintf("payload-%s", humanSize(size)), func(b *testing.B) {
 			ctx := b.Context()
 
-			// Reuse the proven server-setup helper from broadcast_benchmark_test.go.
 			srv, addr := setupBroadcastServerWithFrameSize(b, ctx, size)
 			defer closeBroadcastServer(b, srv)
 
-			client := Dialer{
-				Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-				TLSConfig: &tls.Config{
-					InsecureSkipVerify: true,
-				},
-			}
-
-			// Dial once the listener is ready (it binds asynchronously in the
-			// setup goroutine). The WebTransport path now works end-to-end (#179);
-			// see TestBroadcastServer_PublishSubscribeRoundTrip for the validated flow.
-			var sess *Session
-			ready, cancelWait := context.WithTimeout(ctx, 5*time.Second)
-			for {
-				s, derr := client.Dial(ready, addr, nil)
-				if derr == nil {
-					sess = s
-					cancelWait()
-					break
-				}
-				if ready.Err() != nil {
-					cancelWait()
-					b.Fatalf("dial %s: %v (listener not ready or upgrade failed)", addr, derr)
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
+			sess, tr := dialAndSubscribe(b, ctx, addr)
 			defer sess.CloseWithError(NoError, "done")
-
-			annRecv, err := sess.AcceptAnnounce("/")
-			if err != nil {
-				b.Fatalf("accept announce: %v", err)
-			}
-			defer annRecv.Close()
-
-			ann, err := annRecv.ReceiveAnnouncement(ctx)
-			if err != nil {
-				b.Fatalf("receive announcement: %v", err)
-			}
-			if !ann.IsActive() {
-				b.Fatal("announcement not active")
-			}
-
-			tr, err := sess.Subscribe(ctx, ann.BroadcastPath(), TrackName("index"), nil)
-			if err != nil {
-				b.Fatalf("subscribe: %v", err)
-			}
 			defer tr.Close()
 
 			b.SetBytes(int64(size))
@@ -150,8 +96,8 @@ func BenchmarkStreamIo_RealQUIC(b *testing.B) {
 // (Write does real work) but is NOT real-QUIC throughput.
 //
 // The counting wrapper is interposed between the GroupWriter and the sink so
-// that write-count per frame and the write-size histogram are reported as
-// custom metrics. This characterizes the one-stream-per-group and
+// that write-count per frame is reported as a
+// custom metric. This characterizes the one-stream-per-group and
 // two-header-writes hypotheses:
 //
 //   - group open = 2 separate Write calls (stream-type varint + group message),

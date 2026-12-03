@@ -2,6 +2,7 @@ package message_test
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
@@ -11,8 +12,7 @@ import (
 
 func TestSubscribeOkMessage_EncodeDecode(t *testing.T) {
 	tests := map[string]struct {
-		input   message.SubscribeOkMessage
-		wantErr bool
+		input message.SubscribeOkMessage
 	}{
 		"valid message": {
 			input: message.SubscribeOkMessage{
@@ -29,54 +29,34 @@ func TestSubscribeOkMessage_EncodeDecode(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
+			require.NoError(t, tc.input.Encode(&buf))
 
-			// Encode
-			err := tc.input.Encode(&buf)
-			if tc.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-
-			// Decode
 			var decoded message.SubscribeOkMessage
-			err = decoded.Decode(&buf)
-			require.NoError(t, err)
+			require.NoError(t, decoded.Decode(&buf))
 
-			// Compare all fields
-			assert.Equal(t, tc.input, decoded, "decoded message should match input")
+			assert.Equal(t, tc.input, decoded)
 		})
 	}
 }
 
 func TestSubscribeOkMessage_DecodeErrors(t *testing.T) {
-	t.Run("read message length error", func(t *testing.T) {
-		var som message.SubscribeOkMessage
-		src := bytes.NewReader([]byte{})
-		err := som.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("read full error", func(t *testing.T) {
-		var som message.SubscribeOkMessage
-		var buf bytes.Buffer
-		buf.WriteByte(0x80 | 10)
-		buf.WriteByte(0x00)
-		src := bytes.NewReader(buf.Bytes()[:2])
-		err := som.Decode(src)
-		assert.Error(t, err)
-	})
-
-	t.Run("extra data", func(t *testing.T) {
-		var som message.SubscribeOkMessage
-		var buf bytes.Buffer
+	tests := map[string]struct {
+		data []byte
+		want error
+	}{
+		"no length":       {data: []byte{}, want: io.EOF},
+		"body cut short":  {data: []byte{0x0a, 0x00}, want: io.ErrUnexpectedEOF},
+		"group cut short": {data: []byte{0x01, 0x40}, want: io.EOF},
 		// A message longer than its single Group field must be rejected;
 		// the version and extensions carry new fields, not the length.
-		buf.WriteByte(0x02) // length varint = 2
-		buf.WriteByte(0x0a) // Group = 10
-		buf.WriteByte(0x00) // unexpected extra byte inside the message
-		src := bytes.NewReader(buf.Bytes())
-		err := som.Decode(src)
-		assert.ErrorIs(t, err, message.ErrMessageTooShort)
-	})
+		"trailing bytes": {data: []byte{0x02, 0x0a, 0x00}, want: message.ErrMessageTooShort},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var som message.SubscribeOkMessage
+			err := som.Decode(bytes.NewReader(tt.data))
+			assert.ErrorIs(t, err, tt.want)
+		})
+	}
 }

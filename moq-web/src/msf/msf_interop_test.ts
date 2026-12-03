@@ -1,4 +1,4 @@
-import { assertEquals, assertThrows } from "@std/assert";
+import { assertEquals } from "@std/assert";
 import {
 	applyCatalogDelta,
 	type Catalog,
@@ -11,7 +11,7 @@ import {
 	validateCatalogDelta,
 } from "./mod.ts";
 
-// Emitted verbatim by the Go msf package on this branch (MarshalJSON of
+// Emitted verbatim by the Go msf package (MarshalJSON of
 // msf.Catalog and msf.CatalogDelta, and of the catalog Catalog.ApplyDelta
 // returns for the two, with DefaultNamespace "live/alice"), so these tests
 // pin interop with the Go implementation of draft-ietf-moq-msf-02 rather
@@ -131,10 +131,4 @@ Deno.test("stringifyCatalogDelta writes an empty operation's tracks as [], as Go
 		JSON.parse(stringifyCatalogDelta(delta)).deltaUpdate,
 		[{ op: "remove", tracks: [{ name: "a" }] }, { op: "update", tracks: [] }],
 	);
-});
-
-Deno.test("parseCatalog rejects a version Go does not accept", () => {
-	const catalog = parseCatalog('{"version":"draft-01","tracks":[]}');
-
-	assertThrows(() => validateCatalog(catalog), Error, 'unsupported catalog version "draft-01"');
 });

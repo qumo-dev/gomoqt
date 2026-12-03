@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
+	"github.com/qumo-dev/gomoqt/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,110 +23,50 @@ func newTestTrackReader(tb testing.TB) (*TrackReader, *fakeQUICStream) {
 	return receiver, mockStream
 }
 
-func TestNewTrackReader(t *testing.T) {
-	mockStream := &fakeQUICStream{}
-	substr := newSendSubscribeStream(SubscribeID(1), mockStream, &SubscribeConfig{})
-	receiver := newTrackReader("/test", "video", substr, func() {})
+// With no group queued, AcceptGroup waits until ctx ends.
+func TestTrackReader_AcceptGroup_NoGroup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		receiver, _ := newTestTrackReader(t)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
 
-	assert.NotNil(t, receiver, "newTrackReader should not return nil")
-	assert.Equal(t, BroadcastPath("/test"), receiver.BroadcastPath)
-	assert.Equal(t, TrackName("video"), receiver.TrackName)
-	assert.NotNil(t, receiver.queueing, "queue should be initialized")
-	assert.NotNil(t, receiver.queuedCh, "queuedCh should be initialized")
-	assert.NotNil(t, receiver.dequeued, "dequeued should be initialized")
+		_, err := receiver.AcceptGroup(ctx)
+
+		assert.Equal(t, context.DeadlineExceeded, err)
+	})
 }
 
-func TestTrackReader_AcceptGroup(t *testing.T) {
-	receiver, _ := newTestTrackReader(t)
-
-	// Test with a timeout to ensure we don't block forever when no groups are available
-	testCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-
-	_, err := receiver.AcceptGroup(testCtx)
-	assert.Error(t, err, "expected timeout error when no groups are available")
-	assert.Equal(t, context.DeadlineExceeded, err, "expected deadline exceeded error")
-}
-
-func TestTrackReader_ContextCancellation(t *testing.T) {
+// AcceptGroup returns at once when the subscribe stream has ended.
+func TestTrackReader_AcceptGroup_StreamCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	mockStream := &fakeQUICStream{
-		parentCtx: ctx,
-	}
-	substr := newTestSendSubscribeStreamFromStream(mockStream, &SubscribeConfig{})
+	cancel()
+	substr := newSendSubscribeStream(SubscribeID(1), &fakeQUICStream{parentCtx: ctx}, &SubscribeConfig{})
 	receiver := newTrackReader("/test", "video", substr, func() {})
 
-	// Cancel the context
-	cancel()
+	_, err := receiver.AcceptGroup(context.Background())
 
-	// Test that AcceptGroup returns context error when context is cancelled
-	testCtx, testCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer testCancel()
-
-	_, err := receiver.AcceptGroup(testCtx)
-	assert.Error(t, err, "expected error when context is cancelled")
-	// Should return context.Canceled or DeadlineExceeded
-	assert.True(t, err == context.Canceled || err == context.DeadlineExceeded, "expected context error")
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 func TestTrackReader_Context_FollowsStreamLifecycle(t *testing.T) {
-	_, cancelSetup := context.WithCancel(context.Background())
-	defer cancelSetup()
-
-	mockStream := &fakeQUICStream{}
-
-	substr := newTestSendSubscribeStreamFromStream(mockStream, &SubscribeConfig{})
+	stream := &fakeQUICStream{}
+	substr := newSendSubscribeStream(SubscribeID(1), stream, &SubscribeConfig{})
 	receiver := newTrackReader("/test", "video", substr, func() {})
+	require.NoError(t, receiver.Context().Err(), "alive while the stream is")
 
-	// Cancel setup context; TrackReader context should remain alive while stream is alive.
-	cancelSetup()
-	select {
-	case <-receiver.Context().Done():
-		t.Fatal("track reader context should not be canceled by request setup context")
-	case <-time.After(20 * time.Millisecond):
-		// expected
-	}
+	require.NoError(t, stream.Close())
 
-	// Close stream; TrackReader context should be canceled.
-	require.NoError(t, mockStream.Close())
-
-	select {
-	case <-receiver.Context().Done():
-		// expected
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("track reader context should be canceled when stream is closed")
-	}
+	assert.ErrorIs(t, receiver.Context().Err(), context.Canceled)
 }
 
 func TestTrackReader_EnqueueGroup(t *testing.T) {
 	receiver, _ := newTestTrackReader(t)
+	receiver.enqueueGroup(GroupSequence(7), &fakeQUICReceiveStream{})
 
-	// Mock receive stream
-	mockReceiveStream := &fakeQUICReceiveStream{}
+	group, err := receiver.AcceptGroup(context.Background())
 
-	// Enqueue a group
-	receiver.enqueueGroup(GroupSequence(1), mockReceiveStream)
-
-	// Test that we can accept the enqueued group
-	testCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-
-	group, err := receiver.AcceptGroup(testCtx)
-	assert.NoError(t, err, "should be able to accept enqueued group")
-	assert.NotNil(t, group, "accepted group should not be nil")
-
-}
-
-func TestTrackReader_AcceptGroup_RealImplementation(t *testing.T) {
-	receiver, _ := newTestTrackReader(t)
-
-	// Test with a timeout to ensure we don't block forever
-	testCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-
-	_, err := receiver.AcceptGroup(testCtx)
-	assert.Error(t, err, "expected timeout error when no groups are available")
-	assert.Equal(t, context.DeadlineExceeded, err, "expected deadline exceeded error")
+	require.NoError(t, err)
+	assert.Equal(t, GroupSequence(7), group.GroupSequence())
 }
 
 func TestTrackReader_Close(t *testing.T) {
@@ -162,62 +103,21 @@ func TestTrackReader_CloseWhileAccepting(t *testing.T) {
 func TestTrackReader_Update(t *testing.T) {
 	receiver, _ := newTestTrackReader(t)
 
-	newTrackConfig := SubscribeConfig{}
+	require.NoError(t, receiver.Update(&SubscribeConfig{Priority: 7}))
 
-	_ = receiver.Update(&newTrackConfig)
-
-	// Verify update
-	assert.Equal(t, &SubscribeConfig{}, receiver.TrackConfig())
-}
-
-func TestTrackReader_AcceptDrop(t *testing.T) {
-	var buf bytes.Buffer
-	_, _ = buf.Write([]byte{byte(message.MessageTypeSubscribeDrop)})
-	require.NoError(t, (message.SubscribeDropMessage{
-		GroupStart: 11,
-		GroupEnd:   21,
-		ErrorCode:  3,
-	}).Encode(&buf))
-
-	mockStream := &fakeQUICStream{
-		readFrom: &buf,
-	}
-
-	substr := newSendSubscribeStream(SubscribeID(1), mockStream, &SubscribeConfig{})
-	receiver := newTrackReader("/test", "video", substr, func() {})
-
-	go substr.readSubscribeResponses()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-
-	drop, err := receiver.acceptDrop(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, SubscribeDrop{
-		StartGroup: 11,
-		EndGroup:   21,
-		ErrorCode:  3,
-	}, drop)
+	assert.Equal(t, TrackPriority(7), receiver.TrackConfig().Priority)
 }
 
 func TestTrackReader_CloseWithError(t *testing.T) {
-	receiver, _ := newTestTrackReader(t)
+	receiver, stream := newTestTrackReader(t)
+	queued := &fakeQUICReceiveStream{}
+	receiver.enqueueGroup(1, queued)
 
-	receiver.CloseWithError(SubscribeErrorCodeInternal)
-}
+	receiver.CloseWithError(SubscribeErrorCodeNotFound)
 
-func TestGroupReader_CancelRead_RemovesFromManager(t *testing.T) {
-	receiver, _ := newTestTrackReader(t)
-
-	recvStream := &fakeQUICReceiveStream{}
-	group := newGroupReader(GroupSequence(1), recvStream, receiver.groupManager)
-
-	assert.Len(t, receiver.groupManager.activeGroups, 1)
-	assert.Contains(t, receiver.groupManager.activeGroups, group)
-
-	group.CancelRead(InternalGroupErrorCode)
-	assert.Len(t, receiver.groupManager.activeGroups, 0)
-	assert.NotContains(t, receiver.groupManager.activeGroups, group)
+	code := []transport.StreamErrorCode{transport.StreamErrorCode(SubscribeErrorCodeNotFound)}
+	assert.Equal(t, code, queued.CancelReadCodes(), "a queued group is cancelled with the code")
+	assert.Equal(t, code, stream.CancelWriteCodes(), "the subscribe stream is cancelled with the code")
 }
 
 func TestTrackReader_Drops(t *testing.T) {
@@ -287,6 +187,19 @@ func TestTrackReader_SubscribeID(t *testing.T) {
 	receiver := newTrackReader("/test", "video", substr, func() {})
 
 	assert.Equal(t, SubscribeID(42), receiver.SubscribeID())
+}
+
+func TestTrackReader_ResolvedStartAndEnded(t *testing.T) {
+	substr := newSendSubscribeStream(SubscribeID(1), &fakeQUICStream{}, &SubscribeConfig{})
+	receiver := newTrackReader("/test", "video", substr, func() {})
+	assert.Equal(t, MinGroupSequence, receiver.ResolvedStart(), "before SUBSCRIBE_OK")
+	assert.False(t, receiver.Ended(), "before SUBSCRIBE_END")
+
+	substr.setResolvedStart(5)
+	substr.setEnd(11)
+
+	assert.Equal(t, GroupSequence(5), receiver.ResolvedStart())
+	assert.True(t, receiver.Ended())
 }
 
 // After SUBSCRIBE_END, AcceptGroup hands out every group the subscription is

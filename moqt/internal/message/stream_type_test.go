@@ -13,39 +13,25 @@ import (
 
 func TestStreamTypeMessage_EncodeDecode(t *testing.T) {
 	tests := map[string]struct {
-		input   message.StreamType
-		wantErr bool
+		input message.StreamType
 	}{
-		"valid message": {
+		"zero value": {
 			input: message.StreamType(0),
 		},
 		"max value": {
 			input: message.StreamType(^byte(0)),
-		},
-		"middle value": {
-			input: message.StreamType(uint32(42)),
 		},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
+			require.NoError(t, tc.input.Encode(&buf))
 
-			// Encode
-			err := tc.input.Encode(&buf)
-			if tc.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-
-			// Decode
 			var decoded message.StreamType
-			err = decoded.Decode(&buf)
-			require.NoError(t, err)
+			require.NoError(t, decoded.Decode(&buf))
 
-			// Compare fields
-			assert.Equal(t, tc.input, decoded, "decoded message should match input")
+			assert.Equal(t, tc.input, decoded)
 		})
 	}
 }

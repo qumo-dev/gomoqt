@@ -89,10 +89,10 @@ func TestParseCatalog_AcceptsValidEscapes(t *testing.T) {
 		input string
 		name  string
 	}{
-		"surrogate pair":                {input: `{"version":"draft-02","tracks":[{"name":"😀"}]}`, name: "\U0001F600"},
+		"surrogate pair":                {input: `{"version":"draft-02","tracks":[{"name":"\uD83D\uDE00"}]}`, name: "\U0001F600"},
 		"escaped backslash before u":    {input: `{"version":"draft-02","tracks":[{"name":"a\\uDEAD"}]}`, name: `a\uDEAD`},
 		"escaped solidus":               {input: `{"version":"draft-02","tracks":[{"name":"a\/b"}]}`, name: "a/b"},
-		"escaped precomposed character": {input: `{"version":"draft-02","tracks":[{"name":"café"}]}`, name: "café"},
+		"escaped precomposed character": {input: `{"version":"draft-02","tracks":[{"name":"caf\u00e9"}]}`, name: "café"},
 	}
 
 	for name, tt := range tests {
@@ -119,7 +119,7 @@ func TestCatalogValidate_NamesCompareByMappedBytes(t *testing.T) {
 		second    string
 		duplicate bool
 	}{
-		"escaped precomposed equals literal": {second: `café`, duplicate: true},
+		"escaped precomposed equals literal": {second: `caf\u00e9`, duplicate: true},
 		"decomposed differs":                 {second: `café`, duplicate: false},
 		"case differs":                       {second: `Café`, duplicate: false},
 	}

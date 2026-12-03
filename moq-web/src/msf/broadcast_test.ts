@@ -345,8 +345,10 @@ Deno.test("msf Broadcast setCatalog removes stale tracks", async () => {
 		version: "draft-02",
 		tracks: [{ name: "audio", packaging: "cmaf", isLive: true }],
 	});
-	assertEquals(broadcast.catalog().tracks.length, 1);
-	assertEquals(broadcast.catalog().tracks[0]?.name, "audio");
+	await broadcast.serveTrack(newCatalogTrackWriter("video").trackWriter);
+
+	assertEquals(broadcast.catalog().tracks.map((t) => t.name), ["audio"]);
+	assertEquals(handler.calls, [], "the stale track's handler no longer serves it");
 });
 
 Deno.test("msf Broadcast setCatalog with empty previous tracks", async () => {
@@ -383,12 +385,9 @@ Deno.test("msf Broadcast removeTrack returns false for catalog track name", asyn
 	assertEquals(removed, false);
 });
 
-Deno.test("msf Broadcast removeTrack returns true when track not in catalog but was registered", async () => {
-	const broadcast = new Broadcast({ version: "draft-02", tracks: [] });
-	const handler = new MockTrackHandler();
-	await broadcast.registerTrack({ name: "audio", packaging: "cmaf", isLive: true }, handler);
+Deno.test("msf Broadcast removeTrack returns false for a track it does not have", async () => {
+	const broadcast = new Broadcast({ version: "draft-02", tracks: [video] });
 
-	// Remove from catalog first via setCatalog, then removeTrack
 	const removed = await broadcast.removeTrack("nonexistent");
 	assertEquals(removed, false);
 });

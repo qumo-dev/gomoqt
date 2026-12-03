@@ -1,4 +1,5 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertInstanceOf } from "@std/assert";
+import { EOFError } from "@okdaichi/golikejs/io";
 import { TrackInfoMessage } from "./track_info.ts";
 import { Buffer } from "@okdaichi/golikejs/bytes";
 
@@ -34,6 +35,6 @@ Deno.test("TrackInfoMessage - encode/decode roundtrip", async (t) => {
 		const buffer = Buffer.make(0);
 		const decoded = new TrackInfoMessage({});
 		const err = await decoded.decode(buffer);
-		assertEquals(err !== undefined, true);
+		assertInstanceOf(err, EOFError);
 	});
 });

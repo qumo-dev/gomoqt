@@ -13,24 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestServer_Init_CreatesInternalServer verifies wrapper init allocates the
-// upstream server and an HTTP/3 server container.
-func TestServer_Init_CreatesInternalServer(t *testing.T) {
-	srv := &Server{}
-	srv.init()
-
-	require.NotNil(t, srv.internalServer)
-	require.NotNil(t, srv.internalServer.H3)
-}
-
-// TestInit_DoesNotPanic verifies that init remains safe with default configuration.
-func TestServer_Init_DoesNotPanic(t *testing.T) {
-	srv := &Server{}
-	require.NotPanics(t, func() {
-		srv.init()
-	})
-}
-
 func TestServer_ServeQUICConn_InvalidConnType(t *testing.T) {
 	srv := &Server{}
 	err := srv.ServeQUICConn(&fakeStreamConn{})
@@ -163,17 +145,12 @@ func TestServer_Init_ConnContext_WithoutStoredContext(t *testing.T) {
 }
 
 func TestServer_ServeQUICConn_QUICConnProviderBranch(t *testing.T) {
-	// We cannot create a valid *quic.Conn without a real QUIC connection,
-	// so we verify the quicConnProvider dispatch indirectly:
-	// fakeQUICConnProvider satisfies the interface and we confirm the
-	// error message differs from the "invalid connection type" path.
+	// A valid *quic.Conn needs a real QUIC connection, so the provider hands
+	// over nil: the call gets past the "invalid connection type" path into
+	// the upstream server, which panics on the nil connection.
 	srv := &Server{}
 
-	provider := &fakeQUICConnProvider{
-		qc: nil, // nil QUICConn — will panic in upstream, caught below
-	}
-
 	assert.Panics(t, func() {
-		_ = srv.ServeQUICConn(provider)
+		_ = srv.ServeQUICConn(&fakeQUICConnProvider{})
 	})
 }

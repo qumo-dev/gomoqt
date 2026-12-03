@@ -31,7 +31,6 @@ type fakeQUICReceiveStream struct {
 	// readGate, when set, releases a read parked on a Block entry.
 	readGate <-chan struct{}
 
-	cancelReadNotify chan<- transport.StreamErrorCode
 	// drainNotify is signalled once every queued read has been consumed.
 	drainNotify chan<- struct{}
 
@@ -120,15 +119,7 @@ func (m *fakeQUICReceiveStream) CancelRead(code transport.StreamErrorCode) {
 	default:
 		close(m.unblock)
 	}
-	notify := m.cancelReadNotify
 	m.mu.Unlock()
-
-	if notify != nil {
-		select {
-		case notify <- code:
-		default:
-		}
-	}
 }
 
 // CancelReadCodes returns the codes passed to CancelRead, in order.

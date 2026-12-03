@@ -46,7 +46,7 @@ func TestParsePathPattern(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tt.input, p.raw)
+			assert.Equal(t, tt.input, p.String())
 		})
 	}
 }
