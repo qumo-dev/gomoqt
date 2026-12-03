@@ -1,58 +1,12 @@
 ---
 title: "Overview"
 description: "What gomoqt is made of: the Go packages, the TypeScript client, and where each is documented."
+tableOfContents: false
 ---
 
-`gomoqt` is a Media over QUIC (MoQ) implementation for Go servers and clients, with a
-TypeScript client for the browser that speaks the same protocol and API. Today it is based
-on [MoQ Lite](https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html) (draft-06).
+import Overview from "../../components/Overview.astro";
 
-## Go packages
-
-All in the module `github.com/qumo-dev/gomoqt` (first time? see [Install for Go](/install/go/)):
-
-```sh
-go get github.com/qumo-dev/gomoqt
-```
-
-| Package | What it is for | Guide | Reference |
-| :--- | :--- | :--- | :--- |
-| `moqt` | Servers, clients (`Dialer`), sessions, tracks, groups and frames: the protocol itself | [MoQ](/moq/overview/) | [pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt) |
-| `msf` | MOQT Streaming Format: catalogs, catalog deltas and media timelines on top of `moqt` | [MSF](/msf/overview/) | [pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/msf) |
-| `transport` | The stream and connection interfaces a QUIC or WebTransport implementation plugs into | | [pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/transport) |
-
-## TypeScript package
-
-One package on JSR, `@qumo/moq`, for the browser and Deno (first time? see [Install for the browser](/install/ts/)):
-
-```sh
-deno add jsr:@qumo/moq      # or: npx jsr add @qumo/moq
-```
-
-| Import | What it is for | Guide | Reference |
-| :--- | :--- | :--- | :--- |
-| `@qumo/moq` | The client: sessions, tracks, groups and frames, over WebTransport or QMux over WebSocket | [MoQ](/moq/overview/) | [JSR](https://jsr.io/@qumo/moq) |
-| `@qumo/moq/msf` | MSF, matching the Go `msf` package | [MSF](/msf/overview/) | [JSR](https://jsr.io/@qumo/moq/doc/msf) |
-
-## Examples
-
-Runnable code lives in the repository: [`examples/`](https://github.com/qumo-dev/gomoqt/tree/main/examples)
-(broadcast, echo, native QUIC) and [`cmd/interop`](https://github.com/qumo-dev/gomoqt/tree/main/cmd/interop),
-the suite that keeps the Go and TypeScript implementations in step.
-
-## How they fit together
-
-A Go program runs a `moqt.Server`. Browsers connect to it with `@qumo/moq` over
-WebTransport, or QMux over WebSocket where WebTransport is missing; Go programs connect
-with a `moqt.Dialer`, over native QUIC as well. Publishers announce broadcasts and write
-tracks; subscribers discover and subscribe to them. When the media needs describing
-(codecs, renditions, timing), `msf` and `@qumo/moq/msf` add a catalog track beside it.
-
-## Where to start
-
-- **A Go server or client:** [Install for Go](/install/go/), then [MoQ](/moq/overview/).
-- **A web app:** [Install for the browser](/install/ts/).
-- **See it run first:** [Demo](/demo/).
+<Overview />
 
 ## Feedback
 

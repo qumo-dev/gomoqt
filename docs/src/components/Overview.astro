@@ -1,0 +1,262 @@
+---
+// The overview page's body: the packages as cards rather than tables, in the
+// home page's style, since this page is a map, not a reference.
+import { Code, Icon } from "@astrojs/starlight/components";
+
+const groups = [
+  {
+    title: "Go",
+    lead: "One module for servers and clients.",
+    install: "go get github.com/qumo-dev/gomoqt",
+    firstTime: { label: "Install for Go", href: "/install/go/" },
+    packages: [
+      {
+        name: "moqt",
+        body: "Servers, clients, sessions, tracks, groups and frames: the protocol itself.",
+        guide: "/moq/overview/",
+        ref: "https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt",
+        refLabel: "pkg.go.dev",
+      },
+      {
+        name: "msf",
+        body: "MOQT Streaming Format: catalogs, catalog deltas and media timelines on top of moqt.",
+        guide: "/msf/overview/",
+        ref: "https://pkg.go.dev/github.com/qumo-dev/gomoqt/msf",
+        refLabel: "pkg.go.dev",
+      },
+      {
+        name: "transport",
+        body: "The stream and connection interfaces a QUIC or WebTransport implementation plugs into.",
+        ref: "https://pkg.go.dev/github.com/qumo-dev/gomoqt/transport",
+        refLabel: "pkg.go.dev",
+      },
+    ],
+  },
+  {
+    title: "TypeScript",
+    lead: "One package on JSR for the browser and Deno.",
+    install: "deno add jsr:@qumo/moq   # or: npx jsr add @qumo/moq",
+    firstTime: { label: "Install for the browser", href: "/install/ts/" },
+    packages: [
+      {
+        name: "@qumo/moq",
+        body: "The client, over WebTransport or QMux over WebSocket, with the same API as Go.",
+        guide: "/moq/overview/",
+        ref: "https://jsr.io/@qumo/moq",
+        refLabel: "JSR",
+      },
+      {
+        name: "@qumo/moq/msf",
+        body: "MSF for the browser, matching the Go msf package.",
+        guide: "/msf/overview/",
+        ref: "https://jsr.io/@qumo/moq/doc/msf",
+        refLabel: "JSR",
+      },
+    ],
+  },
+];
+
+const starts = [
+  { icon: "seti:go", title: "A Go server or client", body: "Install, then build on moqt.", href: "/install/go/" },
+  { icon: "laptop", title: "A web app", body: "Connect from the browser with @qumo/moq.", href: "/install/ts/" },
+  { icon: "rocket", title: "See it run", body: "Try the demo first.", href: "/demo/" },
+];
+---
+
+<div class="overview not-content">
+  <p class="lead">
+    <code>gomoqt</code> is a Media over QUIC (MoQ) implementation for Go servers and clients,
+    with a TypeScript client for the browser that speaks the same protocol and API. Today it is
+    based on <a href="https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html">MoQ Lite</a>.
+  </p>
+
+  {
+    groups.map((g) => (
+      <section class="group">
+        <div class="group-head">
+          <h2>{g.title}</h2>
+          <p>
+            {g.lead} First time? <a href={g.firstTime.href}>{g.firstTime.label}</a>.
+          </p>
+        </div>
+        <Code code={g.install} lang="sh" />
+        <div class="cards">
+          {g.packages.map((p) => (
+            <div class="card">
+              <h3>
+                <code>{p.name}</code>
+              </h3>
+              <p>{p.body}</p>
+              <div class="links">
+                {p.guide && <a href={p.guide}>Guide</a>}
+                <a href={p.ref}>{p.refLabel} ↗</a>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    ))
+  }
+
+  <section class="group">
+    <div class="group-head">
+      <h2>How they fit together</h2>
+    </div>
+    <div class="flow">
+      <div class="node">
+        <strong>Browser</strong><span>@qumo/moq</span>
+      </div>
+      <div class="edge">WebTransport · WebSocket</div>
+      <div class="node accent">
+        <strong>Go server</strong><span>moqt.Server</span>
+      </div>
+      <div class="edge">native QUIC</div>
+      <div class="node">
+        <strong>Go client</strong><span>moqt.Dialer</span>
+      </div>
+    </div>
+    <p class="note">
+      Publishers announce broadcasts and write tracks; subscribers discover and subscribe to them.
+      When the media needs describing (codecs, renditions, timing), <code>msf</code> adds a catalog
+      track beside it. Runnable code: <a href="https://github.com/qumo-dev/gomoqt/tree/main/examples">examples</a>{" "}
+      and the <a href="https://github.com/qumo-dev/gomoqt/tree/main/cmd/interop">interop suite</a>.
+    </p>
+  </section>
+
+  <section class="group">
+    <div class="group-head">
+      <h2>Where to start</h2>
+    </div>
+    <div class="cards">
+      {
+        starts.map((s) => (
+          <a class="card start" href={s.href}>
+            <span class="icon"><Icon name={s.icon} size="1.25rem" /></span>
+            <h3>{s.title}</h3>
+            <p>{s.body}</p>
+          </a>
+        ))
+      }
+    </div>
+  </section>
+</div>
+
+<style>
+  .lead {
+    font-size: var(--sl-text-xl);
+    line-height: 1.6;
+    color: var(--sl-color-gray-2);
+  }
+  .lead a,
+  .group-head a,
+  .note a {
+    color: var(--sl-color-accent);
+  }
+  code {
+    font-size: 0.9em;
+  }
+  .group {
+    margin-top: 3.5rem;
+  }
+  .group-head h2 {
+    font-size: var(--sl-text-2xl);
+    font-weight: 700;
+    color: var(--sl-color-white);
+  }
+  .group-head p {
+    margin-top: 0.25rem;
+    margin-bottom: 1rem;
+    color: var(--sl-color-gray-3);
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    gap: 1rem;
+    margin-top: 1rem;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    padding: 1.25rem;
+    border: 1px solid var(--sl-color-gray-6);
+    border-radius: 1rem;
+    color: inherit;
+    text-decoration: none;
+    transition: border-color 0.15s;
+  }
+  .card:hover {
+    border-color: var(--sl-color-accent);
+  }
+  .card h3 {
+    margin: 0;
+    font-size: var(--sl-text-lg);
+    font-weight: 600;
+    color: var(--sl-color-white);
+  }
+  .card p {
+    margin-top: 0.5rem;
+    flex: 1;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+    line-height: 1.6;
+  }
+  .links {
+    display: flex;
+    gap: 1rem;
+    margin-top: 1rem;
+    font-size: var(--sl-text-sm);
+  }
+  .links a {
+    color: var(--sl-color-accent);
+    text-decoration: none;
+  }
+  .start h3 {
+    margin-top: 0.75rem;
+  }
+  .icon {
+    display: inline-flex;
+    align-self: flex-start;
+    padding: 0.5rem;
+    border-radius: 0.75rem;
+    color: var(--sl-color-accent);
+    background: var(--sl-color-accent-low);
+  }
+  .flow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1rem;
+  }
+  .node {
+    display: flex;
+    flex-direction: column;
+    padding: 0.75rem 1.25rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.75rem;
+  }
+  .node.accent {
+    border-color: var(--sl-color-accent);
+    background: var(--sl-color-accent-low);
+  }
+  .node strong {
+    color: var(--sl-color-white);
+  }
+  .node span {
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+  .edge {
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+  .edge::before {
+    content: "⟷ ";
+  }
+  .note {
+    margin-top: 1.25rem;
+    color: var(--sl-color-gray-3);
+    line-height: 1.7;
+  }
+</style>
