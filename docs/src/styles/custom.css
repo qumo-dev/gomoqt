@@ -28,7 +28,9 @@
   --sl-color-hairline-shade: #eeeeee;
 }
 
-.sl-markdown-content h2 {
+/* The rule spans the column: Starlight wraps each h2 (and its anchor link)
+   in .sl-heading-wrapper, which the h2 alone does not fill. */
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
   margin-top: 2.5rem;
   padding-bottom: 0.4rem;
   border-bottom: 1px solid var(--sl-color-hairline-light);
