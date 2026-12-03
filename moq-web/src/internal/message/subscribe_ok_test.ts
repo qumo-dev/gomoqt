@@ -1,4 +1,5 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertInstanceOf } from "@std/assert";
+import { EOFError } from "@okdaichi/golikejs/io";
 import { SubscribeOkMessage } from "./subscribe_ok.ts";
 import { Buffer } from "@okdaichi/golikejs/bytes";
 
@@ -33,6 +34,6 @@ Deno.test("SubscribeOkMessage - encode/decode roundtrip", async (t) => {
 		const buffer = Buffer.make(0); // Empty buffer causes read error
 		const message = new SubscribeOkMessage({});
 		const err = await message.decode(buffer);
-		assertEquals(err !== undefined, true);
+		assertInstanceOf(err, EOFError);
 	});
 });

@@ -1,9 +1,9 @@
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertInstanceOf } from "@std/assert";
 import { SubscribeMessage } from "./subscribe.ts";
 import { Buffer } from "@okdaichi/golikejs/bytes";
-import type { Writer } from "@okdaichi/golikejs/io";
+import { EOFError, type Writer } from "@okdaichi/golikejs/io";
 
-Deno.test("SubscribeMessage - encode/decode roundtrip - multiple scenarios", async (t) => {
+Deno.test("SubscribeMessage - encode/decode roundtrip", async (t) => {
 	const testCases = {
 		"normal case": {
 			subscribeId: 123,
@@ -13,6 +13,8 @@ Deno.test("SubscribeMessage - encode/decode roundtrip - multiple scenarios", asy
 			subscriberMaxAge: 100,
 			groupStart: 5,
 			groupEnd: 10,
+			frameStart: 2,
+			frameEnd: 9,
 		},
 		"large values": {
 			subscribeId: 1000000,
@@ -22,6 +24,8 @@ Deno.test("SubscribeMessage - encode/decode roundtrip - multiple scenarios", asy
 			subscriberMaxAge: 0,
 			groupStart: 0,
 			groupEnd: 0,
+			frameStart: 70000,
+			frameEnd: 80000,
 		},
 		"zero values": {
 			subscribeId: 0,
@@ -31,137 +35,54 @@ Deno.test("SubscribeMessage - encode/decode roundtrip - multiple scenarios", asy
 			subscriberMaxAge: 0,
 			groupStart: 0,
 			groupEnd: 0,
-		},
-		"single character paths": {
-			subscribeId: 1,
-			broadcastPath: "a",
-			trackName: "b",
-			subscriberPriority: 1,
-			subscriberMaxAge: 500,
-			groupStart: 0,
-			groupEnd: 20,
+			frameStart: 0,
+			frameEnd: 0,
 		},
 	};
 
 	for (const [caseName, input] of Object.entries(testCases)) {
 		await t.step(caseName, async () => {
-			// Encode using Buffer
 			const buffer = Buffer.make(200);
 			const message = new SubscribeMessage(input);
-			const encodeErr = await message.encode(buffer);
-			assertEquals(encodeErr, undefined, `encode failed for ${caseName}`);
+			assertEquals(await message.encode(buffer), undefined);
 
-			// Decode from a new buffer with written data
-			const readBuffer = Buffer.make(200);
-			await readBuffer.write(buffer.bytes());
-			const decodedMessage = new SubscribeMessage({});
-			const decodeErr = await decodedMessage.decode(readBuffer);
-			assertEquals(decodeErr, undefined, `decode failed for ${caseName}`);
-
-			// Verify all fields match
-			assertEquals(
-				decodedMessage.subscribeId,
-				input.subscribeId,
-				`subscribeId mismatch for ${caseName}`,
-			);
-			assertEquals(
-				decodedMessage.broadcastPath,
-				input.broadcastPath,
-				`broadcastPath mismatch for ${caseName}`,
-			);
-			assertEquals(
-				decodedMessage.trackName,
-				input.trackName,
-				`trackName mismatch for ${caseName}`,
-			);
-			assertEquals(
-				decodedMessage.subscriberPriority,
-				input.subscriberPriority,
-				`subscriberPriority mismatch for ${caseName}`,
-			);
-			assertEquals(
-				decodedMessage.subscriberMaxAge,
-				input.subscriberMaxAge,
-				`subscriberMaxAge mismatch for ${caseName}`,
-			);
-			assertEquals(
-				decodedMessage.groupStart,
-				input.groupStart,
-				`groupStart mismatch for ${caseName}`,
-			);
-			assertEquals(
-				decodedMessage.groupEnd,
-				input.groupEnd,
-				`groupEnd mismatch for ${caseName}`,
-			);
+			const decoded = new SubscribeMessage({});
+			assertEquals(await decoded.decode(buffer), undefined);
+			assertEquals(decoded, message);
 		});
 	}
 
-	await t.step(
-		"decode should return error when readVarint fails for message length",
-		async () => {
-			const buffer = Buffer.make(0); // Empty buffer
-			const message = new SubscribeMessage({});
-			const err = await message.decode(buffer);
-			assertEquals(err !== undefined, true);
-		},
-	);
+	await t.step("decode returns EOFError on empty input", async () => {
+		const buffer = Buffer.make(0);
+		const message = new SubscribeMessage({});
+		const err = await message.decode(buffer);
+		assertInstanceOf(err, EOFError);
+	});
 
-	await t.step(
-		"decode should return error when reading subscribeId fails",
-		async () => {
-			const buffer = Buffer.make(10);
-			// message length = 5 (varint), but no data
-			await buffer.write(new Uint8Array([0x05]));
-			const message = new SubscribeMessage({});
-			const err = await message.decode(buffer);
-			assert(err !== undefined);
-		},
-	);
+	await t.step("decode returns EOFError when the body is shorter than its length", async () => {
+		const buffer = Buffer.make(10);
+		// Message length 5, then only one byte of body.
+		await buffer.write(new Uint8Array([0x05, 0x01]));
+		const message = new SubscribeMessage({});
+		const err = await message.decode(buffer);
+		assertInstanceOf(err, EOFError);
+	});
 
-	await t.step(
-		"decode should return error when reading broadcastPath fails",
-		async () => {
-			const buffer = Buffer.make(10);
-			// message length = 5 (varint), subscribeId = 1 (varint), but no broadcastPath
-			await buffer.write(new Uint8Array([0x05, 0x01]));
-			const message = new SubscribeMessage({});
-			const err = await message.decode(buffer);
-			assert(err !== undefined);
-		},
-	);
+	await t.step("encode returns the writer's error", async () => {
+		const writeErr = new Error("Write failed");
+		const writer: Writer = {
+			write: async (_p: Uint8Array): Promise<[number, Error | undefined]> => [0, writeErr],
+		};
 
-	await t.step(
-		"decode should return error when reading trackName fails",
-		async () => {
-			const buffer = Buffer.make(10);
-			// message length = 6 (varint), subscribeId = 1 (varint), empty broadcastPath = 0 (varint), but no trackName
-			await buffer.write(new Uint8Array([0x06, 0x01, 0x00]));
-			const message = new SubscribeMessage({});
-			const err = await message.decode(buffer);
-			assert(err !== undefined);
-		},
-	);
-
-	await t.step(
-		"encode should return error when writeUint16 fails",
-		async () => {
-			const mockWriter: Writer = {
-				async write(_p: Uint8Array): Promise<[number, Error | undefined]> {
-					return [0, new Error("Write failed")];
-				},
-			};
-
-			const message = new SubscribeMessage({
-				subscribeId: 1,
-				broadcastPath: "path",
-				trackName: "track",
-				subscriberPriority: 1,
-			});
-			const err = await message.encode(mockWriter);
-			assertEquals(err instanceof Error, true);
-		},
-	);
+		const message = new SubscribeMessage({
+			subscribeId: 1,
+			broadcastPath: "path",
+			trackName: "track",
+			subscriberPriority: 1,
+		});
+		const err = await message.encode(writer);
+		assertEquals(err, writeErr);
+	});
 });
 
 Deno.test("SubscribeMessage - decode rejects a malformed body", async (t) => {

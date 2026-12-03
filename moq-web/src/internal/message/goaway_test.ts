@@ -1,17 +1,13 @@
-import { assert, assertEquals } from "@std/assert";
+import { assertEquals, assertInstanceOf } from "@std/assert";
 import { GoawayMessage } from "./goaway.ts";
 import { Buffer } from "@okdaichi/golikejs/bytes";
-import type { Writer } from "@okdaichi/golikejs/io";
+import { EOFError, type Writer } from "@okdaichi/golikejs/io";
 
-Deno.test("GoawayMessage - encode/decode roundtrip - multiple scenarios", async (t) => {
+Deno.test("GoawayMessage - encode/decode roundtrip", async (t) => {
 	const testCases = {
-		"normal case": {
-			newSessionURI: "https://example.com/new-session",
-		},
-		"empty URI": {
-			newSessionURI: "",
-		},
-		"long URI": {
+		"normal case": { newSessionURI: "https://example.com/new-session" },
+		"empty URI": { newSessionURI: "" },
+		"URI longer than 63 bytes": {
 			newSessionURI: "https://very-long-host.example.com/path/to/new/session?token=abc123",
 		},
 	};
@@ -20,51 +16,39 @@ Deno.test("GoawayMessage - encode/decode roundtrip - multiple scenarios", async 
 		await t.step(caseName, async () => {
 			const buffer = Buffer.make(200);
 			const message = new GoawayMessage(input);
-			const encodeErr = await message.encode(buffer);
-			assertEquals(encodeErr, undefined, `encode failed for ${caseName}`);
+			assertEquals(await message.encode(buffer), undefined);
 
-			const readBuffer = Buffer.make(200);
-			await readBuffer.write(buffer.bytes());
-			const decodedMessage = new GoawayMessage({});
-			const decodeErr = await decodedMessage.decode(readBuffer);
-			assertEquals(decodeErr, undefined, `decode failed for ${caseName}`);
-			assertEquals(
-				decodedMessage.newSessionURI,
-				input.newSessionURI,
-				`newSessionURI mismatch for ${caseName}`,
-			);
+			const decoded = new GoawayMessage({});
+			assertEquals(await decoded.decode(buffer), undefined);
+			assertEquals(decoded, message);
 		});
 	}
 
-	await t.step("decode should return error when readVarint fails", async () => {
+	await t.step("decode returns EOFError on empty input", async () => {
 		const buffer = Buffer.make(0);
 		const message = new GoawayMessage({});
 		const err = await message.decode(buffer);
-		assertEquals(err !== undefined, true);
+		assertInstanceOf(err, EOFError);
 	});
 
-	await t.step("decode should return error when readFull fails", async () => {
+	await t.step("decode returns EOFError when the body is shorter than its length", async () => {
 		const buffer = Buffer.make(10);
 		await buffer.write(new Uint8Array([0x0a]));
 		const message = new GoawayMessage({});
 		const err = await message.decode(buffer);
-		assert(err !== undefined);
+		assertInstanceOf(err, EOFError);
 	});
 
-	await t.step(
-		"encode should return error when writeVarint fails",
-		async () => {
-			const mockWriter: Writer = {
-				async write(_p: Uint8Array): Promise<[number, Error | undefined]> {
-					return [0, new Error("Write failed")];
-				},
-			};
+	await t.step("encode returns the writer's error", async () => {
+		const writeErr = new Error("Write failed");
+		const writer: Writer = {
+			write: async (_p: Uint8Array): Promise<[number, Error | undefined]> => [0, writeErr],
+		};
 
-			const message = new GoawayMessage({ newSessionURI: "https://example.com" });
-			const err = await message.encode(mockWriter);
-			assertEquals(err instanceof Error, true);
-		},
-	);
+		const message = new GoawayMessage({ newSessionURI: "https://example.com" });
+		const err = await message.encode(writer);
+		assertEquals(err, writeErr);
+	});
 });
 
 Deno.test("GoawayMessage decodes a URI whose length uses a longer varint", async () => {

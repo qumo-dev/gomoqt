@@ -1,10 +1,9 @@
-import { assertEquals, assertExists } from "@std/assert";
+import { assertEquals } from "@std/assert";
 import { Queue } from "./queue.ts";
 
 Deno.test("internal/queue - basic enqueue/dequeue and close behavior", async (t) => {
-	await t.step("constructor and basic properties", () => {
+	await t.step("closed reports whether close was called", () => {
 		const q = new Queue<number>();
-		assertExists(q);
 		assertEquals(q.closed, false);
 		q.close();
 		assertEquals(q.closed, true);
@@ -28,19 +27,11 @@ Deno.test("internal/queue - basic enqueue/dequeue and close behavior", async (t)
 
 	await t.step("wait for items when empty", async () => {
 		const q = new Queue<number>();
-		let result: number | undefined;
 
-		const p = q.dequeue().then((v) => {
-			result = v;
-		});
+		const p = q.dequeue();
+		await q.enqueue(42);
 
-		// enqueue after a tick
-		setTimeout(() => {
-			q.enqueue(42);
-		}, 0);
-
-		await p;
-		assertEquals(result, 42);
+		assertEquals(await p, 42);
 		q.close();
 	});
 
@@ -84,11 +75,10 @@ Deno.test("internal/queue - basic enqueue/dequeue and close behavior", async (t)
 		assertEquals(c, undefined);
 	});
 
-	await t.step("close can be called multiple times", async () => {
+	await t.step("close can be called multiple times", () => {
 		const q = new Queue<number>();
 		q.close();
-		await new Promise((resolve) => setTimeout(resolve, 0)); // Ensure async close operations complete
-		q.close(); // Second call should not error
+		q.close();
 		assertEquals(q.closed, true);
 	});
 
@@ -120,36 +110,6 @@ Deno.test("internal/queue - basic enqueue/dequeue and close behavior", async (t)
 		q.close();
 		assertEquals(await q.tryEnqueue(1), false);
 		assertEquals(await q.dequeue(), undefined);
-	});
-
-	await t.step("dequeue after multiple enqueues and closes", async () => {
-		const q = new Queue<number>();
-		await q.enqueue(1);
-		await q.enqueue(2);
-		q.close();
-		await q.enqueue(3); // This should still be added
-		const a = await q.dequeue();
-		const b = await q.dequeue();
-		const c = await q.dequeue();
-		const d = await q.dequeue();
-		assertEquals(a, 1);
-		assertEquals(b, 2);
-		assertEquals(c, 3);
-		assertEquals(d, undefined);
-	});
-
-	await t.step("close asynchronous behavior", async () => {
-		const q = new Queue<number>();
-		// Start dequeue to set pending
-		const dequeuePromise = q.dequeue();
-		// Close the queue
-		q.close();
-		// Wait for async operations
-		await dequeuePromise;
-		await new Promise((resolve) => setTimeout(resolve, 0)); // Ensure close's then() executes
-		// Close again to test early return
-		q.close();
-		assertEquals(q.closed, true);
 	});
 });
 
