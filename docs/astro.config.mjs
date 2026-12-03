@@ -31,7 +31,6 @@ export default defineConfig({
           items: [
             { label: "Home", link: "/" },
             "introduction",
-            "install/overview",
             "install/go",
             "install/ts",
             "demo",
