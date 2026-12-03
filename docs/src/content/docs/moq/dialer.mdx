@@ -2,9 +2,12 @@
 title: "Client"
 ---
 
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
 `moqt.Dialer` manages client-side operations for the MoQ protocol. It establishes sessions with MoQ servers over WebTransport, native QUIC, and QMux over WebSocket.
 
-<Accordion title="Overview">
+<details>
+<summary>Overview</summary>
 
 ```go
 func main() {
@@ -25,7 +28,7 @@ func main() {
 	// Use the session (e.g., subscribe to tracks, receive announcements)
 }
 ```
-</Accordion>
+</details>
 
 ## Initialize a Dialer
 
@@ -54,14 +57,14 @@ The following table describes the public fields of the `moqt.Dialer` struct:
 | `Logger`               | [`*slog.Logger`](https://pkg.go.dev/log/slog#Logger)              | Logger for connection and session events. If nil, logging is disabled.         |
 
 <Tabs>
-<Tab title="Using Default QUIC">
+<TabItem label="Using Default QUIC">
 
 [`quic-go/quic-go`](https://github.com/quic-go/quic-go) is used internally as the default QUIC implementation when relevant fields which is set for customization are not set or `nil`.
 
 [`quic-go/quic-go`](https://github.com/quic-go/quic-go)
 
-</Tab>
-<Tab title="Using Custom QUIC">
+</TabItem>
+<TabItem label="Using Custom QUIC">
 
 To use a custom QUIC implementation, you need to provide your own dial function. When `Dialer.DialQUICFunc` is set, it is used to dial QUIC connections instead of the default implementation.
 
@@ -72,19 +75,19 @@ type Dialer struct {
     // ...
 }
 ```
-</Tab>
+</TabItem>
 
 </Tabs>
 
 <Tabs>
-<Tab title="Using Default WebTransport">
+<TabItem label="Using Default WebTransport">
 
 [`okdaichi/webtransport-go`](https://github.com/okdaichi/webtransport-go) — a fork of `quic-go/webtransport-go` carrying a custom upgrader — is used internally as the default WebTransport implementation when the relevant customization fields are not set or are `nil`.
 
 [`okdaichi/webtransport-go`](https://github.com/okdaichi/webtransport-go)
 
-</Tab>
-<Tab title="Using Custom WebTransport">
+</TabItem>
+<TabItem label="Using Custom WebTransport">
 
 To use a custom WebTransport implementation, you need to provide your own dial function. When `Dialer.DialWebTransportFunc` is set, it is used to dial WebTransport connections instead of the default implementation.
 
@@ -95,7 +98,7 @@ type Dialer struct {
     // ...
 }
 ```
-</Tab>
+</TabItem>
 
 </Tabs>
 
@@ -124,7 +127,7 @@ The URL's path selects the server-side endpoint and is reported by
 On native QUIC the path travels as the SETUP Path parameter, since that binding
 has no request URI of its own.
 
-<Note>
+:::note
 **Note: Queries**
 
 A query reaches the server on both bindings, and
@@ -133,7 +136,7 @@ sides. On `https://` it is part of the HTTP request URI; on `moqt://` it is
 appended to the SETUP Path parameter after `?`, as draft-ietf-moq-transport and
 the moq-lite reference implementation do. That is how a credential such as `?jwt=` reaches a server over native QUIC.
 A fragment is client-side only and is never sent on either binding.
-</Note>
+:::
 
 To supply your own connection or handshake, set `DialQUICFunc` or
 `DialWebTransportFunc` on the `Dialer` — see the **Using Custom QUIC** tab under
@@ -141,15 +144,15 @@ To supply your own connection or handshake, set `DialQUICFunc` or
 performs; `Dial` still parses the URL and selects the transport from it, so they
 are not a way to bypass URL handling.
 
-<Note>
+:::note
 **Note: Nil TrackMux**
 
 When `mux` is set to `nil`, the `moqt.DefaultMux` will be used by default.
 Ensure that the `mux` is properly configured for your use case to avoid unexpected behavior.
-</Note>
+:::
 
-<Note>
+:::note
 **Note: ALPN Negotiation**
 
 For native QUIC connections, the dialer automatically sets the ALPN token to `moq-lite-06` (`moqt.NextProtoMOQ`) if `TLSConfig.NextProtos` is not configured.
-</Note>
+:::

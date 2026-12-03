@@ -2,6 +2,8 @@
 title: "Publish"
 ---
 
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+
 Publishing is a mechanism for responding to subscriptions initiated by the other side (either client or server).
 
 You register a `TrackHandler` with a `TrackMux` for each broadcast path. When a subscription request is received for a given track name, the handler is invoked and is responsible for sending the appropriate track data.
@@ -57,9 +59,9 @@ For more details, see the [Announce & Discover](/moq/announce_discover) document
 
 ## Producing a Track
 
-<Columns cols={2}>
-	<Card title="Produce a Track" icon="upload" href="/moq/produce_track">How to produce a track.</Card>
-</Columns>
+<CardGrid>
+	<LinkCard title="Produce a Track" href="/moq/produce_track" description="How to produce a track." />
+</CardGrid>
 
 ## Cancel a Publication
 

@@ -1,0 +1,216 @@
+---
+// The home page's hero and feature grid, after the Hextra home layout the
+// site used before Mintlify.
+import { Code } from "astro:components";
+
+const serverExample = `server := moqt.Server{
+    Addr:     ":9000",
+    TrackMux: mux,
+    Handler: moqt.HandleFunc(func(sess *moqt.Session) {
+        <-sess.Context().Done()
+    }),
+}
+server.ListenAndServe()`;
+
+const features = [
+  {
+    title: "Familiar API design",
+    body: "Inspired by Go's net/http. Idiomatic and intuitive to write.",
+    code: serverExample,
+  },
+  {
+    title: "Pure Go: fast and lightweight",
+    body: "No cgo or native dependencies, so cross-compiling stays easy. Goroutines, channels and contexts throughout.",
+    image: "https://go.dev/blog/go-brand/Go-Logo/PNG/Go-Logo_Aqua.png",
+    imageClass: "go",
+  },
+  {
+    title: "MoQ Lite implementation",
+    body: "Focused on the practical core today, designed to extend tomorrow.",
+    image: "/images/moq-lite-draft.png",
+  },
+  {
+    title: "MIT licensed",
+    body: "Permissive open source: use, modify and redistribute for personal or commercial projects.",
+  },
+  {
+    title: "QUIC-agnostic",
+    body: "Not tied to a specific QUIC library; uses quic-go by default.",
+  },
+  {
+    title: "Ready-to-run examples",
+    body: "Tiny server and client samples take you from learning to validation in minutes.",
+  },
+];
+---
+
+<div class="home not-content">
+  <a class="badge" href="https://github.com/qumo-dev/gomoqt">
+    <span class="dot"></span>Free, open source<span aria-hidden="true">→</span>
+  </a>
+  <h1 class="headline">Build live media<br />with MoQ in Go</h1>
+  <p class="subtitle">
+    Fast, simply designed MoQ implementation<br />for building scalable real-time apps.
+  </p>
+  <div class="actions">
+    <a class="button primary" href="/introduction/">Get Started</a>
+    <a class="button secondary" href="/install/overview/">Install</a>
+  </div>
+
+  <div class="grid">
+    {
+      features.map((f) => (
+        <div class:list={["card", { visual: f.code || f.image }]}>
+          <h3>{f.title}</h3>
+          <p>{f.body}</p>
+          {f.code && (
+            <div class="code">
+              <Code code={f.code} lang="go" theme="github-dark" />
+            </div>
+          )}
+          {f.image && <img class:list={["art", f.imageClass]} src={f.image} alt="" loading="lazy" />}
+        </div>
+      ))
+    }
+  </div>
+</div>
+
+<style>
+  .home {
+    padding-block: 2rem 4rem;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 999px;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-2);
+    text-decoration: none;
+  }
+  .badge:hover {
+    border-color: var(--sl-color-accent);
+  }
+  .dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--sl-color-accent);
+  }
+  .headline {
+    margin-top: 1.5rem;
+    font-size: clamp(2.5rem, 7vw, 4rem);
+    font-weight: 800;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    background: linear-gradient(180deg, var(--sl-color-white) 30%, var(--sl-color-gray-3));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .subtitle {
+    margin-top: 1.5rem;
+    font-size: var(--sl-text-xl);
+    color: var(--sl-color-gray-3);
+    line-height: 1.5;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 2.5rem;
+  }
+  .button {
+    padding: 0.75rem 1.75rem;
+    border-radius: 999px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .primary {
+    background: var(--sl-color-accent);
+    color: #fff;
+  }
+  .primary:hover {
+    background: var(--sl-color-accent-high);
+    color: var(--sl-color-black);
+  }
+  .secondary {
+    border: 1px solid var(--sl-color-gray-5);
+    color: var(--sl-color-white);
+  }
+  .secondary:hover {
+    border-color: var(--sl-color-gray-3);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+    margin-top: 4rem;
+  }
+  @media (min-width: 50rem) {
+    .grid {
+      grid-template-columns: repeat(3, 1fr);
+    }
+  }
+  /* The splash page would otherwise print the page title above the hero. */
+  :global(.content-panel:has(> .sl-container > h1#_top)) {
+    display: none;
+  }
+  .card {
+    position: relative;
+    overflow: hidden;
+    padding: 1.5rem;
+    border: 1px solid var(--sl-color-gray-6);
+    border-radius: 1.5rem;
+    background: var(--sl-color-gray-7, var(--sl-color-black));
+  }
+  .card.visual {
+    min-height: 20rem;
+    background: radial-gradient(ellipse at 50% 80%, rgb(16 185 129 / 0.18), transparent);
+  }
+  .card h3 {
+    font-size: var(--sl-text-lg);
+    font-weight: 600;
+    color: var(--sl-color-white);
+  }
+  .card p {
+    margin-top: 0.5rem;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+    line-height: 1.6;
+  }
+  .code {
+    position: absolute;
+    top: 45%;
+    left: 1.5rem;
+    width: 130%;
+    border-radius: 0.5rem;
+    overflow: hidden;
+    font-size: 0.8rem;
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.3);
+  }
+  .code :global(pre) {
+    margin: 0;
+    padding: 1rem;
+  }
+  .art {
+    position: absolute;
+    top: 45%;
+    left: 1.5rem;
+    width: 120%;
+    max-width: none;
+    border-radius: 0.375rem;
+    pointer-events: none;
+  }
+  .art.go {
+    top: auto;
+    bottom: 1.5rem;
+    left: 25%;
+    width: 50%;
+  }
+  :global([data-theme="dark"]) .art {
+    opacity: 0.85;
+  }
+</style>

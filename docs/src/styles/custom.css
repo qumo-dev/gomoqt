@@ -1,0 +1,20 @@
+/* After the Hextra site gomoqt had before Mintlify: neutral near-black and
+   white surfaces, an emerald accent, no tinted sidebar. */
+:root {
+  --sl-color-accent-low: #022c22;
+  --sl-color-accent: #10b981;
+  --sl-color-accent-high: #a7f3d0;
+  --sl-color-black: #111111;
+  --sl-color-bg-nav: #111111;
+  --sl-color-bg-sidebar: #111111;
+  --sl-color-hairline-shade: #222222;
+}
+:root[data-theme="light"] {
+  --sl-color-accent-low: #d1fae5;
+  --sl-color-accent: #059669;
+  --sl-color-accent-high: #064e3b;
+  --sl-color-black: #ffffff;
+  --sl-color-bg-nav: #ffffff;
+  --sl-color-bg-sidebar: #ffffff;
+  --sl-color-hairline-shade: #eeeeee;
+}

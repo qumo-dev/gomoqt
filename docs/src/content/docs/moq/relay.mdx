@@ -7,7 +7,8 @@ title: "Relay"
 By relaying media data from a source track to one or more destination tracks by servers, contents are delivered to a wider audience or users.
 To forward media data, a server subscribes to a source track as a subscriber to upstream and handles one or more downstream subscriptions as a publisher.
 
-<Accordion title="Overview">
+<details>
+<summary>Overview</summary>
 
 ```go
     var src *moqt.TrackReader
@@ -66,24 +67,24 @@ To forward media data, a server subscribes to a source track as a subscriber to 
         }(gr)
     }
 ```
-</Accordion>
+</details>
 
-<Tip>
+:::tip
 **Tip: The First Subscription**
 
 Making the first subscription before downstream clients have subscribed can reduce latency, but may increase resource usage. This trade-off should be considered when designing your relay logic.
 When the track is a high-frequency track (e.g., video), it is recommended to make the first subscription after downstream clients subscribe to avoid unnecessary resource consumption.
-</Tip>
+:::
 
 ## Relay Broadcasts
 
 `TrackMux` acts as a hub for relaying broadcasts.
 
-<Note>
+:::note
 **Note: Relay Implementation**
 
 `gomoqt` does not provide built-in implementation for relaying broadcasts and tracks because there are many scenarios on relaying and many different implementations. The relay implementation is left to the user.
-</Note>
+:::
 
 ## Hop ID and Loop Avoidance
 

@@ -2,11 +2,14 @@
 title: "Produce a Track"
 ---
 
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+
 Producing a track involves writing media data to a `moqt.TrackWriter`, which manages the creation of groups and frames for transmission.
 `moqt.TrackWriter` is responsible for handling the track's lifecycle, including opening and closing groups.
 `moqt.TrackWriter` is created when being subscribed to a track from the peer on the session. Created `moqt.TrackWriter` is then routed via the session's `moqt.TrackMux` and can be used to publish media data.
 
-<Accordion title="Overview">
+<details>
+<summary>Overview</summary>
 
 ```go
     mux := moqt.NewTrackMux(0)
@@ -37,15 +40,15 @@ Producing a track involves writing media data to a `moqt.TrackWriter`, which man
     })
 ```
 
-</Accordion>
+</details>
 
 ## Handle Track Subscriptions
 
 When the other side (client or server) subscribes to a broadcast path, the registered `moqt.TrackHandler` is invoked to serve the subscription. The handler receives a `moqt.TrackWriter` and is responsible for sending the appropriate track data for the requested track name.
 
-<Columns cols={2}>
-    <Card title="Handle Track Subscriptions" icon="arrow-up-right-from-square" href="/moq/publish#handle-track-subscriptions"></Card>
-</Columns>
+<CardGrid>
+    <LinkCard title="Handle Track Subscriptions" href="/moq/publish#handle-track-subscriptions" />
+</CardGrid>
 
 ```go
     var mux *moqt.TrackMux
@@ -106,24 +109,24 @@ For explicit sequence control, use `TrackWriter.OpenGroupAt` method with a speci
     }
 ```
 
-<Note>
+:::note
 **Note: Context and Backpressure**
 
 `OpenGroup`/`OpenGroupAt` take a `context.Context` as their first argument. The group is opened on a fresh QUIC stream; when the peer's concurrent-stream limit (MAX_STREAMS) is reached, the call blocks — applying flow-control backpressure — until a stream is granted or the context is done (either the passed context or the track's lifetime context, which is monitored internally). Pass `context.Background()` to bound the open to the track's lifetime, or a context with timeout to drop a group under pressure rather than wait.
-</Note>
+:::
 
-<Note>
+:::note
 **Note: Group Ordering**
 
 Groups are supposed to be produced in order, with each group having a unique increasing sequence number and then consumed in order by the subscriber.
 However, groups not in order can be created, but this may lead to complications in playback and synchronization.
-</Note>
+:::
 
-<Note>
+:::note
 **Note: Sequence Number 0**
 
 Sequence number 0 has a special meaning: it is reserved for special identifiers like "Latest Available Group" or "Final Group", and does not represent a real group.
-</Note>
+:::
 
 ## Write Frames
 
