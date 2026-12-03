@@ -814,6 +814,11 @@ func (s *Server) Close() error {
 // Shutdown gracefully shuts down the server.
 // It stops accepting new connections, asks active connections to go away,
 // and waits for all tracked connections to close.
+//
+// If ctx ends first, the connections still open are closed with
+// GoAwayTimeoutErrorCode and Shutdown returns ctx's error once the listeners
+// are closed, as http.Server.Shutdown does, without waiting further for
+// sessions whose handlers have not returned.
 func (s *Server) Shutdown(ctx context.Context) error {
 	if s.shuttingDown() {
 		return ErrServerClosed
@@ -844,8 +849,13 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}(conn)
 	}
 
-	// Wait for all sessions to close
-	<-connManager.Done()
+	// Wait for all sessions to close, or for ctx to end.
+	var err error
+	select {
+	case <-connManager.Done():
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
 
 	// Close WebTransport server (guard against panics from underlying implementations)
 	if s.WebTransportServer != nil {
@@ -870,38 +880,42 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	s.listeners = nil
 	s.listenerMu.Unlock()
 
-	return nil
+	return err
 }
 
 // goAway sends a GOAWAY message on a new bidirectional stream and then waits
-// for the connection to close naturally or the shutdown context to expire,
-// closing the connection with a timeout error if needed.
+// for the connection to close. The connection is closed with
+// GoAwayTimeoutErrorCode once ctx ends, which also ends a GOAWAY that cannot
+// be opened or written, as to a client that stopped reading, and at once if
+// the GOAWAY cannot be sent.
 func (s *Server) goAway(ctx context.Context, conn StreamConn) error {
-	// Best-effort attempt to send a GOAWAY message.
+	timeout := func() {
+		// not actionable: the connection is being abandoned either way.
+		_ = conn.CloseWithError(transport.ConnErrorCode(GoAwayTimeoutErrorCode), GoAwayTimeoutErrorCode.String())
+	}
+	stop := context.AfterFunc(ctx, timeout)
+	defer stop()
+
+	if err := s.sendGoAway(ctx, conn); err != nil {
+		timeout()
+		return err
+	}
+	<-conn.Context().Done()
+	return nil
+}
+
+// sendGoAway writes GOAWAY on a new bidirectional stream of conn.
+func (s *Server) sendGoAway(ctx context.Context, conn StreamConn) error {
 	stream, err := conn.OpenStreamSync(ctx)
 	if err != nil {
 		return err
 	}
 	defer stream.Close()
 
-	err = message.StreamTypeGoaway.Encode(stream)
-	if err != nil {
+	if err := message.StreamTypeGoaway.Encode(stream); err != nil {
 		return err
 	}
-	err = message.GoawayMessage{NewSessionURI: s.NextSessionURI}.Encode(stream)
-	if err != nil {
-		return err
-	}
-
-	select {
-	case <-conn.Context().Done():
-		// Connection already closed; nothing to do
-	case <-ctx.Done():
-		// Context canceled, close connection with error
-		conn.CloseWithError(transport.ConnErrorCode(GoAwayTimeoutErrorCode), GoAwayTimeoutErrorCode.String())
-	}
-
-	return nil
+	return message.GoawayMessage{NewSessionURI: s.NextSessionURI}.Encode(stream)
 }
 
 func (s *Server) addListener(ln QUICListener) {
