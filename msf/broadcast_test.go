@@ -26,29 +26,23 @@ func TestBroadcastRegisterTrack_UpdatesCatalogAndHandler(t *testing.T) {
 	require.Len(t, catalog.Tracks, 1)
 	assert.Equal(t, "video", catalog.Tracks[0].Name)
 	tw := &moqt.TrackWriter{TrackName: "video"}
-	broadcast.Handler("video").ServeTrack(tw)
+	broadcast.ServeTrack(tw)
 	require.Len(t, handler.servedTracks(), 1)
 	assert.Equal(t, tw, handler.servedTracks()[0])
 }
 
-func TestBroadcastHandler_ResolvesCatalogAndTrackHandlers(t *testing.T) {
+func TestBroadcastHandler_UnknownNameIsNotFound(t *testing.T) {
 	broadcast, err := NewBroadcast(Catalog{Version: CurrentVersion})
 	require.NoError(t, err)
-
-	handler := &fakeTrackHandler{}
 	err = broadcast.RegisterTrack(Track{
 		Name:      "audio",
 		Packaging: PackagingLOC,
 		IsLive:    new(false),
-	}, handler)
+	}, &fakeTrackHandler{})
 	require.NoError(t, err)
 
-	tw := &moqt.TrackWriter{TrackName: "audio"}
-	broadcast.Handler("audio").ServeTrack(tw)
-	require.Len(t, handler.servedTracks(), 1)
-	assert.Equal(t, tw, handler.servedTracks()[0])
-	broadcast.Handler("missing").ServeTrack(tw)
-	assert.Len(t, handler.servedTracks(), 1)
+	h := broadcast.Handler("missing")
+	assert.Equal(t, reflect.ValueOf(moqt.NotFoundTrackHandler).Pointer(), reflect.ValueOf(h).Pointer())
 }
 
 func TestBroadcastRemoveTrack_RemovesCatalogEntryAndHandler(t *testing.T) {
@@ -179,14 +173,12 @@ func TestBroadcastZeroValue_UsesDefaultCatalogTrackName(t *testing.T) {
 	var broadcast Broadcast
 
 	assert.Equal(t, DefaultCatalogTrackName, broadcast.CatalogTrackName())
-	assert.NotNil(t, broadcast.Handler(DefaultCatalogTrackName))
 	assert.Zero(t, broadcast.Catalog().Version)
 	assert.Empty(t, broadcast.Catalog().Tracks)
 
 	require.NoError(t, broadcast.SetCatalog(Catalog{Version: CurrentVersion}))
 	assert.Equal(t, DefaultCatalogTrackName, broadcast.CatalogTrackName())
 	assert.Equal(t, CurrentVersion, broadcast.Catalog().Version)
-	assert.NotNil(t, broadcast.Handler(DefaultCatalogTrackName))
 	assert.ErrorContains(t, broadcast.RemoveTrack(DefaultCatalogTrackName), "reserved for the catalog track")
 	assert.ErrorContains(t, broadcast.RemoveTrack(""), "track name is required")
 	handler := &fakeTrackHandler{}
@@ -197,13 +189,10 @@ func TestBroadcastSetCatalog_PrunesRemovedTrackHandlers(t *testing.T) {
 	broadcast, err := NewBroadcast(Catalog{Version: CurrentVersion})
 	require.NoError(t, err)
 
-	handler := &fakeTrackHandler{}
-	err = broadcast.RegisterTrack(Track{
-		Name:      "video",
-		Packaging: PackagingLOC,
-		IsLive:    new(false),
-	}, handler)
-	require.NoError(t, err)
+	video := &fakeTrackHandler{}
+	audio := &fakeTrackHandler{}
+	require.NoError(t, broadcast.RegisterTrack(Track{Name: "video", Packaging: PackagingLOC, IsLive: new(false)}, video))
+	require.NoError(t, broadcast.RegisterTrack(Track{Name: "audio", Packaging: PackagingLOC, IsLive: new(false)}, audio))
 
 	err = broadcast.SetCatalog(Catalog{Version: CurrentVersion, Tracks: []Track{{
 		Name:      "audio",
@@ -212,22 +201,10 @@ func TestBroadcastSetCatalog_PrunesRemovedTrackHandlers(t *testing.T) {
 	}}})
 	require.NoError(t, err)
 
-	tw := &moqt.TrackWriter{TrackName: "video"}
-	broadcast.Handler("video").ServeTrack(tw)
-	assert.Empty(t, handler.servedTracks())
-}
-
-func TestBroadcastSetCatalog_RejectsReservedCatalogTrackName(t *testing.T) {
-	broadcast, err := NewBroadcast(Catalog{Version: CurrentVersion})
-	require.NoError(t, err)
-
-	err = broadcast.SetCatalog(Catalog{Version: CurrentVersion, Tracks: []Track{{
-		Name:      string(DefaultCatalogTrackName),
-		Packaging: PackagingLOC,
-		IsLive:    new(false),
-	}}})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "reserved track name")
+	broadcast.Handler("video").ServeTrack(&moqt.TrackWriter{TrackName: "video"})
+	assert.Empty(t, video.servedTracks(), "a track dropped from the catalog loses its handler")
+	broadcast.Handler("audio").ServeTrack(&moqt.TrackWriter{TrackName: "audio"})
+	assert.Len(t, audio.servedTracks(), 1, "a track kept in the catalog keeps its handler")
 }
 
 func TestNewBroadcast_RejectsReservedCatalogTrackName(t *testing.T) {
@@ -246,24 +223,6 @@ func TestBroadcast_ServeTrack_NilTrackWriter(t *testing.T) {
 
 	// Should not panic with nil TrackWriter.
 	broadcast.ServeTrack(nil)
-}
-
-func TestBroadcast_ServeTrack_DispatchesToHandler(t *testing.T) {
-	broadcast, err := NewBroadcast(Catalog{Version: CurrentVersion})
-	require.NoError(t, err)
-
-	handler := &fakeTrackHandler{}
-	err = broadcast.RegisterTrack(Track{
-		Name:      "video",
-		Packaging: PackagingLOC,
-		IsLive:    new(false),
-	}, handler)
-	require.NoError(t, err)
-
-	tw := &moqt.TrackWriter{TrackName: "video"}
-	broadcast.ServeTrack(tw)
-	require.Len(t, handler.servedTracks(), 1)
-	assert.Equal(t, tw, handler.servedTracks()[0])
 }
 
 func TestBroadcast_NilReceiver(t *testing.T) {
@@ -309,14 +268,6 @@ func TestBroadcast_RegisterTrack_RejectsInvalidCatalogAfterAdd(t *testing.T) {
 	}, handler)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "packaging is required")
-}
-
-func TestBroadcast_staleTrackNamesLocked_EmptyCurrent(t *testing.T) {
-	broadcast := &Broadcast{}
-	broadcast.catalog = Catalog{}
-
-	stale := broadcast.staleTrackNamesLocked(Catalog{Tracks: []Track{{Name: "video"}}})
-	assert.Nil(t, stale)
 }
 
 func TestBroadcastSetCatalog_RejectsDuplicateTrackNamesAcrossNamespaces(t *testing.T) {

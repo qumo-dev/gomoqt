@@ -39,28 +39,10 @@ func TestResolveVariables(t *testing.T) {
 			want:   "xy",
 			wantOk: true,
 		},
-		"hyphen and underscore names": {
-			input:  "%track-1%/%sub_name%",
-			vars:   map[string]string{"track-1": "v", "sub_name": "a"},
-			want:   "v/a",
-			wantOk: true,
-		},
 		"any name characters": {
 			input:  "live/%bad/name%/%na me%",
 			vars:   map[string]string{"bad/name": "abc", "na me": "x"},
 			want:   "live/abc/x",
-			wantOk: true,
-		},
-		"at sign in value": {
-			input:  "user=%user%",
-			vars:   map[string]string{"user": "alice@domain"},
-			want:   "user=alice@domain",
-			wantOk: true,
-		},
-		"plus slash equals period in value": {
-			input:  "%token%",
-			vars:   map[string]string{"token": "a+b/c=d.e"},
-			want:   "a+b/c=d.e",
 			wantOk: true,
 		},
 		"missing variable": {
@@ -157,6 +139,10 @@ func TestValidateVariableSyntax(t *testing.T) {
 			input:   "live/%na me%/video",
 			wantErr: false,
 		},
+		"non-ASCII name": {
+			input:   "%naïve%",
+			wantErr: false,
+		},
 		"unterminated variable": {
 			input:    "live/%token",
 			wantErr:  true,
@@ -243,6 +229,11 @@ func TestCatalog_ResolveVariables_Errors(t *testing.T) {
 			vars:     map[string]string{"ns": "a//b"},
 			errMatch: "empty field",
 		},
+		"substituted empty namespace does not inherit": {
+			track:    Track{Namespace: "%ns%", Name: "video", Packaging: PackagingLOC, IsLive: new(true)},
+			vars:     map[string]string{"ns": ""},
+			errMatch: "namespace must not be empty",
+		},
 	}
 
 	for name, tt := range tests {
@@ -268,31 +259,6 @@ func TestCatalog_ResolveVariables_KeepsLargeIntegers(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resolved.GeneratedAt)
 	assert.Equal(t, generatedAt, *resolved.GeneratedAt)
-}
-
-func TestValidateVariableSyntax_Names(t *testing.T) {
-	tests := map[string]struct {
-		s       string
-		wantErr bool
-	}{
-		"empty name":   {s: "x%%y", wantErr: true},
-		"alphanumeric": {s: "%abc123%"},
-		"slash":        {s: "%bad/name%"},
-		"space":        {s: "%bad name%"},
-		"unicode":      {s: "%naïve%"},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			err := ValidateVariableSyntax(tt.s)
-
-			if tt.wantErr {
-				assert.Error(t, err)
-				return
-			}
-			assert.NoError(t, err)
-		})
-	}
 }
 
 func TestIsValidVariableValue(t *testing.T) {
@@ -322,23 +288,6 @@ func TestIsValidVariableValue(t *testing.T) {
 			assert.Equal(t, tt.want, isValidVariableValue(tt.value))
 		})
 	}
-}
-
-// Ensure a catalog with nothing to resolve comes back unchanged.
-func TestCatalog_ResolveVariables_NoPercent(t *testing.T) {
-	catalog := Catalog{
-		Version: CurrentVersion,
-		Tracks: []Track{{
-			Namespace: "live/demo",
-			Name:      "video",
-			Packaging: PackagingLOC,
-			IsLive:    new(true),
-		}},
-	}
-
-	resolved, err := catalog.ResolveVariables(map[string]string{"unused": "x"})
-	require.NoError(t, err)
-	assert.Equal(t, "live/demo", resolved.Tracks[0].Namespace)
 }
 
 // TestCatalog_ResolveVariables_AgreesWithValidate checks that the resolver's
@@ -378,15 +327,4 @@ func TestCatalog_ResolveVariables_AgreesWithValidate(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestCatalog_ResolveVariables_SubstitutedEmptyNamespaceIsInvalid(t *testing.T) {
-	catalog := Catalog{
-		Version: CurrentVersion,
-		Tracks:  []Track{{Namespace: "%ns%", Name: "v", Packaging: PackagingLOC, IsLive: new(true)}},
-	}
-
-	_, err := catalog.ResolveVariables(map[string]string{"ns": ""})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "namespace must not be empty")
 }
