@@ -6,8 +6,8 @@ github.com/gorilla/websocket v1.5.3 h1:saDtZ6Pbx/0u+bgYQ3q96pZgCzfhKXGPqt7kZ72aN
 github.com/gorilla/websocket v1.5.3/go.mod h1:YR8l580nyteQvAITg2hZ9XVh4b55+EU/adAjf1fMHhE=
 github.com/okdaichi/qmux-go v0.3.1 h1:qrwhNE+kJvMO6botucb/w7mEZFTraA9eHVUrzpQ4BR4=
 github.com/okdaichi/qmux-go v0.3.1/go.mod h1:AOYdPQVmrC1NPHGEgMqQE3GWlAhfOCjG3V6mD2uZlCA=
-github.com/okdaichi/webtransport-go v0.13.0-okdaichi.6 h1:EwGo3RGHXWltRMtn8Hhn6lCOXmDoZbxwPBVcWYoGN+E=
-github.com/okdaichi/webtransport-go v0.13.0-okdaichi.6/go.mod h1:JaGGYp8otrCmUoJYIxe7N6ELcSUxXSXl0KUULF5bSko=
+github.com/okdaichi/webtransport-go v0.13.0-okdaichi.7 h1:Zk5fMUwoZ5jVpl5mPp6EEduSanfXCVJE1rier6XRvw8=
+github.com/okdaichi/webtransport-go v0.13.0-okdaichi.7/go.mod h1:JaGGYp8otrCmUoJYIxe7N6ELcSUxXSXl0KUULF5bSko=
 github.com/quic-go/go-ossfuzz-seeds v0.1.0 h1:APacT+iIaNF6fd8AGEiN3bT/Jtkd2jz4v4TzM7MFjy0=
 github.com/quic-go/go-ossfuzz-seeds v0.1.0/go.mod h1:3IOHRbJIc+L6YKMwfDtJAM9Vj9k0YY4muhuyUYk5tbk=
 github.com/quic-go/qpack v0.6.0 h1:g7W+BMYynC1LbYLSqRt8PBg5Tgwxn214ZZR34VIOjz8=

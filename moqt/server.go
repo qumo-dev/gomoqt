@@ -85,9 +85,9 @@ type WebTransportConfig struct {
 
 // webTransportQUICConfig returns the QUIC configuration an endpoint that
 // carries WebTransport runs on: a copy of c, or an empty one for nil, with
-// datagrams and stream reset with partial delivery on. WebTransport needs
-// both, so a caller's configuration need not set them, and it is left as it
-// was.
+// datagrams, stream reset with partial delivery, and stream credit release on.
+// WebTransport needs all three, so a caller's configuration need not set them,
+// and it is left as it was.
 func webTransportQUICConfig(c *quic.Config) *quic.Config {
 	if c == nil {
 		c = &quic.Config{}
@@ -96,6 +96,7 @@ func webTransportQUICConfig(c *quic.Config) *quic.Config {
 	}
 	c.EnableDatagrams = true
 	c.EnableStreamResetPartialDelivery = true
+	c.RequireStreamCreditRelease = true
 	return c
 }
 
