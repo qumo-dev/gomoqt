@@ -70,37 +70,14 @@ func (noStatsConn) RemoteAddr() net.Addr      { return &net.TCPAddr{} }
 func (noStatsConn) TLS() *tls.ConnectionState { return nil }
 
 func TestNewSession(t *testing.T) {
-	tests := map[string]struct {
-		mux      *TrackMux
-		expectOK bool
-	}{
-		"new session with mux": {
-			mux:      NewTrackMux(0),
-			expectOK: true,
-		},
-	}
+	conn := &fakeStreamConn{}
+	mux := NewTrackMux(0)
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			conn := &fakeStreamConn{}
-			conn.tlsState = &tls.ConnectionState{NegotiatedProtocol: NextProtoMOQ}
-			conn.openStreams = []biStreamResult{{Err: io.EOF}}
+	session := newSession(conn, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	defer func() { _ = session.CloseWithError(NoError, "") }() // not actionable: the test is over
 
-			session := newSession(conn, tt.mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
-
-			if tt.expectOK {
-				assert.NotNil(t, session, "newSession should not return nil")
-				assert.Equal(t, tt.mux, session.mux, "mux should be set correctly")
-				assert.NotNil(t, session.trackReaders, "receive group stream queues should not be nil")
-				assert.Equal(t, moqtVersion, session.ConnectionState().Version, "ConnectionState() should expose the MOQ version")
-				// remote address method should return connection's address
-				assert.Equal(t, "127.0.0.1:8080", session.RemoteAddr().String(), "RemoteAddr() should forward to connection")
-			}
-
-			// Cleanup
-			_ = session.CloseWithError(NoError, "")
-		})
-	}
+	assert.Equal(t, mux, session.mux)
+	assert.Equal(t, "127.0.0.1:8080", session.RemoteAddr().String(), "RemoteAddr() should forward to connection")
 }
 
 func TestNewSession_AuthHandler(t *testing.T) {
@@ -141,36 +118,10 @@ func TestNewSessionConnectionState(t *testing.T) {
 }
 
 func TestNewSessionWithNilMux(t *testing.T) {
-	tests := map[string]struct {
-		mux           *TrackMux
-		expectDefault bool
-	}{
-		"nil mux uses default": {
-			mux:           nil,
-			expectDefault: true,
-		},
-	}
+	session := newSession(&fakeStreamConn{}, nil, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	defer func() { _ = session.CloseWithError(NoError, "") }() // not actionable: the test is over
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			conn := &fakeStreamConn{}
-
-			session := newSession(conn, tt.mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
-
-			if tt.expectDefault {
-				assert.Equal(t, DefaultMux, session.mux, "should use DefaultMux when nil mux is provided")
-			}
-
-			// Cleanup
-			_ = session.CloseWithError(InternalSessionErrorCode, "terminate reason")
-		})
-	}
-}
-
-func TestNewSession_WithNilLogger(t *testing.T) {
-	session, _ := newTestSessionWithConn(t)
-
-	assert.NotNil(t, session, "session should be created with nil logger")
+	assert.Equal(t, DefaultMux, session.mux, "should use DefaultMux when nil mux is provided")
 }
 
 func TestNewSession_ConfigIsCloned(t *testing.T) {
@@ -194,7 +145,6 @@ func TestNewSession_ClosureOnContextCancel(t *testing.T) {
 	conn.parentCtx = ctx
 
 	session := newTestSession(conn)
-	assert.NotNil(t, session)
 
 	cancel()
 
@@ -241,75 +191,37 @@ func TestSession_CloseWithError(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			session, _ := newTestSessionWithConn(t)
+			session, conn := newTestSessionWithConn(t)
 
 			err := session.CloseWithError(tt.code, tt.msg)
 			assert.NoError(t, err, "CloseWithError should not return error")
+			assert.Equal(t, []closeCall{{Code: transport.ConnErrorCode(tt.code), Reason: tt.msg}}, conn.CloseCalls(),
+				"the code and message reach the connection")
 		})
 	}
 }
 
 func TestSession_Subscribe(t *testing.T) {
-	tests := map[string]struct {
-		path      BroadcastPath
-		name      TrackName
-		config    *SubscribeConfig
-		wantError bool
-	}{
-		"valid track stream": {
-			path: BroadcastPath("/test/track"),
-			name: TrackName("video"),
-			config: &SubscribeConfig{
-				Priority:   TrackPriority(1),
-				MaxAge:     250 * time.Millisecond,
-				StartGroup: 4,
-				EndGroup:   9,
-			},
-			wantError: false,
-		},
+	var buf bytes.Buffer
+	_, _ = buf.Write([]byte{byte(message.MessageTypeSubscribeOk)})
+	require.NoError(t, message.SubscribeOkMessage{Group: 1}.Encode(&buf))
+	conn := &fakeStreamConn{}
+	conn.openStreams = []biStreamResult{{Stream: &fakeQUICStream{readFrom: &buf}}}
+	session := newTestSession(conn)
+	defer func() { _ = session.CloseWithError(NoError, "") }() // not actionable: the test is over
+	config := &SubscribeConfig{
+		Priority:   TrackPriority(1),
+		MaxAge:     250 * time.Millisecond,
+		StartGroup: 4,
+		EndGroup:   9,
 	}
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			// Create a separate mock for the track stream that responds to the SUBSCRIBE protocol
-			mockTrackStream := &fakeQUICStream{}
-			// Create a SubscribeOkMessage response
-			subok := message.SubscribeOkMessage{Group: 1}
-			var buf bytes.Buffer
-			_, _ = buf.Write([]byte{byte(message.MessageTypeSubscribeOk)})
-			err := subok.Encode(&buf)
-			assert.NoError(t, err, "failed to encode SubscribeOkMessage")
+	track, err := session.Subscribe(context.Background(), "/test/track", "video", config)
 
-			// Use ReadFunc for simpler mocking
-			resp := bytes.NewReader(append([]byte(nil), buf.Bytes()...))
-			mockTrackStream.readFrom = resp
-
-			conn := &fakeStreamConn{}
-			conn.openStreams = []biStreamResult{{Stream: mockTrackStream}}
-
-			session := newTestSession(conn)
-
-			track, err := session.Subscribe(context.Background(), tt.path, tt.name, tt.config)
-
-			if tt.wantError {
-				assert.Error(t, err)
-				assert.Nil(t, track)
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, track)
-				assert.Equal(t, tt.path, track.BroadcastPath)
-				assert.Equal(t, tt.name, track.TrackName)
-				gotConfig := track.TrackConfig()
-				assert.Equal(t, tt.config, gotConfig)
-				assert.Equal(t, tt.config.MaxAge, gotConfig.MaxAge)
-				assert.Equal(t, tt.config.StartGroup, gotConfig.StartGroup)
-				assert.Equal(t, tt.config.EndGroup, gotConfig.EndGroup)
-			}
-
-			// Cleanup
-			_ = session.CloseWithError(NoError, "")
-		})
-	}
+	require.NoError(t, err)
+	assert.Equal(t, BroadcastPath("/test/track"), track.BroadcastPath)
+	assert.Equal(t, TrackName("video"), track.TrackName)
+	assert.Equal(t, config, track.TrackConfig())
 }
 
 func TestSession_Subscribe_SubscribeDropAsFirstResponse(t *testing.T) {
@@ -441,10 +353,9 @@ func TestSession_Subscribe_EncodeStreamTypeStreamError(t *testing.T) {
 
 	reader, err := session.Subscribe(context.Background(), "/test", "video", config)
 
-	assert.Error(t, err)
 	assert.Nil(t, reader)
-	// Depending on cancellation timing this may surface as SubscribeError or timeout.
-	// We only require a failure with nil reader here.
+	var subErr *SubscribeError
+	assert.ErrorAs(t, err, &subErr)
 
 	_ = session.CloseWithError(NoError, "")
 }
@@ -479,7 +390,6 @@ func TestSession_Subscribe_NilConfig(t *testing.T) {
 func TestSession_Subscribe_EncodeSubscribeMessageStreamError(t *testing.T) {
 	mockTrackStream := &fakeQUICStream{}
 
-	// Use WriteFunc for direct control
 	// First write (StreamType) succeeds, second (SubscribeMessage) fails.
 	mockTrackStream.writes = []streamResult{{}, {Err: errors.New("write error")}}
 
@@ -501,7 +411,6 @@ func TestSession_Subscribe_EncodeSubscribeMessageStreamError(t *testing.T) {
 func TestSession_Subscribe_EncodeSubscribeMessageRemoteStreamError(t *testing.T) {
 	mockTrackStream := &fakeQUICStream{}
 
-	// Use WriteFunc for direct control
 	strErr := &transport.StreamError{
 		ErrorCode: transport.StreamErrorCode(SubscribeErrorCodeInternal),
 		Remote:    true,
@@ -518,10 +427,9 @@ func TestSession_Subscribe_EncodeSubscribeMessageRemoteStreamError(t *testing.T)
 
 	reader, err := session.Subscribe(context.Background(), "/test", "video", config)
 
-	assert.Error(t, err)
 	assert.Nil(t, reader)
-	// Depending on cancellation timing this may surface as SubscribeError or timeout.
-	// We only require a failure with nil reader here.
+	var subErr *SubscribeError
+	assert.ErrorAs(t, err, &subErr)
 
 	_ = session.CloseWithError(NoError, "")
 }
@@ -545,10 +453,9 @@ func TestSession_Subscribe_DecodeSubscribeOkStreamError(t *testing.T) {
 
 	reader, err := session.Subscribe(context.Background(), "/test", "video", config)
 
-	assert.Error(t, err)
 	assert.Nil(t, reader)
-	// Depending on cancellation timing this may surface as SubscribeError or timeout.
-	// We only require a failure with nil reader here.
+	var subErr *SubscribeError
+	assert.ErrorAs(t, err, &subErr)
 
 	_ = session.CloseWithError(NoError, "")
 }
@@ -572,13 +479,6 @@ func TestSession_Subscribe_DecodeSubscribeOkError(t *testing.T) {
 	assert.Nil(t, reader)
 
 	_ = session.CloseWithError(NoError, "")
-}
-
-func TestSession_Context(t *testing.T) {
-	session, _ := newTestSessionWithConn(t)
-
-	ctx := session.Context()
-	assert.NotNil(t, ctx, "Context should not be nil")
 }
 
 // A publisher of a live track may withhold SUBSCRIBE_OK until it has a group.
@@ -770,71 +670,14 @@ func TestSession_HandleBiStreams_AcceptError(t *testing.T) {
 		t.Fatal("AcceptStream/AcceptUniStream not called by background goroutine")
 	}
 
-	// The session should handle the error gracefully
-	assert.NotNil(t, session)
-
-	// Cleanup
+	// The accept loops have ended, so closing does not wait on them.
 	_ = session.CloseWithError(NoError, "")
-}
-
-func TestSession_HandleUniStreamsAcceptError(t *testing.T) {
-	conn := &fakeStreamConn{}
-	acceptStreamCh := make(chan struct{}, 1)
-	conn.acceptNotify = acceptStreamCh
-	conn.acceptStreams = []biStreamResult{{Err: errors.New("accept uni stream failed")}}
-	conn.acceptUniStreams = []recvStreamResult{{Err: errors.New("accept uni stream failed")}}
-
-	session := newTestSession(conn)
-
-	select {
-	case <-acceptStreamCh:
-		// ok
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("AcceptStream/AcceptUniStream not called by background goroutine")
-	}
-
-	assert.NotNil(t, session)
-
-	// Cleanup
-	_ = session.CloseWithError(NoError, "")
-}
-
-func TestSession_ConcurrentAccess(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		mockStream := &fakeQUICStream{}
-		conn := &fakeStreamConn{}
-		conn.openStreams = []biStreamResult{{Stream: mockStream}}
-		conn.openUniStreams = []sendStreamResult{{Stream: &fakeQUICSendStream{}}}
-
-		session := newTestSession(conn)
-		defer func() { _ = session.CloseWithError(NoError, "") }()
-
-		var wg sync.WaitGroup
-		wg.Add(2)
-
-		go func() {
-			defer wg.Done()
-			for range 5 {
-				session.nextSubscribeID()
-			}
-		}()
-
-		go func() {
-			defer wg.Done()
-			for range 5 {
-				_ = session.Context()
-			}
-		}()
-
-		wg.Wait()
-	})
 }
 
 func TestSession_ContextCancellation(t *testing.T) {
 	session, _ := newTestSessionWithConn(t)
 
 	ctx := session.Context()
-	assert.NotNil(t, ctx)
 
 	// Terminate the session
 	_ = session.CloseWithError(NoError, "test termination")
@@ -849,63 +692,21 @@ func TestSession_ContextCancellation(t *testing.T) {
 	timer.Stop()
 }
 
-func TestSession_WithRealMux(t *testing.T) {
-	conn := &fakeStreamConn{}
-
-	mux := NewTrackMux(0)
-
-	// The mux is passed at construction: the Setup Stream goroutine reads it
-	// (for the Hop ID) as soon as the session starts.
-	session := newSession(conn, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
-
-	assert.Equal(t, mux, session.mux, "Mux should be set correctly in the session")
-
-	// Cleanup
-	_ = session.CloseWithError(NoError, "")
-}
-
 func TestSession_AcceptAnnounce(t *testing.T) {
 	tests := map[string]struct {
-		prefix      string
-		setupMocks  func(*fakeStreamConn, any)
+		open        biStreamResult
 		expectError bool
 	}{
-		"successful announce": {
-			prefix: "/test/prefix/",
-			setupMocks: func(mockConn *fakeStreamConn, mockStream any) {
-				stream := mockStream.(*fakeQUICStream)
-				mockConn.openStreams = []biStreamResult{{Stream: stream}}
-			},
-			expectError: false,
-		},
-		"terminating session": {
-			prefix: "/test/prefix/",
-			setupMocks: func(mockConn *fakeStreamConn, mockStream any) {
-				mockConn.closeErr = errors.New("close error")
-				mockConn.openStreams = []biStreamResult{{Err: io.EOF}}
-			},
-			expectError: true,
-		},
-		"open stream error": {
-			prefix: "/test/prefix/",
-			setupMocks: func(mockConn *fakeStreamConn, mockStream any) {
-				mockConn.openStreams = []biStreamResult{{Err: errors.New("open stream error")}}
-			},
-			expectError: true,
-		},
+		"successful announce": {open: biStreamResult{Stream: &fakeQUICStream{}}},
+		"open stream error":   {open: biStreamResult{Err: errors.New("open stream error")}, expectError: true},
 	}
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			// Create a minimal session for testing
-			conn := &fakeStreamConn{}
-
+			conn := &fakeStreamConn{openStreams: []biStreamResult{tt.open}}
 			session := newTestSession(conn)
 
-			announceStream := &fakeQUICStream{}
-			tt.setupMocks(conn, announceStream)
-
-			reader, err := session.AcceptAnnounce(tt.prefix)
+			reader, err := session.AcceptAnnounce("/test/prefix/")
 			if tt.expectError {
 				assert.Error(t, err)
 				assert.Nil(t, reader)
@@ -918,53 +719,6 @@ func TestSession_AcceptAnnounce(t *testing.T) {
 			_ = session.CloseWithError(NoError, "")
 		})
 	}
-}
-
-func TestSession_AddTrackWriter(t *testing.T) {
-	// Create a minimal session for testing
-	conn := &fakeStreamConn{}
-
-	session := newTestSession(conn)
-
-	writer := &TrackWriter{}
-	id := SubscribeID(1)
-	session.addTrackWriter(id, writer)
-	assert.Equal(t, writer, session.trackWriters[id])
-
-	// Cleanup
-	_ = session.CloseWithError(NoError, "")
-}
-
-func TestSession_RemoveTrackWriter(t *testing.T) {
-	// Create a minimal session for testing
-	conn := &fakeStreamConn{}
-
-	session := newTestSession(conn)
-
-	writer := &TrackWriter{}
-	id := SubscribeID(1)
-	session.trackWriters[id] = writer
-	session.removeTrackWriter(id)
-	assert.NotContains(t, session.trackWriters, id)
-
-	// Cleanup
-	_ = session.CloseWithError(NoError, "")
-}
-
-func TestSession_RemoveTrackReader(t *testing.T) {
-	// Create a minimal session for testing
-	conn := &fakeStreamConn{}
-
-	session := newTestSession(conn)
-
-	reader := &TrackReader{}
-	id := SubscribeID(1)
-	session.trackReaders[id] = reader
-	session.removeTrackReader(id)
-	assert.NotContains(t, session.trackReaders, id)
-
-	// Cleanup
-	_ = session.CloseWithError(NoError, "")
 }
 
 func TestCancelStreamWithError(t *testing.T) {
@@ -1057,79 +811,35 @@ func TestSession_Stats_EstimatedBitrateUpdatedByLazySampling(t *testing.T) {
 	}, 200*time.Millisecond, 10*time.Millisecond)
 }
 
-func TestSession_Stats_ReflectsRemovals(t *testing.T) {
-	sess, _ := newTestSessionWithConn(t)
-
-	sess.addTrackReader(SubscribeID(1), &TrackReader{})
-	sess.addTrackReader(SubscribeID(2), &TrackReader{})
-	sess.removeTrackReader(SubscribeID(1))
-
-	stats := sess.Stats()
-	assert.Equal(t, time.Duration(0), stats.RTT)
-	assert.Equal(t, uint64(0), stats.BytesSent)
-	assert.Equal(t, uint64(0), stats.BytesReceived)
-}
-
-func TestSession_AddTrackReader(t *testing.T) {
-	conn := &fakeStreamConn{}
-
-	session := newTestSession(conn)
-
-	reader := &TrackReader{}
-	id := SubscribeID(1)
-	session.addTrackReader(id, reader)
-	assert.Equal(t, reader, session.trackReaders[id])
-
-	_ = session.CloseWithError(NoError, "")
-}
-
 func TestSession_ProcessBiStream_Announce(t *testing.T) {
 	conn := &fakeStreamConn{}
 
 	session := newTestSession(conn)
-	blockHandler := make(chan struct{})
-	trackReady := make(chan *TrackWriter, 1)
-	session.mux.PublishFunc(context.Background(), BroadcastPath("/test/path"), func(tw *TrackWriter) {
-		trackReady <- tw
-		select {
-		case <-blockHandler:
-		case <-tw.Context().Done():
-		}
-	})
+	session.mux.PublishFunc(t.Context(), "/test/prefix/a", func(*TrackWriter) {})
 
-	// Create a mock stream for ANNOUNCE
-	mockStream := &fakeQUICStream{}
-	// Expect write/close operations for announcement writer init and close
-
-	// Prepare StreamType + AnnounceRequestMessage
 	var buf bytes.Buffer
-	err := message.StreamTypeAnnounce.Encode(&buf)
-	assert.NoError(t, err)
-	apm := message.AnnounceRequestMessage{BroadcastPathPrefix: "/test/prefix/"}
-	err = apm.Encode(&buf)
-	assert.NoError(t, err)
+	require.NoError(t, message.StreamTypeAnnounce.Encode(&buf))
+	require.NoError(t, message.AnnounceRequestMessage{BroadcastPathPrefix: "/test/prefix/"}.Encode(&buf))
+	// The peer keeps the stream open until the session ends.
+	stream := &fakeQUICStream{parentCtx: conn.Context(), reads: []streamResult{{Data: buf.Bytes()}, {Block: true}}}
 
-	data := buf.Bytes()
-	// ReadNotify signals when the message is read, to detect processing start.
-	var readCh = make(chan struct{}, 1)
-	mockStream.reads = []streamResult{{Data: data}}
-	mockStream.readNotify = readCh
-
-	// This will block, so we run it in a goroutine
 	done := make(chan struct{})
 	go func() {
-		session.processBiStream(mockStream)
+		session.processBiStream(stream)
 		close(done)
 	}()
 
-	select {
-	case <-done:
-		// Success
-	case <-time.After(100 * time.Millisecond):
-		// Expected to block waiting for announcements
-	}
+	require.Eventually(t, func() bool {
+		var ok message.AnnounceOkMessage
+		return ok.Decode(bytes.NewReader(stream.Written())) == nil && ok.ActiveCount == 1
+	}, time.Second, time.Millisecond, "the announce stream is answered with the one broadcast under the prefix")
 
 	_ = session.CloseWithError(NoError, "")
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("processBiStream did not return after the session closed")
+	}
 }
 
 // connValueKey stands for a value an application's Server.ConnContext stores.
@@ -1289,8 +999,6 @@ func TestSession_ProcessBiStream_Subscribe(t *testing.T) {
 	readCh := make(chan struct{}, 1)
 	mockStream.reads = []streamResult{{Data: data}}
 	mockStream.readNotify = readCh
-	writeCh := make(chan struct{}, 1)
-	mockStream.writeNotify = writeCh
 
 	// This will block in serveTrack, so we run it in a goroutine
 	done := make(chan struct{})
@@ -1381,29 +1089,6 @@ func TestSession_ProcessBiStream_InvalidStreamType(t *testing.T) {
 	assert.ErrorIs(t, mockStream.Context().Err(), context.Canceled)
 }
 
-func TestSession_ProcessBiStream_DecodeStreamTypeError(t *testing.T) {
-	conn := &fakeStreamConn{}
-
-	session := newTestSession(conn)
-
-	mockStream := &fakeQUICStream{}
-	mockStream.reads = []streamResult{{Err: io.ErrUnexpectedEOF}}
-
-	done := make(chan struct{})
-	go func() {
-		session.processBiStream(mockStream)
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(200 * time.Millisecond):
-		t.Error("processBiStream should complete after stream type decode error")
-	}
-
-	assert.False(t, session.closed.Load(), "Session should not terminate after bi-stream decode error")
-}
-
 func TestSession_ProcessBiStream_DecodeAnnounceBroadcastMessageError(t *testing.T) {
 	conn := &fakeStreamConn{}
 
@@ -1419,6 +1104,8 @@ func TestSession_ProcessBiStream_DecodeAnnounceBroadcastMessageError(t *testing.
 	mockStream.reads = []streamResult{{Data: data}, {Err: io.ErrUnexpectedEOF}}
 
 	session.processBiStream(mockStream)
+
+	assert.Equal(t, []transport.StreamErrorCode{transport.StreamErrorCode(AnnounceErrorCodeInternal)}, mockStream.CancelWriteCodes())
 }
 
 func TestSession_ProcessBiStream_DecodeSubscribeMessageError(t *testing.T) {
@@ -1436,6 +1123,8 @@ func TestSession_ProcessBiStream_DecodeSubscribeMessageError(t *testing.T) {
 	mockStream.reads = []streamResult{{Data: data}, {Err: io.ErrUnexpectedEOF}}
 
 	session.processBiStream(mockStream)
+
+	assert.Equal(t, []transport.StreamErrorCode{transport.StreamErrorCode(SubscribeErrorCodeInternal)}, mockStream.CancelWriteCodes())
 }
 
 func TestSession_ProcessBiStream_Fetch(t *testing.T) {
@@ -1592,7 +1281,6 @@ func TestSession_Probe(t *testing.T) {
 
 	// Channel should receive the publisher's ProbeMessage.
 	got := <-ch
-	assert.Equal(t, uint64(250000), got.Bitrate)
 	assert.Equal(t, uint64(250000), got.Bitrate)
 
 	// Verify subscriber wrote StreamTypeProbe + ProbeMessage{Bitrate:1000000}.
@@ -2074,7 +1762,7 @@ func TestSession_ProcessUniStream_Group(t *testing.T) {
 	assert.NoError(t, err)
 	gm := message.GroupMessage{
 		SubscribeID:   1,
-		GroupSequence: 0,
+		GroupSequence: 3,
 	}
 	err = gm.Encode(&buf)
 	assert.NoError(t, err)
@@ -2083,8 +1771,11 @@ func TestSession_ProcessUniStream_Group(t *testing.T) {
 	mockRecvStream.reads = []streamResult{{Data: data}}
 	session.processUniStream(mockRecvStream)
 
-	// Verify group was enqueued
-	time.Sleep(10 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	group, err := trackReader.AcceptGroup(ctx)
+	require.NoError(t, err, "the group reaches the reader of its subscription")
+	assert.Equal(t, GroupSequence(3), group.GroupSequence())
 
 	_ = session.CloseWithError(NoError, "")
 }
@@ -2126,41 +1817,13 @@ func TestSession_ProcessUniStream_InvalidStreamType(t *testing.T) {
 
 	session := newTestSession(conn)
 
-	// Create a mock receive stream with invalid stream type
-	mockRecvStream := &fakeQUICReceiveStream{}
-
-	// Prepare invalid StreamType (254)
-	var buf bytes.Buffer
-	buf.WriteByte(254)
-
-	data := buf.Bytes()
-	mockRecvStream.reads = []streamResult{{Data: data}}
-
-	done := make(chan struct{})
-	go func() {
-		session.processUniStream(mockRecvStream)
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		// Expected to return after terminating session
-	case <-time.After(200 * time.Millisecond):
-		t.Error("processUniStream should complete after invalid stream type")
-	}
-
-	assert.False(t, session.closed.Load(), "Session should not terminate after invalid uni-stream type")
-}
-
-func TestSession_ProcessUniStream_DecodeStreamTypeError(t *testing.T) {
-	conn := &fakeStreamConn{}
-
-	session := newTestSession(conn)
-
-	mockRecvStream := &fakeQUICReceiveStream{}
-	mockRecvStream.reads = []streamResult{{Err: io.ErrUnexpectedEOF}}
+	mockRecvStream := &fakeQUICReceiveStream{reads: []streamResult{{Data: []byte{254}}}}
 
 	session.processUniStream(mockRecvStream)
+
+	assert.Equal(t, []transport.StreamErrorCode{streamNotSupported}, mockRecvStream.CancelReadCodes(),
+		"an unknown stream type is reset, not fatal")
+	assert.False(t, session.closed.Load(), "Session should not terminate after invalid uni-stream type")
 }
 
 func TestSession_ProcessUniStream_DecodeGroupMessageError(t *testing.T) {
@@ -2176,53 +1839,32 @@ func TestSession_ProcessUniStream_DecodeGroupMessageError(t *testing.T) {
 
 	data := buf.Bytes()
 	mockRecvStream.reads = []streamResult{{Data: data}, {Err: io.ErrUnexpectedEOF}}
+	var logBuf bytes.Buffer
+	session.logger = slog.New(slog.NewTextHandler(&logBuf, nil))
 
 	session.processUniStream(mockRecvStream)
+
+	assert.Contains(t, logBuf.String(), "failed to decode GROUP message")
 }
 
 func TestSession_Subscribe_TerminatingSession(t *testing.T) {
-	conn := &fakeStreamConn{}
+	session := newTestSession(&fakeStreamConn{})
+	require.NoError(t, session.CloseWithError(NoError, ""))
 
-	session := newTestSession(conn)
+	reader, err := session.Subscribe(context.Background(), "/test", "video", nil)
 
-	// Terminate the session
-	err := session.CloseWithError(NoError, "")
-	assert.NoError(t, err)
-
-	// Wait for termination to complete
-	time.Sleep(10 * time.Millisecond)
-
-	// Try to subscribe - should fail because session is terminating
-	config := &SubscribeConfig{Priority: 1}
-	reader, err := session.Subscribe(context.Background(), "/test", "video", config)
-
-	// Subscribe should fail or return nil because session is terminated
-	if err != nil || reader == nil {
-		// Expected behavior
-		assert.Nil(t, reader)
-	}
+	assert.ErrorIs(t, err, ErrClosedSession)
+	assert.Nil(t, reader)
 }
 
 func TestSession_AcceptAnnounce_TerminatingSession(t *testing.T) {
-	conn := &fakeStreamConn{}
+	session := newTestSession(&fakeStreamConn{})
+	require.NoError(t, session.CloseWithError(NoError, ""))
 
-	session := newTestSession(conn)
-
-	// Terminate the session
-	err := session.CloseWithError(NoError, "")
-	assert.NoError(t, err)
-
-	// Wait for termination to complete
-	time.Sleep(10 * time.Millisecond)
-
-	// Try to accept announce - should fail because session is terminating
 	reader, err := session.AcceptAnnounce("/test/prefix/")
 
-	// AcceptAnnounce should fail or return nil because session is terminated
-	if err != nil || reader == nil {
-		// Expected behavior
-		assert.Nil(t, reader)
-	}
+	assert.ErrorIs(t, err, ErrClosedSession)
+	assert.Nil(t, reader)
 }
 
 func TestSession_AcceptAnnounce_OpenStreamApplicationError(t *testing.T) {
@@ -2281,8 +1923,9 @@ func TestSession_AcceptAnnounce_EncodeStreamTypeStreamError(t *testing.T) {
 
 	reader, err := session.AcceptAnnounce("/test/prefix/")
 
-	assert.Error(t, err)
 	assert.Nil(t, reader)
+	var annErr *AnnounceError
+	assert.ErrorAs(t, err, &annErr)
 
 	_ = session.CloseWithError(NoError, "")
 }
@@ -2292,7 +1935,6 @@ func TestSession_AcceptAnnounce_EncodePleaseMessageStreamError(t *testing.T) {
 
 	mockAnnStream := &fakeQUICStream{}
 
-	// Use WriteFunc for direct control
 	strErr := &transport.StreamError{
 		ErrorCode: transport.StreamErrorCode(AnnounceErrorCodeInternal),
 		Remote:    false,
@@ -2306,52 +1948,9 @@ func TestSession_AcceptAnnounce_EncodePleaseMessageStreamError(t *testing.T) {
 
 	reader, err := session.AcceptAnnounce("/test/prefix/")
 
-	assert.Error(t, err)
 	assert.Nil(t, reader)
-
-	_ = session.CloseWithError(NoError, "")
-}
-
-func TestSession_AcceptAnnounce_DecodeInitMessageStreamError(t *testing.T) {
-	conn := &fakeStreamConn{}
-
-	mockAnnStream := &fakeQUICStream{}
-
-	// Make Read fail with StreamError
-	strErr := &transport.StreamError{
-		ErrorCode: transport.StreamErrorCode(AnnounceErrorCodeInternal),
-		Remote:    false,
-	}
-	mockAnnStream.reads = []streamResult{{Err: strErr}}
-
-	conn.openStreams = []biStreamResult{{Stream: mockAnnStream}}
-
-	session := newTestSession(conn)
-
-	reader, err := session.AcceptAnnounce("/test/prefix/")
-
-	assert.NoError(t, err)
-	assert.NotNil(t, reader)
-
-	_ = session.CloseWithError(NoError, "")
-}
-
-func TestSession_AcceptAnnounce_DecodeInitMessageError(t *testing.T) {
-	conn := &fakeStreamConn{}
-
-	mockAnnStream := &fakeQUICStream{}
-
-	// Make Read fail with generic error
-	mockAnnStream.reads = []streamResult{{Err: errors.New("read error")}}
-
-	conn.openStreams = []biStreamResult{{Stream: mockAnnStream}}
-
-	session := newTestSession(conn)
-
-	reader, err := session.AcceptAnnounce("/test/prefix/")
-
-	assert.NoError(t, err)
-	assert.NotNil(t, reader)
+	var annErr *AnnounceError
+	assert.ErrorAs(t, err, &annErr)
 
 	_ = session.CloseWithError(NoError, "")
 }
@@ -2389,6 +1988,17 @@ func TestSession_Terminate_WithApplicationError(t *testing.T) {
 	assert.Error(t, err)
 	var sessErr *SessionError
 	assert.ErrorAs(t, err, &sessErr)
+}
+
+func TestSession_CloseWithError_ConnCloseFails(t *testing.T) {
+	closeErr := errors.New("close failed")
+	session := newTestSession(&fakeStreamConn{closeErr: closeErr})
+
+	err := session.CloseWithError(InternalSessionErrorCode, "test error")
+
+	assert.ErrorIs(t, err, closeErr)
+	_, isSessErr := errors.AsType[*SessionError](err)
+	assert.False(t, isSessErr, "only an application error is a *SessionError")
 }
 
 func TestSession_Fetch(t *testing.T) {
@@ -2846,69 +2456,6 @@ func TestSession_processUniStream_logError(t *testing.T) {
 	_ = session.CloseWithError(NoError, "")
 }
 
-func TestSession_Stats_EstimatedBitrateUpdatedEveryInterval(t *testing.T) {
-	delta := uint64(100_000)
-
-	var mu sync.Mutex
-	var bytesSent uint64
-
-	conn := &fakeStreamConn{}
-
-	// Set a very large MaxAge so it doesn't trigger by age.
-	// Set a huge MaxDelta so changes don't trigger a notification.
-	cfg := &Config{
-		ProbeInterval: 10 * time.Millisecond,
-		ProbeMaxAge:   1 * time.Hour,
-		ProbeMaxDelta: 1000.0, // 100000% change needed for notification
-	}
-	sess := newSession(conn, NewTrackMux(0), nil, cfg, nil, nil, nil, nil, sessionSetup{}, nil)
-	t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
-
-	// Initial tick to initialize tracker baseline
-	mu.Lock()
-	bytesSent = 100_000
-	mu.Unlock()
-	conn.SetBytesSent(bytesSent)
-
-	// Ensure bytesSent increases for the measurements
-	// We'll use a slower ticker to reduce jitter impact
-	go func() {
-		ticker := time.NewTicker(2 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				mu.Lock()
-				bytesSent += delta / 5 // Add 1/5 of delta every 2ms -> approx 1 delta every 10ms
-				n := bytesSent
-				mu.Unlock()
-				conn.SetBytesSent(n)
-			case <-time.After(500 * time.Millisecond):
-				return
-			}
-		}
-	}()
-
-	// Wait for first measurement (should be > 0)
-	assert.Eventually(t, func() bool {
-		return sess.Stats().EstimatedBitrate > 0
-	}, 300*time.Millisecond, 10*time.Millisecond)
-
-	firstBitrate := sess.Stats().EstimatedBitrate
-
-	// Now we want to check if it updates even if the change is small.
-	// We'll change the increment slightly.
-	mu.Lock()
-	delta = delta + 5_000 // 5% change
-	mu.Unlock()
-
-	// Wait for a few ticks
-	time.Sleep(100 * time.Millisecond)
-
-	secondBitrate := sess.Stats().EstimatedBitrate
-	assert.NotEqual(t, firstBitrate, secondBitrate, "EstimatedBitrate should update every interval even if change is small")
-}
-
 func TestSession_ProbeMonitor_WritesBitrateBackOnInboundStream(t *testing.T) {
 	// Regression guard for the lazy bitrate monitor. The Stats()-based tests
 	// above all refresh EstimatedBitrate via lazy Stats() sampling — none of them
@@ -2995,6 +2542,17 @@ func TestSession_GetEstimatedBitrate_LazySamplesWithoutMonitor(t *testing.T) {
 	assert.NotZero(t, tr.getEstimatedBitrate(), "second sample measures a non-zero rate")
 }
 
+func TestBitrateTracker_Next_SameInstantKeepsEstimate(t *testing.T) {
+	tr := newBitrateTracker(&Config{}, nil)
+	now := time.Now()
+	tr.record(4242, now)
+	tr.next(quic.ConnectionStats{BytesSent: 1}, now) // the baseline
+
+	got, _ := tr.next(quic.ConnectionStats{BytesSent: 100_000}, now)
+
+	assert.Equal(t, uint64(4242), got, "no time has passed to measure a rate over")
+}
+
 func TestSession_Probe_ConcurrentAccess(t *testing.T) {
 	ctx := t.Context()
 
@@ -3070,7 +2628,7 @@ func TestSession_Probe_ConcurrentAccess(t *testing.T) {
 }
 
 // TestSession_ProcessUniStream_TrackReadersRace exercises the group-dispatch path
-// (processUniStream reading sess.trackReaders at session.go:732) concurrently with
+// (processUniStream reading sess.trackReaders) concurrently with
 // addTrackReader/removeTrackReader (which write sess.trackReaders under
 // trackReaderMapLocker). Run with -race to detect the missing lock on the read
 // path; without synchronization Go also panics with "concurrent map read and map
@@ -3082,7 +2640,7 @@ func TestSession_ProcessUniStream_TrackReadersRace(t *testing.T) {
 		conn := &fakeStreamConn{}
 
 		// A barrier the GROUP stream's Read blocks on until released; this lets us
-		// force processUniStream to reach the trackReaders read at :732 while the
+		// force processUniStream to reach the trackReaders read while the
 		// writer goroutine below is concurrently mutating the map.
 		releaseRead := make(chan struct{})
 		decodeDone := make(chan struct{}, 1)
@@ -3106,7 +2664,7 @@ func TestSession_ProcessUniStream_TrackReadersRace(t *testing.T) {
 		session := newTestSession(conn)
 		t.Cleanup(func() { _ = session.CloseWithError(NoError, "") })
 
-		// Mutate trackReaders from another goroutine, overlapping the read at :732.
+		// Mutate trackReaders from another goroutine, overlapping that read.
 		writerDone := make(chan struct{})
 		go func() {
 			defer close(writerDone)

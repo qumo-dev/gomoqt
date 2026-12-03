@@ -24,6 +24,7 @@ func TestWebTransportSession_PeerCloseCause(t *testing.T) {
 			Certificates: []tls.Certificate{generateTestCert(t)},
 		},
 		QUICConfig: &quic.Config{EnableDatagrams: true},
+		TrackMux:   NewTrackMux(0),
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Handler: HandleFunc(func(sess *Session) {
 			serverSessions <- sess
@@ -97,6 +98,7 @@ func TestWebTransportSession_ConnContextCancelEndsSession(t *testing.T) {
 			Certificates: []tls.Certificate{generateTestCert(t)},
 		},
 		QUICConfig: &quic.Config{EnableDatagrams: true},
+		TrackMux:   NewTrackMux(0),
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ConnContext: func(ctx context.Context, _ StreamConn) context.Context {
 			ctx, kick := context.WithCancelCause(ctx)

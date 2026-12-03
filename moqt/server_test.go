@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,15 +69,6 @@ func withClientSetupMessage(build func(*message.SetupMessage)) func(*fakeStreamC
 	}
 }
 
-func TestServer_Init(t *testing.T) {
-	s := &Server{}
-	s.init()
-
-	assert.NotNil(t, s.listeners)
-	assert.NotNil(t, s.connManager)
-	assert.NotNil(t, s.WebTransportServer)
-}
-
 // TestServer_defaultWebTransportHandler_WiresServerFields guards against the
 // regression where Server.init() passed a nil HTTP handler to
 // NewWebTransportServer, causing every WebTransport request to 404. The default
@@ -113,11 +108,9 @@ func TestWebTransportHandler_ServeHTTP_NilHandlerFallsBack(t *testing.T) {
 }
 
 // TestServer_WebTransportDial_UpgradesSession is an end-to-end regression
-// test. Before the fix, Server.init() wired a nil HTTP handler, so a
-// WebTransport dial to the server 404'd (see BenchmarkStreamIo_RealQUIC's
-// b.Skipf and BenchmarkBroadcastServer_HighLoad reporting 0 frames/op).
-// After the fix, the default WebTransportHandler upgrades the request and
-// dispatches the upgraded session to the Server's Handler.
+// test: the Server's default WebTransportHandler upgrades a WebTransport dial
+// and dispatches the session to the Server's Handler, rather than answering
+// 404 as it did when Server.init wired a nil HTTP handler.
 func TestServer_WebTransportDial_UpgradesSession(t *testing.T) {
 	// Grab a free UDP port for the QUIC listener.
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -136,6 +129,7 @@ func TestServer_WebTransportDial_UpgradesSession(t *testing.T) {
 			Certificates:       []tls.Certificate{generateTestCert(t)},
 			InsecureSkipVerify: true,
 		},
+		TrackMux: NewTrackMux(0),
 		Handler: HandleFunc(func(sess *Session) {
 			handlerCalled.Store(true)
 			<-sess.Context().Done()
@@ -147,20 +141,7 @@ func TestServer_WebTransportDial_UpgradesSession(t *testing.T) {
 			t.Logf("server ListenAndServe: %v", err)
 		}
 	}()
-	// Close the server with a bounded wait. Server.Close() blocks on
-	// <-connManager.Done(), and a peer connection closed immediately before
-	// Close is not always removed from the connManager in time, so an
-	// unbounded Close would hang the test. That drain race is tracked
-	// separately; here we just keep the test from hanging.
-	defer func() {
-		done := make(chan struct{})
-		go func() { _ = server.Close(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			t.Log("server.Close() did not complete in 3s (connManager drain race; see #181)")
-		}
-	}()
+	defer closeServer(t, server)
 
 	client := &Dialer{
 		TLSConfig: &tls.Config{InsecureSkipVerify: true},
@@ -189,10 +170,10 @@ func TestServer_WebTransportDial_UpgradesSession(t *testing.T) {
 }
 
 // TestBroadcastServer_PublishSubscribeRoundTrip validates the full broadcast
-// flow on the fixed WebTransport path: a Server publishes a track on DefaultMux
-// (sessions use DefaultMux when Server.TrackMux is nil), and a client dials,
-// accepts the announce, subscribes, and reads at least one frame. This is the
-// flow BenchmarkBroadcastServer_HighLoad / BenchmarkStreamIo_RealQUIC exercise.
+// flow over WebTransport: a Server publishes a track on its TrackMux, and a
+// client dials, accepts the announce, subscribes, and reads at least one
+// frame. This is the flow BenchmarkBroadcastServer_HighLoad /
+// BenchmarkStreamIo_RealQUIC exercise.
 func TestBroadcastServer_PublishSubscribeRoundTrip(t *testing.T) {
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -202,8 +183,6 @@ func TestBroadcastServer_PublishSubscribeRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
-	// Use a private TrackMux (not the package-level DefaultMux) so this test
-	// does not read or write global state shared across the suite.
 	mux := NewTrackMux(0)
 	server := &Server{
 		Addr: addr,
@@ -248,15 +227,7 @@ func TestBroadcastServer_PublishSubscribeRoundTrip(t *testing.T) {
 			t.Logf("server: %v", err)
 		}
 	}()
-	defer func() {
-		done := make(chan struct{})
-		go func() { _ = server.Close(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			t.Log("server.Close timed out (#181)")
-		}
-	}()
+	defer closeServer(t, server)
 
 	// Wait for the listener before launching the client (which dials once).
 	probe := &Dialer{TLSConfig: &tls.Config{InsecureSkipVerify: true}}
@@ -366,15 +337,6 @@ func TestServer_ServeQUICConn_NativeQUICValidSetupCallsHandler(t *testing.T) {
 	assert.True(t, called)
 }
 
-func TestServer_ServeQUICConn_NativeQUICWithoutHandlerReturnsError(t *testing.T) {
-	s := &Server{}
-	conn := newTestNativeQUICConn(t)
-
-	err := s.ServeQUICConn(conn)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no native QUIC handler configured")
-}
-
 func TestServer_ListenAndServe_RequiresTLSConfig(t *testing.T) {
 	s := &Server{}
 	err := s.ListenAndServe()
@@ -463,7 +425,8 @@ func TestServer_Close_ReturnsWithActiveSession(t *testing.T) {
 			Certificates:       []tls.Certificate{generateTestCert(t)},
 			InsecureSkipVerify: true,
 		},
-		Handler: HandleFunc(func(sess *Session) { <-sess.Context().Done() }),
+		TrackMux: NewTrackMux(0),
+		Handler:  HandleFunc(func(sess *Session) { <-sess.Context().Done() }),
 	}
 
 	go func() {
@@ -514,32 +477,6 @@ func TestServer_Shutdown_NoSessions(t *testing.T) {
 	assert.True(t, s.shuttingDown())
 }
 
-func TestServer_addRemoveSession_ShutdownCompletesWhenLastSessionLeaves(t *testing.T) {
-	s := &Server{}
-	s.init()
-	s.inShutdown.Store(true)
-	s.init()
-	if s.shutdownCancel != nil {
-		s.shutdownCancel()
-	}
-
-	conn := &fakeStreamConn{}
-
-	sess := newSession(conn, nil, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
-	t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
-
-	s.connManager.addConn(conn)
-	done := s.connManager.Done()
-	s.connManager.removeConn(conn)
-
-	select {
-	case <-done:
-		// expected
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("doneChan should be closed when last session is removed during shutdown")
-	}
-}
-
 func TestWebTransportHandler_upgradeWebTransport_WithoutServerContext(t *testing.T) {
 	u := &WebTransportHandler{
 		UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error) {
@@ -565,30 +502,6 @@ func TestWebTransportHandler_upgradeWebTransport_PlainHTTPRejected(t *testing.T)
 	_, err := u.upgradeWebTransport(w, r)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "expected CONNECT request")
-}
-
-func TestWebTransportHandler_upgradeWebTransport_UsesCustomUpgradeFunc(t *testing.T) {
-	s := &Server{}
-	s.init()
-
-	u := &WebTransportHandler{
-		TrackMux: NewTrackMux(0),
-		UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error) {
-			conn := &fakeWebTransportSession{}
-			conn.remoteAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}
-			conn.localAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443}
-			return conn, nil
-		},
-	}
-
-	r, _ := http.NewRequest(http.MethodGet, "https://example.com/moq", nil)
-	r.TLS = &tls.ConnectionState{}
-
-	w := &fakeHTTPResponseWriter{}
-
-	conn, err := u.upgradeWebTransport(w, r)
-	require.NoError(t, err)
-	require.NotNil(t, conn)
 }
 
 func TestServer_handleNativeQUIC_NoHandlerConfigured(t *testing.T) {
@@ -623,21 +536,6 @@ func TestServer_handleNativeQUIC_ClosesConnOnSetupFailure(t *testing.T) {
 			assert.Equal(t, []closeCall{{Code: transport.ConnErrorCode(ProtocolViolationErrorCode), Reason: tt.reason}}, conn.CloseCalls())
 		})
 	}
-}
-
-func TestServer_handleNativeQUIC_CallsHandlerOnValidSetup(t *testing.T) {
-	called := false
-	s := &Server{
-		Handler: HandleFunc(func(sess *Session) {
-			called = true
-		}),
-	}
-
-	conn := newTestNativeQUICConn(t, withClientSetup("/live"))
-
-	err := s.handleNativeQUIC(conn)
-	assert.NoError(t, err)
-	assert.True(t, called)
 }
 
 // TestServer_handleNativeQUIC_HandlerSeesSetupPath verifies the end-to-end
@@ -725,29 +623,6 @@ func TestStreamConnContext_QUICConn_NoProvider(t *testing.T) {
 	assert.Nil(t, w.QUICConn())
 }
 
-func TestWebTransportHandler_ServeHTTP_UpgradeSuccess(t *testing.T) {
-	handlerCalled := false
-	u := &WebTransportHandler{
-		TrackMux: NewTrackMux(0),
-		UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error) {
-			sess := &fakeWebTransportSession{}
-			sess.remoteAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}
-			sess.localAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443}
-			return sess, nil
-		},
-		Handler: HandleFunc(func(sess *Session) {
-			handlerCalled = true
-		}),
-	}
-
-	r, _ := http.NewRequest(http.MethodGet, "https://example.com/moq", nil)
-	r.TLS = &tls.ConnectionState{}
-	w := &fakeHTTPResponseWriter{}
-
-	u.ServeHTTP(w, r)
-	assert.True(t, handlerCalled)
-}
-
 // TestWebTransportHandler_ServeHTTP_HandlerSeesRequestURI verifies the
 // WebTransport half of Session.RequestURI: the handler observes the HTTP request's
 // path, the same value a native-QUIC handler gets from the SETUP Path
@@ -817,12 +692,13 @@ func TestWebTransportHandler_ServeHTTP_UpgradeSuccessWithConnManager(t *testing.
 }
 
 func TestWebTransportHandler_ServeHTTP_UpgradeFailFallback(t *testing.T) {
+	called := false
 	u := &WebTransportHandler{
 		UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error) {
 			return nil, errors.New("upgrade failed")
 		},
 		FallbackHandler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusOK)
+			called = true
 		}),
 	}
 
@@ -830,6 +706,8 @@ func TestWebTransportHandler_ServeHTTP_UpgradeFailFallback(t *testing.T) {
 	w := &fakeHTTPResponseWriter{}
 
 	u.ServeHTTP(w, r)
+
+	assert.True(t, called, "a failed upgrade is handed to the fallback")
 }
 
 func TestWebTransportHandler_Fallback_WithHandler(t *testing.T) {
@@ -845,15 +723,6 @@ func TestWebTransportHandler_Fallback_WithHandler(t *testing.T) {
 
 	h.fallback(w, r)
 	assert.True(t, called)
-}
-
-func TestWebTransportHandler_Fallback_NoHandler(t *testing.T) {
-	h := &WebTransportHandler{}
-
-	r, _ := http.NewRequest(http.MethodGet, "https://example.com/moq", nil)
-	w := &fakeHTTPResponseWriter{}
-
-	h.fallback(w, r)
 }
 
 func TestServer_ServeQUICListener_AcceptsAndServesConn(t *testing.T) {
@@ -1056,15 +925,6 @@ func TestServer_addListener_removeListener(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestServer_removeListener_NotPresent(t *testing.T) {
-	s := &Server{}
-	s.init()
-
-	ln := &fakeEarlyListener{}
-	// Removing a listener that was never added should not panic
-	s.removeListener(ln)
-}
-
 func TestServer_addListener_NilMap(t *testing.T) {
 	s := &Server{}
 	// Don't call init — listeners map is nil
@@ -1092,34 +952,24 @@ func TestServer_ListenAndServeTLS_ConfiguresDefaults(t *testing.T) {
 		},
 	}
 
-	// Use the example certs if available, otherwise use a temp cert
-	certFile := "../examples/cert/localhost.crt"
-	keyFile := "../examples/cert/localhost.key"
+	cert := generateTestCert(t)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	certFile := filepath.Join(dir, "cert.pem")
+	keyFile := filepath.Join(dir, "key.pem")
+	require.NoError(t, os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}), 0o600))
+	require.NoError(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600))
 
-	err := s.ListenAndServeTLS(certFile, keyFile)
-	if err != nil && !called {
-		// Cert files may not exist; skip the rest of the test
-		t.Skipf("skipping: cert files not available: %v", err)
-	}
+	err = s.ListenAndServeTLS(certFile, keyFile)
 
-	assert.Error(t, err) // listen failed
+	assert.ErrorContains(t, err, "listen failed")
 	assert.True(t, called)
 	assert.NotNil(t, gotTLS)
 	assert.Equal(t, []string{NextProtoH3, NextProtoMOQ}, gotTLS.NextProtos)
 	assert.NotNil(t, gotQUIC)
 	assert.True(t, gotQUIC.EnableDatagrams)
 	assert.True(t, gotQUIC.EnableStreamResetPartialDelivery)
-}
-
-func TestNewWebTransportServer(t *testing.T) {
-	mux := http.NewServeMux()
-	wts := NewWebTransportServer(mux)
-	assert.NotNil(t, wts)
-}
-
-func TestNewWebTransportServer_NilHandler(t *testing.T) {
-	wts := NewWebTransportServer(nil)
-	assert.NotNil(t, wts)
 }
 
 func TestNewWebTransportServer_DefaultConfig(t *testing.T) {

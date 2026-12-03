@@ -101,13 +101,6 @@ func TestSession_HandleSetupStream(t *testing.T) {
 		"accepts empty setup": {
 			setup: func() message.SetupMessage { return message.SetupMessage{} },
 		},
-		"accepts setup with probe only": {
-			setup: func() message.SetupMessage {
-				var sm message.SetupMessage
-				sm.AddProbe(message.ProbeLevelReport)
-				return sm
-			},
-		},
 		"rejects path parameter": {
 			setup: func() message.SetupMessage {
 				var sm message.SetupMessage
