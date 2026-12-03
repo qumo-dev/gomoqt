@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> **Breaking: moq-lite-06 (`moqt` and `moq-web`).** Both packages now speak [draft-lcurley-moq-lite-06](https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html) and nothing earlier: the ALPN token and WebTransport protocol are `moq-lite-06`, so a peer still on `moq-lite-05` fails to negotiate. Several messages changed shape on the wire, every error code was renumbered, and the subscription API loses its ordering flag.
+## [v0.30.0] - 2026-12-03
+
+> **Breaking: moq-lite-06 (`moqt` and `moq-web`).** Both packages now speak [draft-lcurley-moq-lite-06](https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html) and nothing earlier: the ALPN token and WebTransport protocol are `moq-lite-06`, so a peer still on `moq-lite-05` fails to negotiate. Several messages changed shape on the wire, every error code was renumbered, and the subscription API loses its ordering flag. Also breaking: `Grant` patterns are routes with `{name}` segments, `TrackInfoProvider.TrackInfo` takes the broadcast path, and `CheckRedirect`'s `via` starts with the initial subscription; `TrackMux.Handle` adds path patterns, and `Server.Shutdown` now returns when its context ends.
 
 ### Changed
 
