@@ -11,8 +11,8 @@ calls the handler with a `TrackWriter` for each subscription to one of its track
 server publish the same way.
 
 <Sequence
-  caption="The peer asks what is announced, then subscribes; the handler writes groups."
-  participants={["Publisher", "Peer"]}
+  caption="The subscriber asks what is announced, then subscribes; the handler writes groups."
+  participants={["Publisher", "Subscriber"]}
   steps={[
     { from: 1, to: 0, label: "sess.AcceptAnnounce(\"/live/\")" },
     { from: 0, to: 1, label: "/live/room-1 (mux.PublishFunc)" },
