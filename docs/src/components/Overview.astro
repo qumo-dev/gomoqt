@@ -16,7 +16,7 @@ const groups = [
         branch: "├─",
         name: "moqt",
         uses: "transport",
-        body: "Servers, clients, sessions, tracks, groups and frames: the protocol itself.",
+        body: "The protocol: servers, clients, sessions, tracks.",
         guide: "/moq/overview/",
         ref: "https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt",
         refLabel: "pkg.go.dev",
@@ -25,7 +25,7 @@ const groups = [
         branch: "├─",
         name: "msf",
         uses: "moqt",
-        body: "MOQT Streaming Format: catalogs, catalog deltas and media timelines.",
+        body: "MSF catalogs, catalog deltas and media timelines.",
         guide: "/msf/overview/",
         ref: "https://pkg.go.dev/github.com/qumo-dev/gomoqt/msf",
         refLabel: "pkg.go.dev",
@@ -33,7 +33,7 @@ const groups = [
       {
         branch: "└─",
         name: "transport",
-        body: "The stream and connection interfaces a QUIC or WebTransport implementation plugs into.",
+        body: "Interfaces a QUIC or WebTransport stack plugs into.",
         ref: "https://pkg.go.dev/github.com/qumo-dev/gomoqt/transport",
         refLabel: "pkg.go.dev",
       },
@@ -49,7 +49,7 @@ const groups = [
       {
         branch: "└─",
         name: "moq",
-        body: "The client, over WebTransport or QMux over WebSocket, with the same API as Go.",
+        body: "The client, over WebTransport or WebSocket.",
         guide: "/moq/overview/",
         ref: "https://jsr.io/@qumo/moq",
         refLabel: "JSR",
@@ -58,7 +58,7 @@ const groups = [
         branch: "   └─",
         name: "msf",
         uses: "moq",
-        body: "MSF for the browser, matching the Go msf package.",
+        body: "MSF for the browser, as in Go.",
         guide: "/msf/overview/",
         ref: "https://jsr.io/@qumo/moq/doc/msf",
         refLabel: "JSR",
@@ -101,7 +101,7 @@ const starts = [
               </span>
               <span class="desc">
                 {p.body}
-                {p.uses && <span class="uses"> Builds on <code>{p.uses}</code>.</span>}
+                {p.uses && <span class="uses"> · uses <code>{p.uses}</code></span>}
               </span>
               <span class="links">
                 {p.guide && <a href={p.guide}>Guide</a>}
@@ -233,7 +233,7 @@ const starts = [
     grid-template-columns: 10rem 1fr auto;
     gap: 0.75rem;
     align-items: baseline;
-    padding: 0.5rem 0;
+    padding: 0.4rem 0;
   }
   .row + .row {
     border-top: 1px dashed var(--sl-color-gray-6);
