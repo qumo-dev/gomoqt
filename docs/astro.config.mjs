@@ -28,7 +28,7 @@ export default defineConfig({
       ],
       // A broken internal link or anchor fails the build.
       plugins: [starlightLinksValidator()],
-      // Grouped as Hono's docs are: getting started, then one group per package,
+      // Grouped as Hono's docs are: getting started, then one group per protocol (MoQ, MSF),
       // each opening with its concepts, then the external links. Groups other than the current
       // page's start collapsed.
       sidebar: [
@@ -37,10 +37,10 @@ export default defineConfig({
           items: ["overview", "install/go", "install/ts"],
         },
         {
-          label: "moqt",
+          label: "Media over QUIC (MoQ)",
           collapsed: true,
           items: [
-            { label: "MoQ Concepts", slug: "moq/overview" },
+            { label: "Concepts", slug: "moq/overview" },
             { label: "Connect", items: ["moq/dialer", "moq/server", "moq/session"] },
             "moq/publish",
             "moq/subscribe",
@@ -49,10 +49,10 @@ export default defineConfig({
           ],
         },
         {
-          label: "msf",
+          label: "MOQT Streaming Format (MSF)",
           collapsed: true,
           items: [
-            { label: "MSF Concepts", slug: "msf/overview" },
+            { label: "Concepts", slug: "msf/overview" },
             "msf/catalog",
             "msf/catalog_delta",
             "msf/timeline",
