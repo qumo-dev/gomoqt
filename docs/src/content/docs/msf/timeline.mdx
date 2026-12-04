@@ -2,7 +2,19 @@
 title: "Timeline"
 ---
 
+import Sequence from "../../../components/Sequence.astro";
+
 MSF defines timeline records that map media timestamps to MoQ group/object locations.
+
+<Sequence
+  caption="A timeline track maps media time to groups, so a player can seek."
+  participants={["Subscriber", "Publisher"]}
+  steps={[
+    { from: 0, to: 1, label: "sess.Subscribe(path, \"timeline\")" },
+    { from: 1, to: 0, label: "records: t → [group, object]", stream: true },
+    { from: 0, to: 1, label: "sess.Fetch(group 41) to seek" },
+  ]}
+/>
 
 ## Location
 

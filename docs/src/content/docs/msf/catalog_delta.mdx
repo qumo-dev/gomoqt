@@ -2,7 +2,19 @@
 title: "Catalog Delta"
 ---
 
+import Sequence from "../../../components/Sequence.astro";
+
 A `CatalogDelta` represents an incremental update to an existing catalog. Instead of resending the full track list, a delta carries `add`, `remove`, `clone` and `update` operations, plus the `generatedAt` timestamp every delta must have. A delta must not carry any other root catalog field (`version`, `isComplete`, `tracks`, `publishTracks`, `initDataList`).
+
+<Sequence
+  caption="After the first snapshot, changes arrive as deltas the subscriber applies."
+  participants={["Subscriber", "Publisher"]}
+  steps={[
+    { from: 1, to: 0, label: "catalog snapshot", stream: true },
+    { from: 1, to: 0, label: "delta: add a track → catalog.ApplyDelta", stream: true },
+    { from: 1, to: 0, label: "delta: remove a track", stream: true },
+  ]}
+/>
 
 ## Parse and Apply
 
