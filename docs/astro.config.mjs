@@ -25,38 +25,34 @@ export default defineConfig({
       ],
       // A broken internal link or anchor fails the build.
       plugins: [starlightLinksValidator()],
+      // Grouped as Hono's docs are: getting started, concepts, then one group
+      // per package. Groups other than the current page's start collapsed.
       sidebar: [
         {
-          label: "Get Started",
+          label: "Getting Started",
+          items: ["overview", "install/go", "install/ts", "demo"],
+        },
+        {
+          label: "Concepts",
+          collapsed: true,
+          items: ["moq/overview", "moq/track_group_frame"],
+        },
+        {
+          label: "moqt",
+          collapsed: true,
           items: [
-            "overview",
-            "install/go",
-            "install/ts",
-            "demo",
+            { label: "Connect", items: ["moq/dialer", "moq/server", "moq/session"] },
+            {
+              label: "Publish",
+              items: ["moq/publish", "moq/produce_track", "moq/announce_discover"],
+            },
+            { label: "Subscribe", items: ["moq/subscribe", "moq/consume_track", "moq/fetch"] },
+            { label: "Operate", items: ["moq/relay", "moq/migrate", "moq/probe", "moq/errors"] },
           ],
         },
         {
-          label: "MoQ",
-          items: [
-            "moq/overview",
-            "moq/dialer",
-            "moq/server",
-            "moq/session",
-            "moq/track_group_frame",
-            "moq/produce_track",
-            "moq/consume_track",
-            "moq/publish",
-            "moq/announce_discover",
-            "moq/subscribe",
-            "moq/fetch",
-            "moq/probe",
-            "moq/migrate",
-            "moq/relay",
-            "moq/errors",
-          ],
-        },
-        {
-          label: "MSF",
+          label: "msf",
+          collapsed: true,
           items: [
             "msf/overview",
             "msf/catalog",
@@ -65,20 +61,24 @@ export default defineConfig({
             "msf/broadcast",
           ],
         },
-        { label: "Project", items: ["about"] },
         {
           label: "Links",
+          collapsed: true,
           items: [
             { label: "pkg.go.dev", link: "https://pkg.go.dev/github.com/qumo-dev/gomoqt" },
             { label: "JSR (@qumo/moq)", link: "https://jsr.io/@qumo/moq" },
             {
-              label: "MoQ-Lite Spec",
+              label: "MoQ Lite spec",
               link: "https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html",
             },
             { label: "Sponsor", link: "https://github.com/sponsors/qumo-dev" },
           ],
         },
       ],
+      // Shell commands render without the terminal window frame, as on Hono.
+      expressiveCode: {
+        defaultProps: { overridesByLang: { "sh,bash,shell": { frame: "none" } } },
+      },
     }),
   ],
 });
