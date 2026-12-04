@@ -3,6 +3,7 @@ title: "MoQ"
 description: "What Media over QUIC is, its data model, and how a gomoqt session goes from connecting to relaying."
 ---
 
+import DataModel from "../../../components/DataModel.astro";
 import Sequence from "../../../components/Sequence.astro";
 
 MoQ (Media over QUIC) delivers live media over QUIC and WebTransport. Publishers send
@@ -19,6 +20,8 @@ moqt.PublishFunc(ctx, "/live/room-1", func(tw *moqt.TrackWriter) {
 ```
 
 ## The data model
+
+<DataModel />
 
 | Concept | What it is | In `moqt` |
 | :--- | :--- | :--- |
