@@ -1,38 +1,47 @@
 ---
-// The MoQ data model as nested boxes: a broadcast holds tracks, a track a
-// sequence of groups (each on its own stream), a group a run of frames.
-const frames = ["frame 0", "frame 1", "frame 2", "…"];
+// The MoQ data model: a broadcast holds tracks (one row each); a track is a
+// sequence of groups along time, each group on its own stream; a group is a
+// run of frames (the newest video group is opened up to show them).
+const tracks = [
+  { name: "video", groups: [38, 39, 40, 41, 42], open: 42 },
+  { name: "audio", groups: [38, 39, 40, 41, 42] },
+  { name: "catalog", groups: [1] },
+];
+const frames = ["frame 0 (key)", "frame 1", "frame 2", "frame 3", "…"];
 ---
 
 <figure class="model not-content">
-  <div class="box broadcast">
-    <div class="label"><strong>Broadcast</strong><code>/live/room-1</code></div>
-    <div class="tracks">
-      <div class="box track active">
-        <div class="label"><strong>Track</strong><code>video</code></div>
-        <div class="groups">
-          <div class="box group old">
-            <div class="label"><strong>Group 41</strong><span>own stream</span></div>
+  <div class="broadcast">
+    <div class="b-label"><strong>Broadcast</strong> <code>/live/room-1</code></div>
+    {
+      tracks.map((t) => (
+        <div class="track">
+          <div class="t-label">
+            <strong>Track</strong> <code>{t.name}</code>
           </div>
-          <div class="box group">
-            <div class="label"><strong>Group 42</strong><span>own stream · newest</span></div>
+          <div class="groups">
+            {t.groups.map((g, i) => (
+              <div class:list={["group", { newest: i === t.groups.length - 1, open: g === t.open }]}>
+                Group {g}
+              </div>
+            ))}
+            <span class="time">time →</span>
+          </div>
+          {t.open && (
             <div class="frames">
-              {frames.map((f) => <div class="frame">{f}</div>)}
+              <span class="f-label">Group {t.open} =</span>
+              {frames.map((f) => (
+                <span class="frame">{f}</span>
+              ))}
             </div>
-          </div>
+          )}
         </div>
-      </div>
-      <div class="box track">
-        <div class="label"><strong>Track</strong><code>audio</code></div>
-      </div>
-      <div class="box track">
-        <div class="label"><strong>Track</strong><code>catalog</code></div>
-      </div>
-    </div>
+      ))
+    }
   </div>
   <figcaption>
-    A subscriber subscribes to tracks; each group of a track arrives on its own stream, so a
-    stalled group 41 never holds up group 42.
+    Each group travels on its own stream and the newest goes first, so a stalled group 41 never
+    holds up group 42. A subscriber picks tracks; within a track it receives groups.
   </figcaption>
 </figure>
 
@@ -40,55 +49,70 @@ const frames = ["frame 0", "frame 1", "frame 2", "…"];
   .model {
     margin: 1.5rem 0;
   }
-  .box {
-    border: 1px solid var(--sl-color-gray-5);
+  .broadcast {
+    padding: 1rem;
+    border: 1px solid var(--sl-color-gray-4);
     border-radius: 0.75rem;
-    padding: 0.75rem;
   }
-  .label {
-    display: flex;
-    gap: 0.5rem;
-    align-items: baseline;
-    flex-wrap: wrap;
+  .b-label,
+  .t-label {
     font-size: var(--sl-text-sm);
   }
-  .label strong {
+  strong {
     color: var(--sl-color-white);
   }
-  .label code,
-  .label span {
+  code {
     color: var(--sl-color-gray-3);
-    font-size: var(--sl-text-xs);
   }
-  .broadcast {
-    border-color: var(--sl-color-gray-4);
-  }
-  .tracks {
-    display: grid;
-    grid-template-columns: 2fr 1fr 1fr;
-    gap: 0.75rem;
+  .track {
     margin-top: 0.75rem;
-  }
-  .track.active {
-    border-color: var(--sl-color-accent);
-    background: var(--sl-color-accent-low);
+    padding: 0.75rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.625rem;
+    display: grid;
+    grid-template-columns: 8rem 1fr;
+    gap: 0.5rem 0.75rem;
+    align-items: center;
   }
   .groups {
-    display: grid;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
+    display: flex;
+    gap: 0.375rem;
+    align-items: center;
+    flex-wrap: wrap;
   }
   .group {
-    background: var(--sl-color-black);
+    padding: 0.3rem 0.6rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.375rem;
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
   }
-  .group.old {
-    opacity: 0.6;
+  .group.newest {
+    border-color: var(--sl-color-accent);
+    color: var(--sl-color-white);
+  }
+  .group.open {
+    background: var(--sl-color-accent-low);
+  }
+  .time {
+    margin-left: 0.25rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-4);
   }
   .frames {
+    grid-column: 2;
     display: flex;
-    gap: 0.4rem;
-    margin-top: 0.5rem;
+    gap: 0.375rem;
+    align-items: center;
     flex-wrap: wrap;
+    padding: 0.5rem;
+    border: 1px dashed var(--sl-color-accent);
+    border-radius: 0.375rem;
+  }
+  .f-label {
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
   }
   .frame {
     padding: 0.2rem 0.5rem;
@@ -104,8 +128,11 @@ const frames = ["frame 0", "frame 1", "frame 2", "…"];
     font-size: var(--sl-text-sm);
   }
   @media (max-width: 40rem) {
-    .tracks {
+    .track {
       grid-template-columns: 1fr;
+    }
+    .frames {
+      grid-column: 1;
     }
   }
 </style>
