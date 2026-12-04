@@ -83,3 +83,9 @@ button[data-open-modal] {
   width: 1.375rem;
   height: 1.375rem;
 }
+
+/* Short pages have no scrollbar and long ones do, which moved the whole
+   layout sideways between pages; reserve its space on every page. */
+html {
+  scrollbar-gutter: stable;
+}
