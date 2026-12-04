@@ -1,143 +1,221 @@
 ---
 title: "Subscribe"
+description: "Receive tracks: discover broadcasts, subscribe, and read groups and frames (what gomoqt used to call consuming)."
 ---
 
-import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+import Sequence from "../../../components/Sequence.astro";
 
-Subscribing is the mechanism for receiving media tracks from a broadcast, either as a client or server.
+Subscribing receives a track from the other side of a session, client or server. You find
+broadcasts with `Session.AcceptAnnounce`, subscribe to a track with `Session.Subscribe`, and
+read its groups and frames from the returned `TrackReader`.
 
-## Subscribe to a Track
+<Sequence
+  caption="Discover, subscribe, read groups, update as you go."
+  participants={["Subscriber", "Publisher"]}
+  steps={[
+    { from: 0, to: 1, label: "sess.AcceptAnnounce(\"/live/\")" },
+    { from: 0, to: 1, label: "sess.Subscribe(path, \"video\")" },
+    { from: 1, to: 0, label: "tr.AcceptGroup → frames", stream: true },
+    { from: 0, to: 1, label: "tr.Update(config)" },
+  ]}
+/>
 
-To subscribe to a track, you need to call the `Session.Subscribe` method.
+## Example
 
 ```go
-    var session *moqt.Session
-    config := &moqt.SubscribeConfig{
-        // Specify subscription configuration options here
-    }
-    tr, err := session.Subscribe(context.Background(), "/broadcast_path", "track_name", config)
+tr, err := sess.Subscribe(ctx, "/live/room-1", "video", nil)
+if err != nil {
+    return err
+}
+defer tr.Close()
+
+for {
+    gr, err := tr.AcceptGroup(ctx)
     if err != nil {
-        // Handle error
-        return
+        return err // io.EOF once the publisher ended the track
     }
-    defer tr.Close() // Make sure to close the TrackReader when done
 
-    // Handle the TrackReader
+    go func(gr *moqt.GroupReader) { // read groups in parallel
+        frame := moqt.NewFrame(0)
+        for {
+            if err := gr.ReadFrame(frame); err != nil {
+                // io.EOF: the group is complete. Anything else: it was cancelled.
+                return
+            }
+            process(frame.Timestamp, frame.Body())
+        }
+    }(gr)
+}
 ```
 
-- **Context**: The context is used while opening the stream, sending SUBSCRIBE, and waiting for the response.
-- **Broadcast Path**: The path to the broadcast you want to subscribe to. This is a unique string that identifies the broadcast.
-- **Track Name**:
-  The track name is an identifier for the track within the broadcast.
-- **Subscribe Config**:
-  The subscribe config is used to specify additional options for the track subscription, such as priority, ordering, latency, or group range. If nil, a zero-value config is used.
+## Discover broadcasts
 
-By specifying options in the `moqt.SubscribeConfig` when calling `Session.Subscribe`, you can configure the initial subscription parameters.
-
-### Control Subscription
-
-You can adjust the subscription parameters at any time by calling the `TrackReader.Update` method. This allows you to change options such as the priority.
+`Session.AcceptAnnounce(prefix)` sends ANNOUNCE_REQUEST for a path prefix and returns an
+`AnnouncementReader` that yields the peer's broadcasts under it as they start:
 
 ```go
-    var tr *moqt.TrackReader
+ar, err := sess.AcceptAnnounce("/live/")
+if err != nil {
+    return err
+}
+defer ar.Close()
 
-    config := &moqt.SubscribeConfig{
-        // Specify updated subscription configuration options here
-    }
-    tr.Update(config)
-
-    // Handle the TrackReader
+for ann := range ar.Announcements(ctx) {
+    slog.Info("broadcast", "path", ann.BroadcastPath(), "hops", ann.HopIDs())
+    go watch(ann) // ann.Done() is closed when the broadcast ends
+}
 ```
+
+`ReceiveAnnouncement(ctx)` returns one announcement at a time, if you prefer a loop with
+errors. An announced path is a route: the peer claims it can serve paths under it. By
+convention a publisher announces each broadcast's exact path.
+
+:::note[Loop avoidance]
+A `TrackMux` with a hop ID declares it in the session's SETUP (the Hop parameter). The peer
+never advertises a path through that hop, and an announcement that loops back through it
+anyway is discarded on arrival. This prevents announcement loops in relay topologies; see
+[Relay](/moq/relay/#hop-id-and-loop-avoidance).
+:::
+
+Announcements name broadcasts, not their tracks: you need the track names in advance or from
+the broadcast itself. An [MSF catalog](/msf/overview/#catalog) is the usual way to list them.
+
+## Subscribe to a track
+
+```go
+tr, err := sess.Subscribe(ctx, "/live/room-1", "video", &moqt.SubscribeConfig{
+    Priority: 1,
+    MaxAge:   2 * time.Second,
+})
+```
+
+`ctx` bounds opening the stream, sending SUBSCRIBE, and waiting for the answer; there is no
+other limit, since a publisher of a live track may hold SUBSCRIBE_OK until it has a group to
+start at. A nil config is the zero config.
+[`SubscribeConfig`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#SubscribeConfig) has:
+
+- `Priority`: the subscriber's priority for this track against its others.
+- `MaxAge`: how far behind the newest frame a group may fall before it is dropped from live
+  delivery. It also picks the start: the oldest group still within it, so zero starts at the
+  latest group. Sent in whole milliseconds; a negative value is refused.
+- `StartGroup`: a floor; no group below it is delivered. Zero means none.
+- `EndGroup`: the last group to deliver, inclusive. Zero means unbounded.
 
 ### Redirects
+
 
 A publisher may answer a subscription with a redirect instead of serving it. `Session.Subscribe` follows a redirect to another track on the same session by itself and returns the reader of the track it ended at: check `tr.BroadcastPath` and `tr.TrackName` to see which. A redirect to another session returns a `*moqt.RedirectError`; dial its `Redirect.URI` and subscribe there.
 
 `CheckRedirect` on the `Dialer` (or the `Server`, for a server that subscribes to its clients) decides whether a redirect within the session is followed, from its target and the subscription history in `via`, as `http.Client.CheckRedirect` does for HTTP. `via[0]` holds the initial subscription (`BroadcastPath` and `TrackName`), followed by each redirect already followed. Return `moqt.ErrStopRedirect` to get it back as a `*moqt.RedirectError` instead. Without it, `Subscribe` follows two in a row and returns `moqt.ErrTooManyRedirects` on the third; with it, `Subscribe` still stops after ten.
 
 ```go
-    dialer := moqt.Dialer{
-        CheckRedirect: func(to moqt.Redirect, via []moqt.Redirect) error {
-            if strings.HasPrefix(string(via[0].BroadcastPath), "/public/") &&
-                !strings.HasPrefix(string(to.BroadcastPath), "/acme/") {
-                return moqt.ErrStopRedirect // the caller decides
-            }
-            return nil
-        },
-    }
+dialer := moqt.Dialer{
+    CheckRedirect: func(to moqt.Redirect, via []moqt.Redirect) error {
+        if strings.HasPrefix(string(via[0].BroadcastPath), "/public/") &&
+            !strings.HasPrefix(string(to.BroadcastPath), "/acme/") {
+            return moqt.ErrStopRedirect // the caller decides
+        }
+        return nil
+    },
+}
 ```
 
 ```go
-    tr, err := session.Subscribe(ctx, "/public/cam", "video", nil)
-    if redirect, ok := errors.AsType[*moqt.RedirectError](err); ok {
-        // Dial redirect.Redirect.URI, then subscribe to
-        // redirect.Redirect.BroadcastPath and redirect.Redirect.TrackName.
-    }
+tr, err := session.Subscribe(ctx, "/public/cam", "video", nil)
+if redirect, ok := errors.AsType[*moqt.RedirectError](err); ok {
+    // Dial redirect.Redirect.URI, then subscribe to
+    // redirect.Redirect.BroadcastPath and redirect.Redirect.TrackName.
+}
 ```
 
 On the publishing side, `moqt.RedirectHandler` answers every subscription with a redirect and closes with `moqt.SubscribeErrorCodeNotFound` if the subscriber does not follow redirects. An empty `TrackName` keeps the subscriber's, so one handler redirects a whole broadcast:
 
 ```go
-    mux.Publish(ctx, "/public/cam", moqt.RedirectHandler(moqt.Redirect{BroadcastPath: "/acme/cam"}))
+mux.Publish(ctx, "/public/cam", moqt.RedirectHandler(moqt.Redirect{BroadcastPath: "/acme/cam"}))
 ```
 
 Call `TrackWriter.Redirect` directly when you need a custom fallback (such as serving the track locally if redirects are not supported):
 
 ```go
-    mux.PublishFunc(ctx, "/public/cam", func(tw *moqt.TrackWriter) {
-        if err := tw.Redirect(tw.Context(), moqt.Redirect{BroadcastPath: "/acme/cam"}); err != nil {
-            // The subscriber does not follow redirects (moqt.ErrRedirectNotSupported),
-            // such as an older @qumo/moq: serve the track here, or refuse it.
-            tw.CloseWithError(moqt.SubscribeErrorCodeNotFound)
-        }
-    })
+mux.PublishFunc(ctx, "/public/cam", func(tw *moqt.TrackWriter) {
+    if err := tw.Redirect(tw.Context(), moqt.Redirect{BroadcastPath: "/acme/cam"}); err != nil {
+        // The subscriber does not follow redirects (moqt.ErrRedirectNotSupported),
+        // such as an older @qumo/moq: serve the track here, or refuse it.
+        tw.CloseWithError(moqt.SubscribeErrorCodeNotFound)
+    }
+})
 ```
 
-## Announced Broadcasts
+Only a server may redirect to another session: a client's `TrackWriter.Redirect` with a URI
+returns `moqt.ErrClientRedirectURI`.
 
-Before subscribing to a track, you may want to discover available broadcasts.
-To do this, peers can specify the prefix for the broadcast path they are interested in and listen for announcements.
+## Accept groups
 
-<CardGrid>
-    <LinkCard title="Discover Broadcasts" href="/moq/announce_discover#discover-broadcasts" />
-</CardGrid>
+`TrackReader.AcceptGroup` returns the next group to arrive as a `GroupReader`. Groups travel
+on separate streams and may arrive in any order. After SUBSCRIBE_END,
+`AcceptGroup` returns the groups still on their way, then `io.EOF`.
 
-After receiving an `moqt.Announcement`, broadcast path can be obtained using the `Announcement.BroadcastPath` method.
+A `GroupReader` has no `Close`: a group ends when `ReadFrame` returns `io.EOF`. Call
+`GroupReader.CancelRead(code)` to stop reading one early; the publisher sees `code`.
+`SetReadDeadline` bounds a read that blocks.
+
+Groups the publisher will not send are reported with SUBSCRIBE_DROP; `TrackReader.Drops(ctx)`
+yields each range, which you may [fetch](/moq/fetch/) elsewhere.
+
+## Read frames
+
+`GroupReader.ReadFrame` decodes the next frame into the frame you pass, reusing its buffer.
+`GroupReader.Frames` is the same as an iterator:
 
 ```go
-    var ann *moqt.Announcement
-
-    path := ann.BroadcastPath()
-
-    tr, err := sess.Subscribe(context.Background(), path, /* specific track name */, nil)
-    if err != nil {
-        // Handle error
-        return
-    }
-
-    // Handle the TrackReader
+frame := moqt.NewFrame(0)
+for f := range gr.Frames(frame) {
+    // f == frame; use it before the next iteration overwrites it
+}
 ```
 
-### Discover Available Tracks
+To keep a frame past the next read, `Clone` it (payload and `Timestamp`). `WriteTo`
+(`io.WriterTo`) copies the payload alone. To cache frames without allocating each time, copy
+into a reused frame and set its `Timestamp` as well:
 
-The Announce mechanism clarifies which broadcasts are available, but does not specify which tracks belong to each broadcast.
-It is up to the application logic to associate tracks with their respective broadcasts.
-When you access the broadcast's track, you have to know its name in advance or out-of-band.
+```go
+cached.Reset()
+cached.Timestamp = frame.Timestamp
+cached.Write(frame.Body())
+```
 
-[MSF Catalog](/msf/overview#catalog) can be helpful as a way to discover and negotiate track names within a broadcast.
+`Frame.Timestamp` counts the track's timescale units; get the timescale with
+[`Session.TrackInfo`](#ask-for-track-info).
 
-## Handle Track
+## Ask for track info
 
-The `Subscribe` method returns a `TrackReader`. The `TrackReader` represents a subscription to a track.
+`Session.TrackInfo` asks the publisher for a track's fixed properties (TRACK_INFO) without
+subscribing to it: its priority, its max age, and the `Timescale` that frame timestamps are
+counted in. They do not change for the life of the track, so cache them.
 
-### Managing the Track
+```go
+info, err := sess.TrackInfo(ctx, "/live/alice", "video")
+if err != nil {
+    // Handle error
+}
+fmt.Println("Timescale:", info.Timescale)
+```
 
-`TrackReader.Update` can be used to change the subscription parameters (e.g., priority) during the session.
-When no longer needed, make sure to call `TrackReader.Close` to unsubscribe from the track.
-If you specify some reason for closing, `TrackReader.CloseWithError` which notifies the reason to the sender can be used.
+A publisher sets what it reports by implementing `TrackInfoProvider`; see
+[Publish](/moq/publish/#track-info).
 
-### Consuming a Track
+## Update a subscription
 
-<CardGrid>
-	<LinkCard title="Consume a Track" href="/moq/consume_track" description="How to consume a track." />
-</CardGrid>
+`TrackReader.Update(config)` sends SUBSCRIBE_UPDATE with a new priority, max age or range. The
+publisher sees it once it reads updates (see
+[Follow subscriber updates](/moq/publish/#follow-subscriber-updates)).
+
+```go
+err := tr.Update(&moqt.SubscribeConfig{Priority: 0})
+```
+
+## Close a subscription
+
+`TrackReader.Close()` unsubscribes. `TrackReader.CloseWithError(code)` does too, and tells the
+publisher why with a `SubscribeErrorCode`. Either way, groups still being read are cancelled
+with `SubscribeCanceledErrorCode`.

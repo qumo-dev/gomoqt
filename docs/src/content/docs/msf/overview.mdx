@@ -1,12 +1,13 @@
 ---
 title: "MSF"
+description: "The MOQT Streaming Format in gomoqt: catalogs, catalog deltas, timelines and the Broadcast helper."
 ---
-
-import { CardGrid, LinkCard } from "@astrojs/starlight/components";
 
 MSF (MOQT Streaming Format, [draft-ietf-moq-msf-02](https://datatracker.ietf.org/doc/html/draft-ietf-moq-msf-02)) defines how media content is organized, described, and delivered over the MoQ transport protocol.
 
 While MoQ itself provides the transport primitives — broadcasts, tracks, groups, and frames — MSF defines the standard format for describing what media is available and how to consume it.
+
+In Go it is the `msf` package; in TypeScript, `@qumo/moq/msf`, which matches it.
 
 ```go
 import "github.com/qumo-dev/gomoqt/msf"
@@ -26,10 +27,8 @@ A catalog describes:
 
 The top-level catalog is delivered as a track named `"catalog"` within the broadcast, so it can be subscribed to like any other track. It may reference further catalogs.
 
-<CardGrid>
-    <LinkCard title="Catalog" href="/msf/catalog" description="Parse, validate, and inspect catalog snapshots" />
-    <LinkCard title="Catalog Delta" href="/msf/catalog_delta" description="Incremental catalog updates" />
-</CardGrid>
+See [Catalog](/msf/catalog/) to parse, validate and inspect catalog snapshots, and
+[Catalog Delta](/msf/catalog_delta/) for incremental updates.
 
 ## Timeline
 
@@ -38,14 +37,10 @@ MSF defines **timeline records** that map media timestamps to MoQ group/object l
 - **Media Timeline** — maps media presentation timestamps to `[groupID, objectID]` locations with wallclock times, or a fixed-interval template
 - **Event Timeline** — records events indexed by wallclock time (`T`), object location (`L`), or media time (`M`), carrying arbitrary JSON payloads
 
-<CardGrid>
-    <LinkCard title="Timeline" href="/msf/timeline" description="Location, media timeline, and event timeline records" />
-</CardGrid>
+See [Timeline](/msf/timeline/) for location, media timeline and event timeline records.
 
 ## Broadcast
 
 `msf.Broadcast` is an optional helper that integrates an MSF catalog with `moqt.TrackHandler` routing, managing the catalog snapshot and per-track handlers together.
 
-<CardGrid>
-    <LinkCard title="Broadcast" href="/msf/broadcast" description="Catalog-aware track handler routing" />
-</CardGrid>
+See [Broadcast](/msf/broadcast/).

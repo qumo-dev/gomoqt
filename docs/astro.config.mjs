@@ -13,7 +13,10 @@ export default defineConfig({
       description:
         "Fast, simply designed MoQ implementation for building scalable real-time apps.",
       customCss: ["./src/styles/custom.css"],
-      components: { SocialIcons: "./src/components/SocialIcons.astro" },
+      components: {
+        SocialIcons: "./src/components/SocialIcons.astro",
+        Search: "./src/components/Search.astro",
+      },
       editLink: { baseUrl: "https://github.com/qumo-dev/gomoqt/edit/main/docs/" },
       head: [
         { tag: "meta", attrs: { property: "og:image", content: "/images/og-image.png" } },
@@ -25,60 +28,63 @@ export default defineConfig({
       ],
       // A broken internal link or anchor fails the build.
       plugins: [starlightLinksValidator()],
+      // Grouped as Hono's docs are: getting started, then one group per protocol (MoQ, MSF),
+      // each opening with its concepts, then the external links. Groups other than the current
+      // page's start collapsed.
       sidebar: [
         {
-          label: "Get Started",
-          items: [
-            "overview",
-            "install/go",
-            "install/ts",
-            "demo",
-          ],
+          label: "Getting Started",
+          items: ["overview", "install/go", "install/ts"],
         },
         {
-          label: "MoQ",
+          label: "Media over QUIC (MoQ)",
+          collapsed: true,
           items: [
-            "moq/overview",
+            { label: "Concepts", slug: "moq/overview" },
             "moq/dialer",
             "moq/server",
             "moq/session",
-            "moq/track_group_frame",
-            "moq/produce_track",
-            "moq/consume_track",
             "moq/publish",
-            "moq/announce_discover",
             "moq/subscribe",
             "moq/fetch",
             "moq/probe",
-            "moq/migrate",
             "moq/relay",
             "moq/errors",
           ],
         },
         {
-          label: "MSF",
+          label: "MOQT Streaming Format (MSF)",
+          collapsed: true,
           items: [
-            "msf/overview",
+            { label: "Concepts", slug: "msf/overview" },
             "msf/catalog",
             "msf/catalog_delta",
             "msf/timeline",
             "msf/broadcast",
           ],
         },
-        { label: "Project", items: ["about"] },
+        // Always shown at the bottom, under a rule, as the Hextra sidebar had
+        // them; Sponsor is in the header.
         {
-          label: "Links",
-          items: [
-            { label: "pkg.go.dev", link: "https://pkg.go.dev/github.com/qumo-dev/gomoqt" },
-            { label: "JSR (@qumo/moq)", link: "https://jsr.io/@qumo/moq" },
-            {
-              label: "MoQ-Lite Spec",
-              link: "https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html",
-            },
-            { label: "Sponsor", link: "https://github.com/sponsors/qumo-dev" },
-          ],
+          label: "pkg.go.dev ↗",
+          link: "https://pkg.go.dev/github.com/qumo-dev/gomoqt",
+          attrs: { class: "sidebar-external first" },
+        },
+        {
+          label: "JSR (@qumo/moq) ↗",
+          link: "https://jsr.io/@qumo/moq",
+          attrs: { class: "sidebar-external" },
+        },
+        {
+          label: "MoQ Lite spec ↗",
+          link: "https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html",
+          attrs: { class: "sidebar-external" },
         },
       ],
+      // Shell commands render without the terminal window frame, as on Hono.
+      expressiveCode: {
+        defaultProps: { overridesByLang: { "sh,bash,shell": { frame: "none" } } },
+      },
     }),
   ],
 });

@@ -2,108 +2,84 @@
 title: "Probe"
 ---
 
-Probe is a mechanism for measuring the available bitrate between two peers.
-The subscriber sends a target bitrate hint to the publisher, and the publisher
-periodically reports back the bitrate it actually measured on the connection.
-This enables adaptive bitrate decisions without maintaining a persistent subscription.
+import Sequence from "../../../components/Sequence.astro";
 
-### `moqt.ProbeResult`
+Probe measures the bitrate available between two peers. The subscriber tells the publisher
+the bitrate it would like, and the publisher reports back the bitrate it actually measures
+on the connection, so the subscriber can pick a rendition without a subscription to test
+with.
 
-Both `Session.Probe` and `Session.ProbeTargets` deliver results via `ProbeResult`:
+<Sequence
+  caption="Probe sends a target bitrate and receives what was measured."
+  participants={["Subscriber", "Publisher"]}
+  steps={[
+    { from: 0, to: 1, label: "sess.Probe(5_000_000)" },
+    { from: 1, to: 0, label: "ProbeResult: 4.2 Mbps" },
+  ]}
+/>
+
+## Send a target bitrate
+
+`Session.Probe(targetBitrate)` sends the target and returns a channel of the publisher's
+measurements. Call it again to change the target; the same stream is reused. The channel is
+closed when the stream or the session ends.
 
 ```go
-type ProbeResult struct {
-    Bitrate uint64
+probeCh, err := sess.Probe(5_000_000) // 5 Mbps
+if err != nil {
+    return err
+}
+
+for result := range probeCh {
+    fmt.Printf("measured bitrate: %d bps\n", result.Bitrate) // 0 means unknown
 }
 ```
 
-| Field     | Type     | Description                                                    |
-|-----------|----------|----------------------------------------------------------------|
-| `Bitrate` | `uint64` | The measured bitrate in bits per second. 0 means unknown.      |
+A `ProbeResult` carries the bitrate only. For RTT and byte counts use
+[`Session.Stats`](/moq/session/#connection-statistics).
 
-> **Note:** RTT is not included in `ProbeResult`.
-> Use `Session.Stats()` or the underlying transport API (e.g. `(*quic.Conn).ConnectionStats()`) to obtain RTT, bytes sent, and bytes received.
+## Receive target bitrates
 
-## Notify Target Bitrate
-
-Use `Session.Probe` to send a target bitrate hint to the publisher.
-The call can be repeated to update the target; the same underlying stream is
-reused. The returned channel is closed when the session terminates.
+On the publisher, `Session.ProbeTargets` yields the targets the subscriber sends. The channel
+holds only the latest value: one not yet read is replaced by a newer one.
 
 ```go
-func (s *Session) Probe(targetBitrate uint64) (<-chan ProbeResult, error)
+for result := range sess.ProbeTargets() {
+    fmt.Printf("subscriber target: %d bps\n", result.Bitrate)
+    // Adjust the encoding bitrate.
+}
 ```
 
+Only one incoming probe stream is active at a time: a new one from the subscriber cancels the
+previous one.
+
+## Configuring probe behaviour
+
+The publisher's reporting loop is tuned with `moqt.Config`, on the `Dialer` or `Server`:
+
+| Field | Default | Meaning |
+| :--- | :--- | :--- |
+| `ProbeInterval` | 100 ms | How often the publisher checks the measured bitrate. |
+| `ProbeMaxAge` | 10 s | The longest time between two reports, even without a change. |
+| `ProbeMaxDelta` | 0.10 | The fractional change that triggers a report sooner. |
+
+## Error handling
+
+`Probe` returns `moqt.ErrProbeNotSupported` when the peer did not advertise the Probe
+capability in its SETUP, before any stream is opened. Check it first; other failures are
+`*moqt.ProbeError` or `*moqt.SessionError`:
+
 ```go
-    probeCh, err := sess.Probe(5_000_000) // hint: 5 Mbps
-    if err != nil {
-        // Handle error
-        return
+probeCh, err := sess.Probe(5_000_000)
+switch {
+case errors.Is(err, moqt.ErrProbeNotSupported):
+    // The peer cannot measure: choose a bitrate another way.
+case err != nil:
+    var probeErr *moqt.ProbeError
+    if errors.As(err, &probeErr) {
+        // Stream-level failure; see probeErr.ProbeErrorCode()
     }
-
-    result, ok := <-probeCh
-    if !ok {
-        // Stream closed without a result.
-        return
-    }
-    fmt.Printf("Measured bitrate: %d bps\n", result.Bitrate)
+}
 ```
 
-## Receive Target Bitrate
-
-Use `Session.ProbeTargets` to receive target bitrate hints sent by the subscriber.
-The channel has a buffer of 1 and uses latest-value semantics — if the
-previous value has not been consumed it is replaced by the newer one.
-
-```go
-func (s *Session) ProbeTargets() <-chan ProbeResult
-```
-
-```go
-    for result := range sess.ProbeTargets() {
-        fmt.Printf("Subscriber target: %d bps\n", result.Bitrate)
-        // Adjust encoding bitrate accordingly.
-    }
-```
-
-The publisher automatically enforces a single active incoming probe stream;
-if the subscriber opens a new stream the previous one is cancelled.
-
-## Configuring Probe Behaviour
-
-The probe loop timing can be tuned via `moqt.Config`:
-
-```go
-    cfg := &moqt.Config{
-        ProbeInterval: 50 * time.Millisecond,
-        ProbeMaxAge:   5 * time.Second,
-        ProbeMaxDelta: 0.05,
-    }
-```
-
-| Field           | Type            | Default | Description                                                          |
-|-----------------|-----------------|---------|----------------------------------------------------------------------|
-| `ProbeInterval` | `time.Duration` | 100 ms  | Ticker period for the publisher-side probe loop.                     |
-| `ProbeMaxAge`   | `time.Duration` | 10 s    | Maximum interval between probe sends regardless of bitrate change.   |
-| `ProbeMaxDelta` | `float64`       | 0.10    | Fractional bitrate change threshold that triggers an early send.     |
-
-## Error Handling
-
-Probe operations may return `*moqt.ProbeError` or `*moqt.SessionError`:
-
-```go
-    probeCh, err := sess.Probe(5_000_000)
-    if err != nil {
-        var probeErr *moqt.ProbeError
-        if errors.As(err, &probeErr) {
-            switch probeErr.ProbeErrorCode() {
-            case moqt.ProbeErrorCodeNotSupported:
-                // Remote peer does not support probing
-            default:
-                // Internal error
-            }
-        }
-    }
-```
-
-See [Built-in Error Codes](/moq/errors#built-in-error-codes) for `ProbeErrorCode` values.
+See [Built-in Error Codes](/moq/errors/#built-in-error-codes) for `ProbeErrorCode` values.

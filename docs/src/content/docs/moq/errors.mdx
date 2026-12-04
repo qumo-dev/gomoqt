@@ -4,19 +4,31 @@ title: "Errors"
 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
 
-## General Error Variables
+## Sentinel errors
 
-The following error variables are defined with the prefix `Err` and are used for general-purpose error handling:
+Match these with `errors.Is`.
 
-| Variable Name           | Error Message               | Description (inferred)           |
-|-------------------------|-----------------------------|----------------------------------|
-| `moqt.ErrInvalidScheme` | "moqt: invalid scheme"      | Invalid URL scheme (only `https` and `moqt` are supported) |
-| `moqt.ErrClosedSession` | "moqt: closed session"      | Session has been closed          |
-| `moqt.ErrServerClosed`  | "moqt: server closed"       | Server has been closed           |
+| Variable | Returned when |
+| :--- | :--- |
+| `moqt.ErrInvalidScheme` | `Dialer.Dial` gets a scheme other than `https`, `moqt`, `wss` or `ws`. |
+| `moqt.ErrClosedSession` | The session is already closed. |
+| `moqt.ErrServerClosed` | The server is closed or shutting down. |
+| `moqt.ErrProbeNotSupported` | `Session.Probe`: the peer did not advertise the Probe capability in its SETUP. |
+| `moqt.ErrTimestampOutOfRange` | A frame's timestamp delta from the previous frame cannot be encoded, or a frame read would take its timestamp below zero. A well-formed publisher never causes it; it guards a relay re-publishing a malicious upstream. |
+| `moqt.ErrGroupOutOfRange` | `TrackWriter.OpenGroup` or `OpenGroupAt`: the sequence is below the subscription's `StartGroup` or above its `EndGroup`. |
+| `moqt.ErrMigrationUnsupported` | `Session.AddPath`: the session has no QUIC connection gomoqt can reach, such as a WebSocket session, a server's WebTransport session, or one over a connection from a custom dial function. |
+| `moqt.ErrTooManyRedirects` | `Session.Subscribe`, joined with a `*moqt.RedirectError`: the subscription was redirected more times than it follows. |
+| `moqt.ErrStopRedirect` | Returned by a `CheckRedirect` function to make `Subscribe` return the redirect as a `*moqt.RedirectError` instead of following it. |
+| `moqt.ErrRedirectNotSupported` | `TrackWriter.Redirect`: the subscriber did not advertise that it follows redirects. The subscription is left as it was. |
+| `moqt.ErrClientRedirectURI` | `TrackWriter.Redirect` on a client with a URI (only a server may redirect to another session), or a server's `Subscribe` that received such a redirect. |
+| `moqt.ErrInvalidPathPattern` | `ParsePathPattern` (and so `TrackMux.Handle`) gets a malformed pattern. |
+| `moqt.ErrAuthNotSupported` | `Session.Auth`: the peer reset the Auth Stream before answering, as a peer without one does. |
+| `moqt.ErrAuthEnded` | An `AuthWriter` method after the token's grant ended: refused, withdrawn, or its handler returned. |
+| `moqt.ErrInvalidGrant` | A `Grant` is not valid, such as a malformed root or pattern, or one too large for a single AUTH_OK. |
 
 ## Protocol Error Types
 
-The following error types are defined to represent specific protocol error scenarios. Each type wraps error codes and provides methods for error handling and inspection:
+These types carry the details of a failure, most of them an error code; match them with `errors.As`:
 
 | Error Type           | Description                                                      | Returned By                                      |
 |----------------------|------------------------------------------------------------------|--------------------------------------------------|
@@ -26,6 +38,8 @@ The following error types are defined to represent specific protocol error scena
 | `*moqt.GroupError`   | Error in group operations (e.g., out of range, expired group)    | `moqt.GroupWriter`, `moqt.GroupReader`           |
 | `*moqt.FetchError`   | Error during fetch operations                                    | `Session.Fetch`                             |
 | `*moqt.ProbeError`   | Error during probe operations                                    | `Session.Probe`                             |
+| `*moqt.RedirectError` | A subscription redirect that was not followed; dial `Redirect.URI` and subscribe there | `Session.Subscribe` |
+| `*moqt.AuthError`    | A token refused, or a grant revoked, by the peer                 | `Session.Auth`                              |
 
 ### Relationship with QUIC errors
 
@@ -122,65 +136,36 @@ A fetch's answer is the group itself, so a publisher that refuses a fetch resets
 
 ## Error Handling
 
-Implementations in `gomoqt/moqt` return specific error types for different error scenarios. You can use type assertions to handle these errors accordingly.
+Implementations in `gomoqt/moqt` return specific error types for different error scenarios. Match them with `errors.As`, which also finds an error wrapped with `%w`.
 
 - **Example: When `moqt.TrackWriter` returns an error**
 
 ```go
-    var subErr *moqt.SubscribeError
-    if errors.As(err, &subErr) {
-        // Handle SubscribeError
-    }
+var subErr *moqt.SubscribeError
+if errors.As(err, &subErr) {
+    // Handle SubscribeError
+}
 ```
-
-:::note
-**Note:**
-
-MoQ-related errors are always returned from specific structs. When analyzing errors, make sure to perform error handling and analysis at the correct location in the code, according to the struct that returns the error. This ensures accurate diagnosis and handling of protocol errors.
-:::
 
 ## Error Propagation
 
-You can get `context.Context` via `Context` method implementated in `gomoqt/moqt` such as `moqt.TrackReader` or `moqt.Session`.
-`moqt.Cause` function is provided to access to the root cause of an error propagation and to parse the cause  as a MoQ error if it is a QUIC error.
-This is because the `context.Context` holds the original QUIC error and `context.Cause` returns the cause as is.
-```go
-func Cause(ctx context.Context) error
-```
-
-**Example: Get MoQ cause from context.Context**
+Sessions, tracks and groups expose a `Context` that ends with them. `context.Cause` on it
+returns the raw transport error; `moqt.Cause` translates that into the matching MoQ error
+(`*moqt.SessionError`, `*moqt.SubscribeError`, `*moqt.GroupError`, ...), and returns any other
+cause unchanged. Match the result with `errors.As`:
 
 ```go
-    var ctx context.Context
+<-tw.Context().Done()
 
-    var cause error
-    cause = moqt.Cause(ctx)
-```
-
-To get the MoQ cause from a context, use `errors.As` function with corresponding error type.
-
-**Example: When `moqt.TrackWriter`'s context is canceled**
-
-```go
-    var tw *moqt.TrackWriter
-    ctx := tw.Context()
-
-    if err := moqt.Cause(ctx); err != nil {
-        var subErr *moqt.SubscribeError
-        if errors.As(err, &subErr) {
-            // Handle SubscribeError
-        }
-
-        var sessErr *moqt.SessionError
-        if errors.As(err, &sessErr) {
-            // Handle SessionError
-        }
+if err := moqt.Cause(tw.Context()); err != nil {
+    var subErr *moqt.SubscribeError
+    if errors.As(err, &subErr) {
+        // The subscription was closed with subErr.SubscribeErrorCode()
     }
 
+    var sessErr *moqt.SessionError
+    if errors.As(err, &sessErr) {
+        // The whole session ended
+    }
+}
 ```
-
-:::note
-**Note: context.Cause**
-
-When using `context.Cause`, the raw QUIC error can be accessed directly from the context.
-:::

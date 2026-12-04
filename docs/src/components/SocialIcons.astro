@@ -1,10 +1,9 @@
 ---
-// The header's right side: the top links the Hextra site had, then
+// The header's right side: the top links (as on the Hextra site), then
 // Starlight's social icons (GitHub and the qumo community Discord).
 import Default from "@astrojs/starlight/components/SocialIcons.astro";
 
 const links = [
-  { label: "About", href: "/about/" },
   { label: "Docs", href: "/overview/" },
   { label: "Sponsor ↗", href: "https://github.com/sponsors/qumo-dev" },
 ];
@@ -23,7 +22,7 @@ const links = [
   }
   .top-links a {
     color: var(--sl-color-gray-2);
-    font-size: var(--sl-text-sm);
+    font-size: 1.0625rem;
     text-decoration: none;
   }
   .top-links a:hover {
