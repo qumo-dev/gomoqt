@@ -28,8 +28,8 @@ export default defineConfig({
       ],
       // A broken internal link or anchor fails the build.
       plugins: [starlightLinksValidator()],
-      // Grouped as Hono's docs are: getting started, concepts, then one group
-      // per package, then the external links. Groups other than the current
+      // Grouped as Hono's docs are: getting started, then one group per package,
+      // each opening with its concepts, then the external links. Groups other than the current
       // page's start collapsed.
       sidebar: [
         {
@@ -37,14 +37,11 @@ export default defineConfig({
           items: ["overview", "install/go", "install/ts", "demo"],
         },
         {
-          label: "Concepts",
-          collapsed: true,
-          items: ["moq/overview", "moq/track_group_frame"],
-        },
-        {
           label: "moqt",
           collapsed: true,
           items: [
+            { label: "Concepts", slug: "moq/overview" },
+            "moq/track_group_frame",
             { label: "Connect", items: ["moq/dialer", "moq/server", "moq/session"] },
             {
               label: "Publish",
@@ -58,7 +55,7 @@ export default defineConfig({
           label: "msf",
           collapsed: true,
           items: [
-            "msf/overview",
+            { label: "Concepts", slug: "msf/overview" },
             "msf/catalog",
             "msf/catalog_delta",
             "msf/timeline",
