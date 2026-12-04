@@ -45,7 +45,9 @@ export default defineConfig({
             "moq/publish",
             "moq/subscribe",
             "moq/fetch",
-            { label: "Operate", items: ["moq/relay", "moq/probe", "moq/errors"] },
+            "moq/relay",
+            "moq/probe",
+            "moq/errors",
           ],
         },
         {
