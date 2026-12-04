@@ -2,20 +2,7 @@
 title: "Broadcast"
 ---
 
-import Sequence from "../../../components/Sequence.astro";
-
 `msf.Broadcast` is an optional helper that integrates an MSF catalog with `moqt.TrackHandler` routing. It manages the catalog snapshot and per-track handlers together, automatically serving the catalog track and dispatching subscriptions to the appropriate handler. Its catalog is valid at all times: every change is validated, and a change that would make it invalid is refused.
-
-<Sequence
-  caption="msf.Broadcast serves the catalog for you and routes each track to its handler."
-  participants={["Subscriber", "msf.Broadcast"]}
-  steps={[
-    { from: 0, to: 1, label: "Subscribe \"catalog\"" },
-    { from: 1, to: 0, label: "catalog, kept current (SetCatalog)", stream: true },
-    { from: 0, to: 1, label: "Subscribe \"video\"" },
-    { from: 1, to: 0, label: "RegisterTrack handler serves it", stream: true },
-  ]}
-/>
 
 ## Create a Broadcast
 

@@ -2,18 +2,7 @@
 title: "Catalog"
 ---
 
-import Sequence from "../../../components/Sequence.astro";
-
 A `Catalog` represents an independent MSF catalog snapshot — the complete description of all tracks available in a broadcast.
-
-<Sequence
-  caption="A subscriber reads the catalog snapshot and parses it."
-  participants={["Subscriber", "Publisher"]}
-  steps={[
-    { from: 0, to: 1, label: "sess.Subscribe(path, \"catalog\")" },
-    { from: 1, to: 0, label: "catalog snapshot → msf.ParseCatalog", stream: true },
-  ]}
-/>
 
 ## Parse and Validate
 

@@ -3,22 +3,13 @@ title: "MSF"
 description: "The MOQT Streaming Format in gomoqt: catalogs, catalog deltas, timelines and the Broadcast helper."
 ---
 
-import Sequence from "../../../components/Sequence.astro";
+import CatalogFigure from "../../../components/msf/CatalogFigure.astro";
 
 MSF (MOQT Streaming Format, [draft-ietf-moq-msf-02](https://datatracker.ietf.org/doc/html/draft-ietf-moq-msf-02)) defines how media content is organized, described, and delivered over the MoQ transport protocol.
 
 While MoQ itself provides the transport primitives — broadcasts, tracks, groups, and frames — MSF defines the standard format for describing what media is available and how to consume it.
 
-<Sequence
-  caption="The catalog track says what the broadcast holds; the subscriber picks tracks from it."
-  participants={["Subscriber", "Publisher"]}
-  steps={[
-    { from: 0, to: 1, label: "sess.Subscribe(path, \"catalog\")" },
-    { from: 1, to: 0, label: "catalog: video, audio, …", stream: true },
-    { from: 0, to: 1, label: "sess.Subscribe(path, \"video\")" },
-    { from: 1, to: 0, label: "video groups", stream: true },
-  ]}
-/>
+<CatalogFigure />
 
 In Go it is the `msf` package; in TypeScript, `@qumo/moq/msf`, which matches it.
 

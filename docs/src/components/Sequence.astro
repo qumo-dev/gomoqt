@@ -30,9 +30,12 @@ const rowH = 32;
 const width = colW * participants.length;
 const height = head + rowH * steps.length + 12;
 const x = (i: number) => colW * i + colW / 2;
+// The figure widens with each participant, so its text stays one size
+// whether a diagram has two lanes or four.
+const maxWidth = `${participants.length * 17}rem`;
 ---
 
-<figure class="sequence not-content">
+<figure class="sequence not-content" style={`max-width: ${maxWidth}`}>
   <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={caption ?? participants.join(", ")}>
     <defs>
       <marker id="seq-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
@@ -85,7 +88,6 @@ const x = (i: number) => colW * i + colW / 2;
 <style>
   .sequence {
     margin: 1.25rem auto;
-    max-width: 34rem;
     padding: 0.75rem;
     border: 1px solid var(--sl-color-gray-6);
     border-radius: 1rem;

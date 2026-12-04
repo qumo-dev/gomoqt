@@ -1,0 +1,90 @@
+---
+// MSF at a glance: the catalog track describes the broadcast's other tracks.
+const tracks = [
+  { name: "video", meta: "av01 · 1920×1080 · 5 Mbps" },
+  { name: "audio", meta: "opus · 48 kHz · stereo" },
+  { name: "timeline", meta: "media timeline" },
+];
+---
+
+<figure class="fig not-content">
+  <div class="row">
+    <div class="catalog">
+      <strong>Track</strong> <code>catalog</code>
+      <span>JSON: what the broadcast holds</span>
+    </div>
+    <div class="arrow" aria-hidden="true">describes →</div>
+    <div class="tracks">
+      {
+        tracks.map((t) => (
+          <div class="track">
+            <code>{t.name}</code>
+            <span>{t.meta}</span>
+          </div>
+        ))
+      }
+    </div>
+  </div>
+  <figcaption>A subscriber reads the catalog first, then subscribes to the tracks it wants.</figcaption>
+</figure>
+
+<style>
+  .fig {
+    margin: 1.25rem auto;
+    max-width: 36rem;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 1fr auto 1.3fr;
+    gap: 0.75rem;
+    align-items: center;
+  }
+  .catalog {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.75rem;
+    border: 1px solid var(--sl-color-accent);
+    border-radius: 0.625rem;
+    background: var(--sl-color-accent-low);
+    font-size: var(--sl-text-sm);
+  }
+  strong {
+    color: var(--sl-color-white);
+  }
+  code {
+    color: var(--sl-color-white);
+  }
+  span {
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-xs);
+  }
+  .arrow {
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-xs);
+    white-space: nowrap;
+  }
+  .tracks {
+    display: grid;
+    gap: 0.4rem;
+  }
+  .track {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.5rem;
+    font-size: var(--sl-text-sm);
+  }
+  figcaption {
+    margin-top: 0.5rem;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+  }
+  @media (max-width: 40rem) {
+    .row {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

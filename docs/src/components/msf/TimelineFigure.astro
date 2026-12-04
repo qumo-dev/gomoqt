@@ -1,0 +1,80 @@
+---
+// A media timeline as a strip: points in media time, each mapped to the
+// group and object that holds it.
+const points = [
+  { t: "0.0 s", loc: "[40, 0]" },
+  { t: "2.0 s", loc: "[41, 0]" },
+  { t: "4.0 s", loc: "[42, 0]" },
+  { t: "4.5 s", loc: "[42, 15]" },
+];
+---
+
+<figure class="fig not-content">
+  <div class="strip">
+    {
+      points.map((p) => (
+        <div class="point">
+          <span class="t">{p.t}</span>
+          <span class="dot" />
+          <code>{p.loc}</code>
+        </div>
+      ))
+    }
+  </div>
+  <div class="axis"><span>media time →</span><span>[group, object]</span></div>
+  <figcaption>To start playback at 4.5 s, a player looks up the timeline and asks for group 42.</figcaption>
+</figure>
+
+<style>
+  .fig {
+    margin: 1.25rem auto;
+    max-width: 32rem;
+  }
+  .strip {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    padding: 0 0.5rem;
+  }
+  .strip::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 2.05rem;
+    border-top: 2px solid var(--sl-color-gray-5);
+  }
+  .point {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .t {
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+  .dot {
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 999px;
+    background: var(--sl-color-accent);
+  }
+  code {
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-white);
+  }
+  .axis {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 0.5rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-4);
+  }
+  figcaption {
+    margin-top: 0.5rem;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+  }
+</style>

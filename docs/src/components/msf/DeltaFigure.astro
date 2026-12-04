@@ -1,0 +1,75 @@
+---
+// A catalog delta as a diff: the tracks before, the delta's operations, and
+// the catalog ApplyDelta returns.
+---
+
+<figure class="fig not-content">
+  <div class="cols">
+    <div class="col">
+      <div class="head">Catalog</div>
+      <div class="line">video-hd</div>
+      <div class="line">video-sd</div>
+      <div class="line">audio</div>
+    </div>
+    <div class="col delta">
+      <div class="head">Delta</div>
+      <div class="line add">+ add audio-ja</div>
+      <div class="line del">− remove video-sd</div>
+    </div>
+    <div class="col">
+      <div class="head">ApplyDelta →</div>
+      <div class="line">video-hd</div>
+      <div class="line">audio</div>
+      <div class="line add">audio-ja</div>
+    </div>
+  </div>
+  <figcaption>A delta carries only what changed; the subscriber applies it to the catalog it holds.</figcaption>
+</figure>
+
+<style>
+  .fig {
+    margin: 1.25rem auto;
+    max-width: 34rem;
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.75rem;
+  }
+  .col {
+    padding: 0.6rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.625rem;
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-xs);
+  }
+  .col.delta {
+    border-style: dashed;
+    border-color: var(--sl-color-accent);
+  }
+  .head {
+    margin-bottom: 0.4rem;
+    font-family: var(--sl-font);
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-white);
+    font-weight: 600;
+  }
+  .line {
+    padding: 0.15rem 0.4rem;
+    border-radius: 0.25rem;
+    color: var(--sl-color-gray-2);
+  }
+  .add {
+    color: #34d399;
+    background: rgb(16 185 129 / 0.12);
+  }
+  .del {
+    color: #f87171;
+    background: rgb(248 113 113 / 0.12);
+  }
+  figcaption {
+    margin-top: 0.5rem;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+  }
+</style>
