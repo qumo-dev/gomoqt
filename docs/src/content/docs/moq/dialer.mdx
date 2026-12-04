@@ -10,12 +10,11 @@ QMux over WebSocket. Its fields are listed on
 what they do.
 
 <Sequence
-  caption="A client dials; both sides send SETUP and hold a Session."
-  participants={["Client (Dialer)", "Server"]}
+  caption="Dial returns a Session; the server hands the same session to its Handler."
+  participants={["Client", "Server"]}
   steps={[
-    { from: 0, to: 1, label: "QUIC + TLS, or WebTransport" },
-    { from: 0, to: 1, label: "SETUP" },
-    { from: 1, to: 0, label: "SETUP" },
+    { from: 0, to: 1, label: "dialer.Dial(ctx, url)" },
+    { from: 1, to: 0, label: "*moqt.Session (Handler.ServeMOQ)" },
   ]}
 />
 

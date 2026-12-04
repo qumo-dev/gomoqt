@@ -9,7 +9,7 @@ the same type. Its methods are listed on
 
 What you ask of the peer goes through the session:
 [`Subscribe`](/moq/subscribe/), [`AcceptAnnounce`](/moq/subscribe/#discover-broadcasts),
-[`Fetch`](/moq/fetch/), [`Probe`](/moq/probe/) and [`TrackInfo`](#track-info). What the peer
+[`Fetch`](/moq/fetch/), [`Probe`](/moq/probe/) and [`TrackInfo`](/moq/subscribe/#ask-for-track-info). What the peer
 asks of you (subscriptions, announcement requests) is answered by the session's
 `TrackMux`, not by methods on `Session`: see [Publish](/moq/publish/).
 
@@ -89,23 +89,6 @@ fmt.Printf("bytes received=%d\n", stats.BytesReceived)
 mechanism, zero until there is a measurement. `RTT` is the transport's smoothed round-trip
 time, and `BytesSent` and `BytesReceived` count the whole connection. The values are zero
 when the transport does not expose the metric, as on some WebTransport browser sessions.
-
-## Track info
-
-`Session.TrackInfo` asks the publisher for a track's fixed properties (TRACK_INFO) without
-subscribing to it: its priority, its max age, and the `Timescale` that frame timestamps are
-counted in. They do not change for the life of the track, so cache them.
-
-```go
-info, err := sess.TrackInfo(ctx, "/live/alice", "video")
-if err != nil {
-    // Handle error
-}
-fmt.Println("Timescale:", info.Timescale)
-```
-
-A publisher sets what it reports by implementing `TrackInfoProvider`; see
-[Publish](/moq/publish/#track-info).
 
 ## Close a session
 

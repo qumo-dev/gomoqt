@@ -10,11 +10,11 @@ on the connection, so the subscriber can pick a rendition without a subscription
 with.
 
 <Sequence
-  caption="Probe asks for a target bitrate and gets back what was measured."
+  caption="Probe sends a target bitrate and receives what was measured."
   participants={["Subscriber", "Publisher"]}
   steps={[
-    { from: 0, to: 1, label: "PROBE target 5 Mbps" },
-    { from: 1, to: 0, label: "PROBE measured 4.2 Mbps" },
+    { from: 0, to: 1, label: "sess.Probe(5_000_000)" },
+    { from: 1, to: 0, label: "ProbeResult: 4.2 Mbps" },
   ]}
 />
 

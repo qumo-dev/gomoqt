@@ -10,11 +10,11 @@ group the publisher dropped from live delivery (reported with SUBSCRIBE_DROP, as
 continuous.
 
 <Sequence
-  caption="Fetch asks for one past group and gets it on one stream."
-  participants={["Requester", "Publisher"]}
+  caption="Fetch asks for one past group and reads it back."
+  participants={["Subscriber", "Publisher"]}
   steps={[
-    { from: 0, to: 1, label: "FETCH group 42" },
-    { from: 1, to: 0, label: "group 42", stream: true },
+    { from: 0, to: 1, label: "sess.Fetch(req)" },
+    { from: 1, to: 0, label: "FetchHandler writes group 42", stream: true },
   ]}
 />
 

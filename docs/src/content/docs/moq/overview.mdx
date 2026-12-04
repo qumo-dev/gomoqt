@@ -50,13 +50,13 @@ payload and `Reset` empties it for the next one.
 ## How a session goes
 
 <Sequence
-  caption="The four stages at a glance. Each client sets up its own session with the server, which forwards announcements, subscriptions and groups between them. Each stage's page shows its full exchange."
+  caption="A publisher and a subscriber meet at a server; each step is one gomoqt call."
   participants={["Publisher", "Server / relay", "Subscriber"]}
   steps={[
-    { from: 2, to: 1, label: "1. Connect: SETUP" },
-    { from: 0, to: 2, label: "2. Announce: ANNOUNCE_START /live/room-1" },
-    { from: 2, to: 0, label: "3. Subscribe: SUBSCRIBE video" },
-    { from: 0, to: 2, label: "4. Media: GROUP 41, 42, …", stream: true },
+    { from: 2, to: 1, label: "1. Connect: dialer.Dial" },
+    { from: 0, to: 2, label: "2. Announce: mux.PublishFunc" },
+    { from: 2, to: 0, label: "3. Subscribe: sess.Subscribe" },
+    { from: 0, to: 2, label: "4. Media: groups and frames", stream: true },
   ]}
 />
 

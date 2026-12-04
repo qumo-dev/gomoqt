@@ -10,12 +10,12 @@ shuts them down. Its fields are listed on
 what they do.
 
 <Sequence
-  caption="On Shutdown the server sends GOAWAY; the client moves to the next server."
+  caption="Shutdown asks clients to move; OnGoaway tells the client where."
   participants={["Client", "Server", "Next server"]}
   steps={[
-    { from: 0, to: 1, label: "SETUP" },
-    { from: 1, to: 0, label: "GOAWAY (next URI)" },
-    { from: 0, to: 2, label: "SETUP" },
+    { from: 0, to: 1, label: "dialer.Dial(ctx, url)" },
+    { from: 1, to: 0, label: "server.Shutdown(ctx) → OnGoaway(uri)" },
+    { from: 0, to: 2, label: "dialer.Dial(ctx, uri)" },
   ]}
 />
 

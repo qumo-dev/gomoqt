@@ -10,13 +10,13 @@ broadcasts with `Session.AcceptAnnounce`, subscribe to a track with `Session.Sub
 read its groups and frames from the returned `TrackReader`.
 
 <Sequence
-  caption="Subscribe, receive groups, update as you go."
+  caption="Discover, subscribe, read groups, update as you go."
   participants={["Subscriber", "Publisher"]}
   steps={[
-    { from: 0, to: 1, label: "SUBSCRIBE video" },
-    { from: 1, to: 0, label: "SUBSCRIBE_OK" },
-    { from: 1, to: 0, label: "GROUP 41, 42, …", stream: true },
-    { from: 0, to: 1, label: "SUBSCRIBE_UPDATE" },
+    { from: 0, to: 1, label: "sess.AcceptAnnounce(\"/live/\")" },
+    { from: 0, to: 1, label: "sess.Subscribe(path, \"video\")" },
+    { from: 1, to: 0, label: "tr.AcceptGroup → frames", stream: true },
+    { from: 0, to: 1, label: "tr.Update(config)" },
   ]}
 />
 
@@ -185,7 +185,24 @@ cached.Write(frame.Body())
 ```
 
 `Frame.Timestamp` counts the track's timescale units; get the timescale with
-[`Session.TrackInfo`](/moq/session/#track-info).
+[`Session.TrackInfo`](#ask-for-track-info).
+
+## Ask for track info
+
+`Session.TrackInfo` asks the publisher for a track's fixed properties (TRACK_INFO) without
+subscribing to it: its priority, its max age, and the `Timescale` that frame timestamps are
+counted in. They do not change for the life of the track, so cache them.
+
+```go
+info, err := sess.TrackInfo(ctx, "/live/alice", "video")
+if err != nil {
+    // Handle error
+}
+fmt.Println("Timescale:", info.Timescale)
+```
+
+A publisher sets what it reports by implementing `TrackInfoProvider`; see
+[Publish](/moq/publish/#track-info).
 
 ## Update a subscription
 

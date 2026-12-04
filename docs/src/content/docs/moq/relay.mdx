@@ -20,10 +20,10 @@ read it as a worked example of the pieces on this page. Its documentation is at
   caption="One upstream subscription, fanned out to every downstream subscriber."
   participants={["Subscribers", "Relay", "Publisher"]}
   steps={[
-    { from: 0, to: 1, label: "SUBSCRIBE ×2" },
-    { from: 1, to: 2, label: "SUBSCRIBE ×1" },
-    { from: 2, to: 1, label: "GROUP 42", stream: true },
-    { from: 1, to: 0, label: "GROUP 42 to each", stream: true },
+    { from: 0, to: 1, label: "Subscribe ×2" },
+    { from: 1, to: 2, label: "Subscribe ×1" },
+    { from: 2, to: 1, label: "groups", stream: true },
+    { from: 1, to: 0, label: "groups to each", stream: true },
   ]}
 />
 

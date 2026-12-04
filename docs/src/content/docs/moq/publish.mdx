@@ -11,12 +11,13 @@ calls the handler with a `TrackWriter` for each subscription to one of its track
 server publish the same way.
 
 <Sequence
-  caption="The publisher announces, then serves each subscription with groups."
+  caption="The peer asks what is announced, then subscribes; the handler writes groups."
   participants={["Publisher", "Peer"]}
   steps={[
-    { from: 0, to: 1, label: "ANNOUNCE_START /live/room-1" },
-    { from: 1, to: 0, label: "SUBSCRIBE video" },
-    { from: 0, to: 1, label: "GROUP 41, 42, …", stream: true },
+    { from: 1, to: 0, label: "sess.AcceptAnnounce(\"/live/\")" },
+    { from: 0, to: 1, label: "/live/room-1 (mux.PublishFunc)" },
+    { from: 1, to: 0, label: "sess.Subscribe(path, \"video\")" },
+    { from: 0, to: 1, label: "tw.OpenGroup → frames", stream: true },
   ]}
 />
 
@@ -202,7 +203,7 @@ cancel()
 ## Track Info
 
 A subscriber can ask for a track's fixed publisher properties with
-[`Session.TrackInfo`](/moq/session/#track-info) without subscribing. A handler that does not
+[`Session.TrackInfo`](/moq/subscribe/#ask-for-track-info) without subscribing. A handler that does not
 implement `TrackInfoProvider` reports zero priority, a zero max age and `DefaultTimescale`.
 To report real ones, implement it on the handler you publish:
 
