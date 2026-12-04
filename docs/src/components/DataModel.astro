@@ -1,13 +1,29 @@
 ---
 // The MoQ data model: a broadcast holds tracks (one row each); a track is a
-// sequence of groups along time, each group on its own stream; a group is a
-// run of frames (the newest video group is opened up to show them).
-const tracks = [
-  { name: "video", groups: [38, 39, 40, 41, 42], open: 42 },
-  { name: "audio", groups: [38, 39, 40, 41, 42] },
-  { name: "catalog", groups: [1] },
+// sequence of groups along time, each on its own stream; a group is a run of
+// frames, drawn inside it (a video group opens with its keyframe). The newest
+// video group is opened up to show what a frame carries.
+interface Frame {
+  kind: string;
+  w: number; // relative size
+}
+const video: Frame[] = [
+  { kind: "I", w: 3 },
+  { kind: "P", w: 1 },
+  { kind: "P", w: 1 },
+  { kind: "P", w: 1 },
 ];
-const frames = ["frame 0 (key)", "frame 1", "frame 2", "frame 3", "…"];
+const audio: Frame[] = Array.from({ length: 5 }, () => ({ kind: "", w: 1 }));
+const tracks = [
+  { name: "video", groups: [40, 41, 42], frames: video },
+  { name: "audio", groups: [40, 41, 42], frames: audio },
+];
+const detail = [
+  { kind: "I (keyframe)", ts: "t = 4.200 s", size: "38 KB" },
+  { kind: "P", ts: "t = 4.233 s", size: "6 KB" },
+  { kind: "P", ts: "t = 4.267 s", size: "5 KB" },
+  { kind: "P", ts: "t = 4.300 s", size: "6 KB" },
+];
 ---
 
 <figure class="model not-content">
@@ -21,27 +37,44 @@ const frames = ["frame 0 (key)", "frame 1", "frame 2", "frame 3", "…"];
           </div>
           <div class="groups">
             {t.groups.map((g, i) => (
-              <div class:list={["group", { newest: i === t.groups.length - 1, open: g === t.open }]}>
-                Group {g}
+              <div class:list={["group", { newest: i === t.groups.length - 1 }]}>
+                <span class="g-label">Group {g}</span>
+                <span class="frames">
+                  {t.frames.map((f) => (
+                    <span class:list={["frame", { key: f.kind === "I" }]} style={`flex-grow:${f.w}`}>
+                      {f.kind}
+                    </span>
+                  ))}
+                </span>
               </div>
             ))}
             <span class="time">time →</span>
           </div>
-          {t.open && (
-            <div class="frames">
-              <span class="f-label">Group {t.open} =</span>
-              {frames.map((f) => (
-                <span class="frame">{f}</span>
-              ))}
-            </div>
-          )}
         </div>
       ))
     }
+    <div class="detail">
+      <div class="d-label">
+        <strong>Frames of video Group 42</strong>: each is one payload (an encoded picture or a
+        slice of audio) with its timestamp
+      </div>
+      <div class="d-frames">
+        {
+          detail.map((d) => (
+            <div class:list={["d-frame", { key: d.kind.startsWith("I") }]}>
+              <strong>{d.kind}</strong>
+              <span>{d.ts}</span>
+              <span>{d.size}</span>
+            </div>
+          ))
+        }
+      </div>
+    </div>
   </div>
   <figcaption>
-    Each group travels on its own stream and the newest goes first, so a stalled group 41 never
-    holds up group 42. A subscriber picks tracks; within a track it receives groups.
+    A subscriber picks tracks. Each group travels on its own stream and the newest goes first, so
+    a stalled group 41 never holds up group 42; a group starts with a keyframe, so playback can
+    begin at any group.
   </figcaption>
 </figure>
 
@@ -55,8 +88,10 @@ const frames = ["frame 0 (key)", "frame 1", "frame 2", "frame 3", "…"];
     border-radius: 0.75rem;
   }
   .b-label,
-  .t-label {
+  .t-label,
+  .d-label {
     font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
   }
   strong {
     color: var(--sl-color-white);
@@ -70,57 +105,83 @@ const frames = ["frame 0 (key)", "frame 1", "frame 2", "frame 3", "…"];
     border: 1px solid var(--sl-color-gray-5);
     border-radius: 0.625rem;
     display: grid;
-    grid-template-columns: 8rem 1fr;
-    gap: 0.5rem 0.75rem;
+    grid-template-columns: 7rem 1fr;
+    gap: 0.75rem;
     align-items: center;
   }
   .groups {
     display: flex;
-    gap: 0.375rem;
-    align-items: center;
-    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: stretch;
   }
   .group {
-    padding: 0.3rem 0.6rem;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.4rem 0.5rem;
     border: 1px solid var(--sl-color-gray-5);
-    border-radius: 0.375rem;
-    font-family: var(--sl-font-mono);
-    font-size: var(--sl-text-xs);
-    color: var(--sl-color-gray-3);
+    border-radius: 0.5rem;
   }
   .group.newest {
     border-color: var(--sl-color-accent);
-    color: var(--sl-color-white);
-  }
-  .group.open {
     background: var(--sl-color-accent-low);
   }
+  .g-label {
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-2);
+  }
+  .frames {
+    display: flex;
+    gap: 3px;
+  }
+  .frame {
+    min-width: 0.9rem;
+    height: 1.4rem;
+    display: grid;
+    place-items: center;
+    border-radius: 3px;
+    background: var(--sl-color-gray-5);
+    color: var(--sl-color-gray-2);
+    font-family: var(--sl-font-mono);
+    font-size: 0.65rem;
+  }
+  .frame.key {
+    background: var(--sl-color-accent);
+    color: var(--sl-color-black);
+    font-weight: 700;
+  }
   .time {
-    margin-left: 0.25rem;
+    align-self: center;
+    white-space: nowrap;
     font-size: var(--sl-text-xs);
     color: var(--sl-color-gray-4);
   }
-  .frames {
-    grid-column: 2;
-    display: flex;
-    gap: 0.375rem;
-    align-items: center;
-    flex-wrap: wrap;
-    padding: 0.5rem;
+  .detail {
+    margin-top: 0.75rem;
+    padding: 0.75rem;
     border: 1px dashed var(--sl-color-accent);
-    border-radius: 0.375rem;
+    border-radius: 0.625rem;
   }
-  .f-label {
+  .d-frames {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+  .d-frame {
+    display: flex;
+    flex-direction: column;
+    padding: 0.5rem 0.6rem;
+    border-radius: 0.5rem;
+    background: var(--sl-color-gray-6);
+    font-family: var(--sl-font-mono);
     font-size: var(--sl-text-xs);
     color: var(--sl-color-gray-3);
   }
-  .frame {
-    padding: 0.2rem 0.5rem;
-    border-radius: 0.375rem;
-    background: var(--sl-color-gray-6);
-    color: var(--sl-color-gray-2);
-    font-family: var(--sl-font-mono);
-    font-size: var(--sl-text-xs);
+  .d-frame.key {
+    outline: 1px solid var(--sl-color-accent);
   }
   figcaption {
     margin-top: 0.5rem;
@@ -131,8 +192,8 @@ const frames = ["frame 0 (key)", "frame 1", "frame 2", "frame 3", "…"];
     .track {
       grid-template-columns: 1fr;
     }
-    .frames {
-      grid-column: 1;
+    .time {
+      display: none;
     }
   }
 </style>
