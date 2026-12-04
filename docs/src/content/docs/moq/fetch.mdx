@@ -2,15 +2,30 @@
 title: "Fetch"
 ---
 
-Fetch is a mechanism for requesting a specific group from a track without maintaining a continuous subscription. It is primarily used to retrieve groups that were dropped by the publisher (e.g., cancelled via `DropGroups` or `DropNextGroups`) but may still be available in relay or cache nodes. This allows subscribers to recover recently dropped data and maintain playback continuity.
+import Sequence from "../../../components/Sequence.astro";
 
-## Fetch a Group
+Fetch requests one group of a track without a subscription. It is mainly for recovering a
+group the publisher dropped from live delivery (reported with SUBSCRIBE_DROP, as from
+`DropGroups` or `DropNextGroups`) that a relay or cache may still hold, so playback can stay
+continuous.
 
-To fetch a specific group, use the `Session.Fetch` method with a `moqt.FetchRequest`:
+<Sequence
+  caption="A fetch. The request and the group it asks for share one bidirectional stream."
+  participants={["Requester", "Publisher / relay"]}
+  steps={[
+    { note: "sess.Fetch(req)" },
+    { from: 0, to: 1, label: "FETCH /live/room-1 video 42" },
+    { note: "FetchHandler.ServeFetch(w, r)" },
+    { from: 1, to: 0, label: "group 42: frames", stream: true },
+    { note: "the stream ends with the group; a refusal resets it" },
+  ]}
+/>
+
+## Fetch a group
 
 ```go
 req := &moqt.FetchRequest{
-    BroadcastPath: "/broadcast_path",
+    BroadcastPath: "/live/room-1",
     TrackName:     "video",
     Priority:      moqt.TrackPriority(1),
     GroupSequence: moqt.GroupSequence(42),
@@ -18,138 +33,78 @@ req := &moqt.FetchRequest{
 
 gr, err := sess.Fetch(req)
 if err != nil {
-    // Handle error
-    return
+    return err
 }
 defer gr.CancelRead(moqt.SubscribeCanceledErrorCode)
 
-// Read frames from the fetched group
 frame := moqt.NewFrame(0)
 for {
-    err := gr.ReadFrame(frame)
-    if err != nil {
-        break
+    if err := gr.ReadFrame(frame); err != nil {
+        break // io.EOF: the whole group arrived
     }
-    // Process frame data
+    // Process frame
 }
 ```
 
-### `moqt.FetchRequest`
+`Priority` is the delivery priority of the fetch stream. See
+[`FetchRequest`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#FetchRequest) for the
+rest.
 
-```go
-type FetchRequest struct {
-    BroadcastPath BroadcastPath
-    TrackName     TrackName
-    Priority      TrackPriority
-    GroupSequence GroupSequence
-}
+### Context and cancellation
 
-func (r *FetchRequest) Context() context.Context
-func (r *FetchRequest) WithContext(ctx context.Context) *FetchRequest
-func (r *FetchRequest) Clone(ctx context.Context) *FetchRequest
-```
-
-| Field            | Type             | Description                                               |
-|------------------|------------------|-----------------------------------------------------------|
-| `BroadcastPath`  | `BroadcastPath`  | The path of the broadcast to fetch from                   |
-| `TrackName`      | `TrackName`      | The name of the track within the broadcast                |
-| `Priority`       | `TrackPriority`  | Delivery priority for the fetch request                   |
-| `GroupSequence`  | `GroupSequence`  | The specific group sequence number to fetch               |
-
-### Context and Cancellation
-
-The `FetchRequest` supports context-based cancellation. When the context is cancelled, the fetch stream is automatically cancelled:
+`Fetch` takes its context from the request: when it ends, the fetch stream is cancelled.
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 defer cancel()
 
 req := (&moqt.FetchRequest{
-    BroadcastPath: "/broadcast_path",
+    BroadcastPath: "/live/room-1",
     TrackName:     "video",
     GroupSequence: moqt.GroupSequence(42),
 }).WithContext(ctx)
 
 gr, err := sess.Fetch(req)
-if err != nil {
-    // Handle error (including timeout)
-    return
-}
 ```
 
-## Handle Fetch Requests (Server Side)
+## Serve fetches
 
-To serve fetch requests, implement the `FetchHandler` interface and configure it on the server or dialer:
-
-```go
-type FetchHandler interface {
-    ServeFetch(w *GroupWriter, r *FetchRequest)
-}
-```
-
-The handler receives a `GroupWriter` to write frames and a `FetchRequest` describing what the client is requesting.
-
-### Using `FetchHandlerFunc`
-
-For simple handlers, use the convenience type `FetchHandlerFunc`:
+Fetches the peer sends go to a `FetchHandler`, which writes the group to the `GroupWriter` it
+receives:
 
 ```go
 handler := moqt.FetchHandlerFunc(func(w *moqt.GroupWriter, r *moqt.FetchRequest) {
     defer w.Close()
 
-    // Look up the requested group data
-    frame := moqt.NewFrame(0)
-    frame.Write([]byte("frame data"))
-    w.WriteFrame(frame)
+    for _, frame := range cache.Group(r.BroadcastPath, r.TrackName, r.GroupSequence) {
+        if err := w.WriteFrame(frame); err != nil {
+            return
+        }
+    }
 })
 ```
 
-### Configuring FetchHandler
+Set it where the sessions come from: `Server.FetchHandler` for the sessions a server accepts,
+`Dialer.FetchHandler` for the ones a client dials, or `WebTransportHandler.FetchHandler` when
+you wire WebTransport yourself. Without one, fetches are refused. A fetch outside the session's
+[authorized scope](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#AuthHandler) is refused
+before the handler runs.
 
-**On a Server (native QUIC):**
+## Error handling
 
-```go
-server := moqt.Server{
-    FetchHandler: handler,
-    // ...
-}
-```
-
-**On a Dialer (WebTransport):**
-
-```go
-dialer := moqt.Dialer{
-    FetchHandler: handler,
-    // ...
-}
-```
-
-**On a WebTransportHandler:**
-
-```go
-wtHandler := &moqt.WebTransportHandler{
-    FetchHandler: handler,
-    // ...
-}
-```
-
-## Error Handling
-
-Fetch operations may return `*moqt.FetchError` or `*moqt.SessionError`. Match them with `errors.As`, which also finds an error wrapped with `%w`. The answer to a fetch is the group itself, so a publisher that refuses the fetch, for example because it lies outside the session's scope, resets the group: `ReadFrame` returns a `*moqt.GroupError` such as `UnauthorizedGroupErrorCode`.
+`Fetch` may return a `*moqt.FetchError` or a `*moqt.SessionError`; match them with
+`errors.As`. The answer to a fetch is the group itself, so a publisher that refuses one resets
+the group: `ReadFrame` returns a `*moqt.GroupError`, such as `UnauthorizedGroupErrorCode`
+outside the session's scope.
 
 ```go
 gr, err := sess.Fetch(req)
 if err != nil {
     var fetchErr *moqt.FetchError
     if errors.As(err, &fetchErr) {
-        // Handle fetch-specific error
         fmt.Println("Fetch error code:", fetchErr.FetchErrorCode())
     }
-
-    var sessErr *moqt.SessionError
-    if errors.As(err, &sessErr) {
-        // Handle session-level error
-    }
+    return err
 }
 
 if err := gr.ReadFrame(frame); err != nil {
@@ -160,4 +115,4 @@ if err := gr.ReadFrame(frame); err != nil {
 }
 ```
 
-See [Built-in Error Codes](/moq/errors#built-in-error-codes) for `FetchErrorCode` values.
+See [Built-in Error Codes](/moq/errors/#built-in-error-codes) for the codes.

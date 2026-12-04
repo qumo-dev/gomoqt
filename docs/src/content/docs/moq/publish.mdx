@@ -2,76 +2,266 @@
 title: "Publish"
 ---
 
-import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+import Sequence from "../../../components/Sequence.astro";
 
-Publishing is a mechanism for responding to subscriptions initiated by the other side (either client or server).
+Publishing answers what the other side of a session asks for. You register a `TrackHandler`
+for a broadcast path on a `TrackMux`; the mux announces the path to peers that ask, and
+calls the handler with a `TrackWriter` for each subscription to one of its tracks. Client and
+server publish the same way.
 
-You register a `TrackHandler` with a `TrackMux` for each broadcast path. When a subscription request is received for a given track name, the handler is invoked and is responsible for sending the appropriate track data.
+<Sequence
+  caption="A peer discovers a broadcast and subscribes to one of its tracks. The Announce and Subscribe streams are bidirectional; each group travels on a unidirectional stream of its own."
+  participants={["Publisher (TrackMux)", "Peer"]}
+  steps={[
+    { note: "mux.Publish(ctx, \"/live/room-1\", handler)" },
+    { from: 1, to: 0, label: "ANNOUNCE_REQUEST /live/" },
+    { from: 0, to: 1, label: "ANNOUNCE_OK" },
+    { from: 0, to: 1, label: "ANNOUNCE_START room-1" },
+    { from: 1, to: 0, label: "SUBSCRIBE /live/room-1 video" },
+    { note: "handler.ServeTrack(tw)" },
+    { from: 0, to: 1, label: "SUBSCRIBE_OK" },
+    { from: 0, to: 1, label: "GROUP 1: frames", stream: true },
+    { from: 0, to: 1, label: "GROUP 2: frames", stream: true },
+    { from: 0, to: 1, label: "SUBSCRIBE_END (tw.Close)" },
+    { from: 0, to: 1, label: "ANNOUNCE_END (ctx cancelled)" },
+  ]}
+/>
 
-## Publish and Announce Broadcasts
-
-To make a broadcast available for subscription, use one of the following methods on a `TrackMux`:
-
-- `Publish`: Registers a `TrackHandler` for a specific path. Internally, it creates an active `Announcement` and delegates to `Announce`.
-- `PublishFunc`: Registers a function as a handler for a specific path (convenience wrapper for `Publish`).
-- `Announce`: Registers a handler and an explicit `Announcement` object. The `Announcement` must be active, otherwise the handler is not registered and no announcement is sent.
-
-When you publish or announce a broadcast, an announcement is sent internally to notify other participants that the broadcast exists and is active. The announcement is distributed via the announcement tree and channels managed by the mux.
-
-## Handle Track Subscriptions
-
-When the other side (client or server) subscribes to a broadcast path, the registered `TrackHandler` is invoked to serve the subscription. The handler receives a `TrackWriter` and is responsible for sending the appropriate track data for the requested track name.
-
-**Registering a TrackHandler with `Publish`**:
+## Example
 
 ```go
 mux := moqt.NewTrackMux(0)
-var trackHandler moqt.TrackHandler
-mux.Publish(ctx, "/broadcast_path", trackHandler)
-```
 
-**Using `PublishFunc`**:
-```go
-mux := moqt.NewTrackMux(0)
-mux.PublishFunc(ctx, "/broadcast_path", func(tw *moqt.TrackWriter) {
-    defer tw.Close() // Always close when done
+mux.PublishFunc(ctx, "/live/room-1", func(tw *moqt.TrackWriter) {
+    defer tw.Close()
 
-    // Handle track subscription
+    frame := moqt.NewFrame(1024)
+    for {
+        gw, err := tw.OpenGroup(tw.Context())
+        if err != nil {
+            return // the subscription ended
+        }
+
+        frame.Reset()
+        frame.Write([]byte("sample data"))
+        if err := gw.WriteFrame(frame); err != nil {
+            gw.CancelWrite(moqt.InternalGroupErrorCode)
+            return
+        }
+        gw.Close()
+    }
 })
 ```
 
-- **Context**:
-  The context is used to manage the lifecycle of the publication and can be cancelled to stop the broadcast.
+The mux is the one a session answers with: `Server.TrackMux` on a server, the `mux`
+argument of [`Dialer.Dial`](/moq/dialer/#dial) on a client, or `moqt.DefaultMux` when that is
+nil.
 
-- **Broadcast Path**:
-  The broadcast path is a unique identifier for the broadcast stream.
+## Register a handler
 
-- **Track Handler**:
-  The track handler is a function that processes incoming track data for a specific broadcast path.
+| Method | What it does |
+| :--- | :--- |
+| `Publish(ctx, path, handler)` | Announces `path` and serves its tracks with `handler` until `ctx` is cancelled. It serves that path only: a subscription to a path beneath it is refused with `SubscribeErrorCodeNotFound` unless a pattern serves it. |
+| `PublishFunc(ctx, path, f)` | `Publish` with a function. |
+| `Announce(ann, handler)` | `Publish` with an `Announcement` you made with `moqt.NewAnnouncement(ctx, path)`, so you can end it with the returned function. An announcement that is no longer active registers nothing. |
+| `Handle(ctx, pattern, handler)`, `HandleFunc` | Serves every path a pattern matches, and announces nothing: for broadcasts made on demand. |
 
-## Announcements and Track Discovery
+The package-level `moqt.Publish`, `moqt.PublishFunc` and `moqt.Announce` register on
+`moqt.DefaultMux`.
 
-When you call `Publish`, `PublishFunc`, or `Announce`, a `moqt.Announcement` is initialized (or provided), and the announcement is sent to all registered channels in the announcement tree.
+A handler is any type with a `ServeTrack` method. It receives a `TrackWriter` whose
+`BroadcastPath` and `TrackName` say what was subscribed to:
 
-This ensures that all participants are aware of available broadcasts and their status. If the announcement ends (for example, if the context is cancelled), the mux cleans up the handler and announcement.
+```go
+type trackHandler struct{}
 
-For more details, see the [Announce & Discover](/moq/announce_discover) documentation.
+func (h *trackHandler) ServeTrack(tw *moqt.TrackWriter) {
+    defer tw.Close()
+    switch tw.TrackName {
+    case "video":
+        // write video groups
+    default:
+        tw.CloseWithError(moqt.SubscribeErrorCodeNotFound)
+    }
+}
 
-## Producing a Track
+mux.Publish(ctx, "/live/room-1", &trackHandler{})
 
-<CardGrid>
-	<LinkCard title="Produce a Track" href="/moq/produce_track" description="How to produce a track." />
-</CardGrid>
+ann, end := moqt.NewAnnouncement(ctx, "/live/room-2")
+mux.Announce(ann, &trackHandler{})
+defer end()
+```
 
-## Cancel a Publication
+`moqt.Broadcast` does that routing for you: `Register` (or `RegisterWithInfo`) a handler per
+track name, then publish the broadcast.
 
-To stop serving a broadcast, cancel the context used for publishing. This will terminate the publication, trigger the announcement's end handler, and release any associated resources.
+### Patterns
 
-**Cancelling the Context**:
+A pattern is read as a [`PathPattern`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#PathPattern):
+`/alice` matches that path alone, `/alice/` every path beneath it, `{name}` one segment,
+`{name...}` as the last segment the rest of the path, and `{$}` only the `/` before it. The
+most specific matching pattern serves a path, as in `http.ServeMux`, and conflicting
+patterns panic. The handler reads the matched values with `TrackWriter.PathValue`:
+
+```go
+mux.HandleFunc(ctx, "/rooms/{room}", func(tw *moqt.TrackWriter) {
+    room := tw.PathValue("room")
+    // serve tw.TrackName of room, made on demand
+})
+```
+
+A path published with `Publish` or `Announce` is served by its own handler. Since a pattern
+announces nothing, the hop check that keeps an announced route from serving a subscriber on
+its own path does not apply: a pattern handler that pulls from other relays guards against
+loops itself.
+
+## Groups
+
+`TrackWriter.OpenGroup` opens the next group on a new unidirectional stream and returns a
+`GroupWriter`. Sequences start at 1 and go up by one per call. `OpenGroupAt` opens a given
+sequence, 0 included, and moves the counter up to it, so the next `OpenGroup` opens the one
+after.
+
+```go
+gw, err := tw.OpenGroup(tw.Context())
+if err != nil {
+    return
+}
+defer gw.Close()
+
+// or, with an explicit sequence:
+gw, err = tw.OpenGroupAt(tw.Context(), moqt.GroupSequence(42))
+```
+
+- **Backpressure.** When the peer's stream limit (MAX_STREAMS) is reached, the call blocks
+  until a stream is granted or the context ends. Pass `tw.Context()` to wait as long as the
+  track lives, or a context with a deadline to drop a group under pressure rather than wait.
+- **Range.** A sequence below the subscription's `StartGroup` or above its `EndGroup` is
+  refused with `moqt.ErrGroupOutOfRange`, and nothing is sent.
+- **Order.** Subscribers receive newest first and expect sequences to increase; groups opened
+  out of order complicate playback.
+- **Gaps.** `SkipGroups(n)` leaves out the next `n` sequences. `DropNextGroups(n, code)` and
+  `DropGroups` also tell the subscriber, with SUBSCRIBE_DROP, that a range will not come, so
+  it can [fetch](/moq/fetch/) it elsewhere.
+
+## Frames
+
+`GroupWriter.WriteFrame` writes a frame to the group:
+
+```go
+frame := moqt.NewFrame(1024)
+frame.Timestamp = ts // in the track's Timescale units; see Track Info
+frame.Write(payload)
+if err := gw.WriteFrame(frame); err != nil {
+    // the group was cancelled
+}
+```
+
+`moqt.NewFrame(capacity)` makes a frame. `Write` appends to its payload and `Body` returns it.
+`Reset` empties the payload and clears `Timestamp` while keeping the buffer, so a frame can be
+reused for the next write; set `Timestamp` after it. `Clone` copies a frame you need to keep.
+Writing does not change a frame, so one frame may go to several groups at once, as a relay
+does, as long as nothing modifies it meanwhile. Relays pass payloads on unchanged.
+
+## Close
+
+| Call | Effect |
+| :--- | :--- |
+| `GroupWriter.Close()` | The group is complete. |
+| `GroupWriter.CancelWrite(code)` | Abandons the group; the subscriber's read fails with a `*moqt.GroupError` carrying `code`. |
+| `TrackWriter.Close()` | No more groups: open groups are closed and SUBSCRIBE_END tells the subscriber where the track ends. |
+| `TrackWriter.CloseWithError(code)` | Ends the subscription with a `SubscribeErrorCode`. Open groups are cancelled with `InternalGroupErrorCode`, so frames not yet delivered on them are lost. |
+
+`GroupWriter.SetWriteDeadline` bounds a write that blocks.
+
+## Follow subscriber updates
+
+A subscriber can change its priority, max age or range with SUBSCRIBE_UPDATE.
+`TrackWriter.TrackConfig` returns the subscription's config, and it reflects an update only
+once `TrackWriter.ReadUpdate` has read it. A publisher that adapts to updates reads them in a
+loop from one goroutine:
+
+```go
+go func() {
+    for {
+        cfg, err := tw.ReadUpdate()
+        if err != nil {
+            return // the subscription ended
+        }
+        slog.Info("subscriber updated", "priority", cfg.Priority, "maxAge", cfg.MaxAge)
+    }
+}()
+```
+
+## Cancel a publication
+
+Cancel the context you published with. The mux sends ANNOUNCE_END to the peers it announced
+the path to and removes the handler, so new subscriptions to the path are refused. End the
+subscriptions you are serving with `TrackWriter.Close`.
 
 ```go
 ctx, cancel := context.WithCancel(context.Background())
-mux.Publish(ctx, "/broadcast_path", trackHandler)
-// Later, when you want to stop serving:
-cancel() // This ends the announcement and removes the handler
+mux.Publish(ctx, "/live/room-1", trackHandler)
+// Later:
+cancel()
 ```
+
+## Track Info
+
+A subscriber can ask for a track's fixed publisher properties with
+[`Session.TrackInfo`](/moq/session/#track-info) without subscribing. A handler that does not
+implement `TrackInfoProvider` reports zero priority, a zero max age and `DefaultTimescale`.
+To report real ones, implement it on the handler you publish:
+
+```go
+func (h *trackHandler) TrackInfo(path moqt.BroadcastPath, name moqt.TrackName) (moqt.PublishInfo, bool) {
+    return moqt.PublishInfo{
+        Priority:  128,
+        MaxAge:    2 * time.Second,
+        Timescale: 90_000, // units of Frame.Timestamp on this track
+    }, true
+}
+```
+
+`moqt.Broadcast.RegisterWithInfo` takes the properties per track and implements it for you.
+
+`Frame.Timestamp` is a number of the track's `Timescale` units, which a relay passes on as it
+is. To work in time, convert at the edges with `moqt.MediaTime`, a timestamp together with its
+timescale. It computes each conversion in 128 bits and rounds once, so a timestamp computed
+from its position does not drift the way adding up an interval does:
+
+```go
+frame.Timestamp = moqt.MediaTimeOf(elapsed, info.Timescale).Timestamp()           // a time.Duration as a timestamp
+at := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Duration()                // a timestamp as a time.Duration
+frame.Timestamp = moqt.NewMediaTime(n*1001, 30_000).In(info.Timescale).Timestamp() // frame n at 29.97 fps
+us := moqt.NewMediaTime(rtpTimestamp, 48_000).In(1_000_000).Timestamp()           // another timescale
+later := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Add(20 * time.Second)  // 20 s later
+lag := audio.Sub(video)                                                            // a time.Duration, across timescales
+```
+
+`Add` rounds its duration to a unit on each call, so add a total from a fixed base
+(`base.Add(time.Duration(n) * interval)`) rather than an interval again and again. A zero
+timescale is `DefaultTimescale`.
+
+The `TrackInfoProvider` check runs against the handler published for the path, not against
+the per-track handler passed to `msf.Broadcast.RegisterTrack`. `msf.Broadcast` does not
+implement it, so publishing one directly reports the defaults for every track. To report real
+properties, embed it in your own type and publish that:
+
+```go
+type broadcast struct {
+    *msf.Broadcast
+    info map[moqt.TrackName]moqt.PublishInfo
+}
+
+func (b *broadcast) TrackInfo(_ moqt.BroadcastPath, name moqt.TrackName) (moqt.PublishInfo, bool) {
+    info, ok := b.info[name]
+    return info, ok
+}
+
+// mux.Publish(ctx, "/live/room-1", &broadcast{Broadcast: msfBroadcast, info: infoByTrack})
+```
+
+`msf.Track`'s `TargetLatency` and `Timescale` carry the same meaning as `PublishInfo.MaxAge`
+and `Timescale`, so such a wrapper can take them from the catalog. The catalog has no
+priority.

@@ -34,28 +34,24 @@ export default defineConfig({
       sidebar: [
         {
           label: "Getting Started",
-          items: ["overview", "install/go", "install/ts", "demo"],
+          items: ["overview", "install/go", "install/ts"],
         },
         {
           label: "moqt",
           collapsed: true,
           items: [
-            { label: "Concepts", slug: "moq/overview" },
-            "moq/track_group_frame",
+            { label: "MoQ Concepts", slug: "moq/overview" },
             { label: "Connect", items: ["moq/dialer", "moq/server", "moq/session"] },
-            {
-              label: "Publish",
-              items: ["moq/publish", "moq/produce_track", "moq/announce_discover"],
-            },
-            { label: "Subscribe", items: ["moq/subscribe", "moq/consume_track", "moq/fetch"] },
-            { label: "Operate", items: ["moq/relay", "moq/migrate", "moq/probe", "moq/errors"] },
+            "moq/publish",
+            { label: "Subscribe", items: ["moq/subscribe", "moq/fetch"] },
+            { label: "Operate", items: ["moq/relay", "moq/probe", "moq/errors"] },
           ],
         },
         {
           label: "msf",
           collapsed: true,
           items: [
-            { label: "Concepts", slug: "msf/overview" },
+            { label: "MSF Concepts", slug: "msf/overview" },
             "msf/catalog",
             "msf/catalog_delta",
             "msf/timeline",

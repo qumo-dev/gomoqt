@@ -2,57 +2,22 @@
 title: "Go"
 ---
 
-import { Steps } from "@astrojs/starlight/components";
-
 :::tip[Building for the browser?]
 The TypeScript client, `@qumo/moq`, talks to a gomoqt server with the same API: see [TypeScript / JavaScript](/install/ts/).
 :::
 
-## Building Go Applications
+gomoqt requires **Go 1.27** or later. For TLS on a local machine, a certificate tool such as
+[mkcert](https://github.com/FiloSottile/mkcert) helps.
 
-### Prerequisites
+```bash
+go get github.com/qumo-dev/gomoqt
+```
 
-- Go 1.27 or later (recommended)
-- Git (required for building from source)
-- (Optional, recommended) Local certificate tool mkcert (for TLS usage)
+The module has three packages. `moqt` is the main one and the only one most applications
+need:
 
-<Steps>
-
-1. Initialize Go module
-
-
-   If you haven't already, initialize a Go module in your project directory.
-
-   ```bash
-   go mod init [module_name]
-   ```
-
-1. Get gomoqt
-
-
-   Download the package in your Go environment.
-
-   ```bash
-   go get github.com/qumo-dev/gomoqt
-   ```
-
-1. Importing packages
-
-
-   gomoqt provides the following packages, which can be imported into your Go application. `moqt` is the main package and the only one most applications need:
-
-   | Import Path                              | Description                                                                 |
-   |:-----------------------------------------|:----------------------------------------------------------------------------|
-   | `github.com/qumo-dev/gomoqt/moqt`        | Main package implementing the core logic for Media over QUIC.               |
-   | `github.com/qumo-dev/gomoqt/msf`         | MOQT Streaming Format — catalogs, catalog deltas, and timeline records.     |
-   | `github.com/qumo-dev/gomoqt/transport`   | Abstraction and interface definitions for the QUIC/WebTransport layer used by `moqt`.<br />Wraps `quic-go/quic-go` and `okdaichi/webtransport-go`, which `moqt` uses by default. |
-
-   **Example of importing the `moqt` package**:
-
-   ```go
-   import (
-       "github.com/qumo-dev/gomoqt/moqt"
-   )
-   ```
-
-</Steps>
+| Import path | What it is |
+| :--- | :--- |
+| `github.com/qumo-dev/gomoqt/moqt` | Media over QUIC: sessions, publishing, subscribing. Start at [MoQ Concepts](/moq/overview/). |
+| `github.com/qumo-dev/gomoqt/msf` | MOQT Streaming Format: catalogs, catalog deltas, and timeline records. |
+| `github.com/qumo-dev/gomoqt/transport` | The connection and stream interfaces and error types `moqt` uses for the QUIC and WebTransport layer, for plugging in another implementation. By default `moqt` runs on `quic-go/quic-go` and `okdaichi/webtransport-go`. |

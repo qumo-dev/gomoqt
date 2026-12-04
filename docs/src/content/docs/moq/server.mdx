@@ -2,13 +2,33 @@
 title: "Server"
 ---
 
-import { TabItem, Tabs } from "@astrojs/starlight/components";
+import Sequence from "../../../components/Sequence.astro";
 
-`moqt.Server` manages server-side operations for the MoQ protocol. It listens for incoming QUIC connections, dispatches them based on ALPN negotiation, and manages their lifecycle.
+`moqt.Server` accepts MoQ sessions over native QUIC and WebTransport on one UDP port, and
+shuts them down. Its fields are listed on
+[pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#Server); this page covers
+what they do.
 
-The server uses ALPN (Application-Layer Protocol Negotiation) to determine the transport:
-- `moq-lite-06` (`moqt.NextProtoMOQ`) — Native QUIC, dispatched to `Server.Handler`
-- `h3` (`moqt.NextProtoH3`) — WebTransport via HTTP/3, dispatched to `Server.WebTransportServer`
+<Sequence
+  caption="A session's life on a server, ending in a graceful shutdown that moves the client to another server."
+  participants={["Client", "Server", "Next server"]}
+  steps={[
+    { from: 0, to: 1, label: "QUIC + TLS, then SETUP" },
+    { from: 1, to: 0, label: "SETUP" },
+    { note: "Handler.ServeMOQ(sess) serves the session" },
+    { note: "Server.Shutdown(ctx)" },
+    { from: 1, to: 0, label: "GOAWAY (NextSessionURI)" },
+    { note: "the client's Dialer calls OnGoaway(uri)" },
+    { from: 0, to: 2, label: "dial uri: QUIC + TLS, SETUP" },
+    { from: 2, to: 0, label: "SETUP" },
+    { from: 0, to: 1, label: "close the old session" },
+    { note: "Shutdown returns once every session has closed" },
+  ]}
+/>
+
+The TLS ALPN token picks the binding of each connection: `moq-lite-06`
+(`moqt.NextProtoMOQ`) is native QUIC, and `h3` (`moqt.NextProtoH3`) is WebTransport over
+HTTP/3. Either way the session ends up at `Server.Handler`.
 
 ## Example
 
@@ -17,135 +37,63 @@ func main() {
     mux := moqt.NewTrackMux(0)
 
     server := moqt.Server{
-        Addr: ":9000",
+        Addr: ":4443",
         TLSConfig: &tls.Config{
-            NextProtos:   []string{moqt.NextProtoH3, moqt.NextProtoMOQ},
             Certificates: []tls.Certificate{loadCert()},
-        },
-        QUICConfig: &quic.Config{
-            Allow0RTT:       true,
-            EnableDatagrams: true,
         },
         TrackMux: mux,
         Handler: moqt.HandleFunc(func(sess *moqt.Session) {
-            slog.Info("Native QUIC session established")
+            slog.Info("session established", "uri", sess.RequestURI())
             <-sess.Context().Done()
         }),
-        // WebTransportServer is omitted: nil selects the default implementation.
-        Logger: slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-            Level: slog.LevelInfo,
-        })),
+        Logger: slog.Default(),
     }
 
-    err := server.ListenAndServe()
-    if err != nil {
-        slog.Error("Failed to start server", "error", err)
+    if err := server.ListenAndServe(); err != nil {
+        slog.Error("server stopped", "error", err)
     }
 }
 ```
 
+A zero `Server` plus `Addr`, `TLSConfig` and `Handler` is enough; set only the fields you
+need.
 
-## Initialize a Server
+## Configuration
 
-There is no dedicated function (such as a constructor) for initializing a server.
-Users define the struct directly and assign values to its fields as needed.
+| Field | What to know |
+| :--- | :--- |
+| `TLSConfig` | Required by `ListenAndServe`. When `NextProtos` is empty, it is set to `h3` and `moq-lite-06`, so both bindings are accepted. |
+| `QUICConfig` | Datagrams, stream reset with partial delivery and stream credit release are turned on whatever it says, since WebTransport needs them. A zero `KeepAlivePeriod` sends no keep-alives; a negative one is refused. |
+| `WebTransportConfig` | Stream and data limits of WebTransport sessions. If nil, the stream limits come from `QUICConfig` or default to 100 each, and the data limit to 10 MB. A non-zero stream limit matters for Safari, which reads a missing one as zero. |
+| `Config` | `SetupTimeout` (default 5 s) bounds the wait for a native QUIC client's SETUP. |
+| `TrackMux` | Serves what clients ask of this server. If nil, `moqt.DefaultMux`. |
+| `Handler` | Serves every session the server accepts: native QUIC, and WebTransport through the default `WebTransportServer`. If nil, native QUIC connections are closed and WebTransport requests get the fallback (400). Set it before the server starts: the default WebTransport path captures it on the first `Serve*` call. |
+| `FetchHandler` | Serves the FETCH requests clients send. If nil, they are rejected. See [Fetch](/moq/fetch/). |
+| `CheckRedirect` | Decides which redirects the server's own subscriptions follow. See [Redirects](/moq/subscribe/#redirects). |
+| `AuthHandler` | Verifies the tokens clients present and makes each session enforce what they grant. If nil, tokens are refused with `NOT_SUPPORTED` and nothing is enforced. See [`AuthHandler`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#AuthHandler). |
+| `WebTransportServer` | If nil, one is built from the Server's own fields (`Config`, `TrackMux`, `Handler`, `FetchHandler`, `AuthHandler`, `CheckRedirect`, `Logger`) and accepts every request path. Set it to configure WebTransport yourself: see [WebTransport handler](#webtransport-handler). |
+| `ListenFunc` | Replaces the QUIC listener. If nil, quic-go's `ListenAddrEarly`. |
+| `ConnContext` | Derives the context of each new connection. It must not return nil. |
+| `NextSessionURI` | Sent in GOAWAY by `Shutdown`, so clients can move to another server. Empty sends no URI. |
+| `Counters` | Per-stage accept counters for diagnosing the accept path. One is allocated if nil. |
+| `Logger` | If nil, nothing is logged. |
 
-```go
-server := moqt.Server{
-    // Set server options here
-}
-```
+By default QUIC runs on [`quic-go`](https://github.com/quic-go/quic-go) and WebTransport on
+[`okdaichi/webtransport-go`](https://github.com/okdaichi/webtransport-go), a fork of
+`quic-go/webtransport-go` with a custom upgrader.
 
-### Configuration
+## Handle sessions
 
-The following table describes the public fields of the `Server` struct:
-
-| Field                  | Type                        | Description                                 |
-|------------------------|-----------------------------|---------------------------------------------|
-| `Addr`                 | `string`                    | Server address and port                     |
-| `TLSConfig`            | [`*tls.Config`](https://pkg.go.dev/crypto/tls#Config) | TLS configuration for secure connections    |
-| `QUICConfig`           | [`*quic.Config`](https://pkg.go.dev/github.com/quic-go/quic-go#Config)              | QUIC protocol configuration                 |
-| `Config`               | [`*moqt.Config`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#Config)                   | MoQ protocol configuration                  |
-| `TrackMux`             | `*moqt.TrackMux`              | Multiplexer for routing announcements and track subscriptions. If nil, a global default mux is used. |
-| `Handler`              | [`moqt.Handler`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#Handler)                 | Handler for accepted native QUIC sessions. If nil, native QUIC connections are not handled. |
-| `FetchHandler`         | [`moqt.FetchHandler`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#FetchHandler)       | Handles incoming FETCH requests on native QUIC sessions. If nil, FETCH requests are rejected. |
-| `WebTransportServer`   | `moqt.WebTransportServer`     | WebTransport server for handling WebTransport sessions. If nil, a default implementation is used. |
-| `ListenFunc`           | `func(addr, tlsConfig, quicConfig) (QUICListener, error)` | Custom QUIC listener function. If nil, the default implementation is used. |
-| `ConnContext`          | `func(ctx context.Context, conn StreamConn) context.Context` | Modifies the context used for a new connection. Optional. |
-| `NextSessionURI`       | `string`                    | The URI sent to clients during `Shutdown`, allowing them to reconnect to a different server. If empty, no redirect URI is provided. |
-| `Counters`             | `*moqt.ServerCounters`      | Optional atomic counters for accepted connections, sessions, streams, and subscribe successes/failures. If nil, no counters are recorded. |
-| `Logger`               | [`*slog.Logger`](https://pkg.go.dev/log/slog#Logger)              | Logger for server events and errors. If nil, logging is disabled. |
-
-<Tabs>
-<TabItem label="Using Default QUIC">
-
-[`quic-go/quic-go`](https://github.com/quic-go/quic-go) is used internally as the default QUIC implementation when relevant fields which is set for customization are not set or `nil`.
-
-[`quic-go/quic-go`](https://github.com/quic-go/quic-go)
-
-</TabItem>
-<TabItem label="Using Custom QUIC">
-
-To use a custom QUIC implementation, you need to provide your own `ListenFunc`. When `Server.ListenFunc` is set, it is used to listen for incoming QUIC connections instead of the default implementation.
-
-```go title="gomoqt/moqt/server.go"
-type Server struct {
-    // ...
-    ListenFunc func(addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (QUICListener, error)
-    // ...
-}
-```
-</TabItem>
-
-</Tabs>
-
-<Tabs>
-<TabItem label="Using Default WebTransport">
-
-[`okdaichi/webtransport-go`](https://github.com/okdaichi/webtransport-go) — a fork of `quic-go/webtransport-go` carrying a custom upgrader — is used internally as the default WebTransport implementation when `WebTransportServer` is nil.
-
-[`okdaichi/webtransport-go`](https://github.com/okdaichi/webtransport-go)
-
-</TabItem>
-<TabItem label="Using Custom WebTransport">
-
-To use a custom WebTransport implementation, provide your own implementation of the `WebTransportServer` interface:
-
-```go title="gomoqt/moqt/server.go"
-type WebTransportServer interface {
-    ServeQUICConn(conn StreamConn) error
-    Close() error
-}
-```
-</TabItem>
-
-</Tabs>
-
-## Handle Sessions
-
-### ALPN-Based Dispatch
-
-`ServeQUICConn` detects the negotiated ALPN protocol and dispatches the connection accordingly:
-
-```go
-// Native QUIC (moq-lite-06) → Server.Handler.ServeMOQ(sess)
-// HTTP/3 (h3)               → Server.WebTransportServer.ServeQUICConn(conn)
-```
-
-### Native QUIC Handler
-
-For native QUIC connections (ALPN `moq-lite-06`), the `Handler` field receives a `*moqt.Session` directly:
-
-```go
-type Handler interface {
-    ServeMOQ(sess *Session)
-}
-```
+`Handler` receives each session as a `*moqt.Session`, whatever the binding. The session lasts
+until the handler returns or the connection ends, so a handler that serves through the
+`TrackMux` waits on the session's context. Use
+[`Session.RequestURI`](/moq/session/#request-uri) to tell endpoints apart:
 
 ```go
 server := moqt.Server{
     Handler: moqt.HandleFunc(func(sess *moqt.Session) {
-        slog.Info("Session established",
+        slog.Info("session established",
+            "uri", sess.RequestURI(),
             "remote", sess.RemoteAddr(),
             "version", sess.ConnectionState().Version,
         )
@@ -155,47 +103,54 @@ server := moqt.Server{
 }
 ```
 
-### WebTransport Handler
+### WebTransport handler
 
-For WebTransport connections, use `moqt.WebTransportHandler` to handle HTTP upgrade and session setup:
+To configure WebTransport yourself, such as which origins may connect, build a
+`moqt.WebTransportHandler` and wire it in with `moqt.NewWebTransportServer`:
 
 ```go
 wtHandler := &moqt.WebTransportHandler{
     TrackMux: mux,
     Handler: moqt.HandleFunc(func(sess *moqt.Session) {
-        slog.Info("WebTransport session established")
         <-sess.Context().Done()
     }),
     CheckOrigin: func(r *http.Request) bool {
-        return r.Header.Get("Origin") == "https://trusted.example.com"
+        return r.Header.Get("Origin") == "https://app.example.com"
     },
-    FetchHandler: moqt.FetchHandlerFunc(func(w *moqt.GroupWriter, r *moqt.FetchRequest) {
-        // Handle fetch requests
-    }),
-    Logger: logger,
 }
 
-http.Handle("/moq", wtHandler)
+server := moqt.Server{
+    Addr:               ":4443",
+    TLSConfig:          tlsConfig,
+    Handler:            nativeHandler, // native QUIC sessions only, now
+    WebTransportServer: moqt.NewWebTransportServer(wtHandler),
+}
 ```
 
-`WebTransportHandler` implements `http.Handler` and can be used with any HTTP server. It upgrades the HTTP/3 connection to WebTransport, creates a session, and invokes the configured `Handler`.
+`WebTransportHandler` is an `http.Handler`, but it upgrades only on an HTTP/3 server with
+WebTransport, which `NewWebTransportServer` provides; a plain `net/http` server cannot serve
+it. Once you set `WebTransportServer`, the Server's `Handler`, `FetchHandler` and other
+session fields no longer reach WebTransport sessions: set them on the handler. To serve
+several paths differently, pass an `http.ServeMux` of handlers to `NewWebTransportServer`.
+`NewWebTransportServerWithConfig` takes a `WebTransportConfig` as well.
 
-| Field                  | Type                        | Description                                 |
-|------------------------|-----------------------------|---------------------------------------------|
-| `Config`               | [`*moqt.Config`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#Config) | MoQ protocol configuration                  |
-| `TrackMux`             | `*moqt.TrackMux`            | Multiplexer for routing announcements and track subscriptions. |
-| `CheckOrigin`          | `func(r *http.Request) bool` | Validates the origin of an incoming upgrade request. If nil, the upgrader's default policy applies. |
-| `ApplicationProtocols` | `[]string`                  | ALPN tokens accepted for WebTransport upgrades. If empty, `moqt.NextProtoMOQ` is used. |
-| `ReorderingTimeout`    | `time.Duration`             | Maximum wait for out-of-order packets on WebTransport streams. Zero means the transport default. |
-| `Handler`              | [`moqt.Handler`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#Handler) | Handles the accepted session after a successful handshake. |
-| `FetchHandler`         | [`moqt.FetchHandler`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#FetchHandler) | Handles incoming FETCH requests. If nil, fetch requests are not handled. |
-| `UpgradeFunc`          | `func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error)` | Custom HTTP-to-WebTransport upgrade. If nil, the default upgrader is used. |
-| `FallbackHandler`      | `http.Handler`              | Handles non-WebTransport requests on the same endpoint. Optional. |
-| `Logger`               | [`*slog.Logger`](https://pkg.go.dev/log/slog#Logger) | Logger for WebTransport events and errors. If nil, logging is disabled. |
+| Field | What to know |
+| :--- | :--- |
+| `CheckOrigin` | Browsers apply no CORS to WebTransport, so this decides which pages may open sessions. If nil, a request without an Origin is accepted, and one with an Origin only when its host and port equal the request's Host. A page served from another origin than the server therefore needs it. Not called when `UpgradeFunc` is set. |
+| `ApplicationProtocols` | ALPN tokens accepted in the upgrade. If empty, `moq-lite-06`. |
+| `Handler` | If nil, no request is upgraded: every request gets the fallback. |
+| `UpgradeFunc` | Replaces the default upgrader. |
+| `FallbackHandler` | Answers requests that do not upgrade. If nil, they get 400. |
 
-### WebSocket Handler
+### WebSocket handler
 
-WebTransport does not work in every browser: on WebKit, which is every browser on iOS, a session stalls after about 7,600 streams or 16 MB ([WebKit bug 319818](https://bugs.webkit.org/show_bug.cgi?id=319818)). `moqt.WebSocketHandler` serves such clients over [QMux](https://www.ietf.org/archive/id/draft-ietf-quic-qmux-02.html) on WebSocket. It is an `http.Handler` for an HTTP/1.1 server with TLS:
+WebTransport does not work in every browser: on WebKit, which is every browser on iOS, a
+session stalls after about 7,600 streams or 16 MB
+([WebKit bug 319818](https://bugs.webkit.org/show_bug.cgi?id=319818)).
+`moqt.WebSocketHandler` serves such clients over
+[QMux](https://www.ietf.org/archive/id/draft-ietf-quic-qmux-02.html) on WebSocket, with the
+trade-offs listed under [WebSocket](/moq/dialer/#websocket). It is an `http.Handler` for an
+HTTP/1.1 server with TLS:
 
 ```go
 wsHandler := &moqt.WebSocketHandler{
@@ -207,44 +162,40 @@ wsHandler := &moqt.WebSocketHandler{
     }),
 }
 
-httpServer := &http.Server{Addr: ":4433", Handler: wsHandler, TLSConfig: tlsConfig}
+httpServer := &http.Server{Addr: ":4443", Handler: wsHandler, TLSConfig: tlsConfig}
 go httpServer.ListenAndServeTLS("", "")
 ```
 
-- **Set `CheckOrigin`.** Browsers do not apply CORS to WebSocket, so this is the only origin check. Without it only same-origin requests are accepted.
-- **`Server` ties the sessions to a `moqt.Server`:** its `Shutdown` (GOAWAY) and `Close` reach them, its `ConnContext` derives their context from the upgrade request's, and its `QUICConfig` configures them: stream limits, receive windows, keep-alive, and idle and handshake timeouts are set once for every transport.
-- **The subprotocol is the version negotiation.** A client offers `moqt.NextProtoQMux` (`qmux-02.moq-lite-06`); a request that does not is refused with 400.
-- **Serve it on the TCP port of the same number as the QUIC listener.** `@qumo/moq` dials `wss:` at the host and port of the `https:` URL it was given, so one URL then reaches the server over either transport.
-- A session behaves as a WebTransport one: the request URI is its path. Everything shares one TCP connection, so a lost segment delays every stream, and there are no unreliable datagrams.
+- **Set `CheckOrigin`.** Browsers do not apply CORS to WebSocket, so this is the only origin
+  check. Without it only same-origin requests are accepted.
+- **`Server` ties the sessions to a `moqt.Server`:** its `Shutdown` (GOAWAY) and `Close`
+  reach them, its `ConnContext` derives their context from the upgrade request's, and its
+  `QUICConfig` configures them unless the handler's own `QUICConfig` is set.
+- **The subprotocol is the version negotiation.** A client offers `moqt.NextProtoQMux`
+  (`qmux-02.moq-lite-06`); a request that does not is refused with 400.
+- **Serve it on the TCP port of the same number as the QUIC listener.** `@qumo/moq` dials
+  `wss:` at the host and port of the `https:` URL it was given, so one URL then reaches the
+  server over either transport.
 
-## Run the Server
+## Run the server
 
-`Server.ListenAndServe` starts the server listening for incoming connections.
+`ListenAndServe` listens on `Addr` and serves until the server is closed. The alternatives:
 
-```go
-server.ListenAndServe()
-```
+- `ListenAndServeTLS(certFile, keyFile)` loads the certificate from files.
+- `ServeQUICListener(ln)` serves an existing QUIC listener.
+- `ServeQUICConn(conn)` serves a single QUIC connection.
 
-For more advanced use cases:
-- `ListenAndServeTLS(certFile, keyFile string)`: Starts the server with TLS certificates loaded from files.
-- `ServeQUICListener(ln QUICListener)`: Serves on an existing QUIC listener.
-- `ServeQUICConn(conn StreamConn)`: Handles a single QUIC connection directly.
+## Shut down
 
-## Shutting Down a Server
+### Immediate shutdown
 
-Servers also support immediate and graceful shutdowns.
+`Close` closes the listeners and every connection at once.
 
-### Immediate Shutdown
+### Graceful shutdown
 
-`Server.Close` method terminates all sessions and closes listeners forcefully.
-
-```go
-server.Close() // Immediate shutdown
-```
-
-### Graceful Shutdown
-
-`Server.Shutdown` method notifies all active sessions with `NextSessionURI` as the redirect and waits for them to close gracefully before forcing termination.
+`Shutdown` stops accepting connections, sends every session GOAWAY with `NextSessionURI`,
+and waits for the sessions to close. Clients learn of it through
+[`Dialer.OnGoaway`](/moq/dialer/#handle-goaway).
 
 ```go
 server := moqt.Server{
@@ -254,10 +205,11 @@ server := moqt.Server{
 
 ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 defer cancel()
-err := server.Shutdown(ctx)
-if err != nil {
-    // Handle forced termination
+if err := server.Shutdown(ctx); err != nil {
+    // ctx ended first: the remaining sessions were closed with GoAwayTimeoutErrorCode.
 }
 ```
 
-If the context expires before all sessions close, remaining connections are closed with a `GoAwayTimeoutErrorCode`.
+If `ctx` ends first, the connections still open are closed with `GoAwayTimeoutErrorCode` and
+`Shutdown` returns `ctx`'s error, as `http.Server.Shutdown` does. A relay doing this hands its
+own clients a new destination; see [Relay](/moq/relay/#upstream-goaway) for its upstream side.

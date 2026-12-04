@@ -2,155 +2,106 @@
 title: "Client"
 ---
 
-import { TabItem, Tabs } from "@astrojs/starlight/components";
+import Sequence from "../../../components/Sequence.astro";
 
-`moqt.Dialer` manages client-side operations for the MoQ protocol. It establishes sessions with MoQ servers over WebTransport, native QUIC, and QMux over WebSocket.
+`moqt.Dialer` opens client sessions to a MoQ server over WebTransport, native QUIC, or
+QMux over WebSocket. Its fields are listed on
+[pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#Dialer); this page covers
+what they do.
+
+<Sequence
+  caption="Connecting. Each side sends SETUP on a unidirectional stream of its own; on native QUIC the client's SETUP carries the request path."
+  participants={["Client (Dialer)", "Server"]}
+  steps={[
+    { from: 0, to: 1, label: "QUIC + TLS (ALPN h3 or moq-lite-06)" },
+    { note: "https:// only: an HTTP/3 request upgrades to WebTransport" },
+    { from: 0, to: 1, label: "CONNECT /live" },
+    { from: 1, to: 0, label: "200" },
+    { from: 0, to: 1, label: "SETUP (+ Path on moqt://)" },
+    { from: 1, to: 0, label: "SETUP" },
+    { note: "Dial returns the Session; the server calls Handler.ServeMOQ" },
+  ]}
+/>
 
 ## Example
 
 ```go
-func main() {
-    // Create a new dialer
-    dialer := moqt.Dialer{
-        TLSConfig: &tls.Config{
-            InsecureSkipVerify: true,
-        },
-    }
+var dialer moqt.Dialer // the zero Dialer works; set only the fields you need
 
-    // Dial and establish a session with the server
-    sess, err := dialer.Dial(context.Background(), "https://[addr]:[port]/[path]", nil)
-    if err != nil {
-        log.Fatalf("Failed to dial: %v", err)
-    }
-    defer sess.CloseWithError(moqt.NoError, "done")
-
-    // Use the session (e.g., subscribe to tracks, receive announcements)
+sess, err := dialer.Dial(context.Background(), "https://localhost:4443/live", nil)
+if err != nil {
+    log.Fatalf("dial: %v", err)
 }
+defer sess.CloseWithError(moqt.NoError, "done")
+
+// Subscribe to tracks, receive announcements, ...
 ```
 
-## Initialize a Dialer
+For a local server with a self-signed certificate, trust it (for example with
+[mkcert](https://github.com/FiloSottile/mkcert)) rather than turning verification off.
 
-There is no dedicated function (such as a constructor) for initializing a dialer.
-Users define the struct directly and assign values to its fields as needed.
+## Configuration
+
+| Field | What to know |
+| :--- | :--- |
+| `TLSConfig` | On native QUIC, the ALPN token is set to `moq-lite-06` (`moqt.NextProtoMOQ`) when `NextProtos` is empty. |
+| `QUICConfig` | Applies to native QUIC and to the connection under WebTransport, where datagrams and stream reset with partial delivery are turned on whatever it says. A WebSocket session takes the settings QMux shares with QUIC: stream limits, receive windows, keep-alive, idle and handshake timeouts, datagrams. A zero `KeepAlivePeriod` sends no keep-alives on any transport and a negative one is refused; a `wss://` session usually sets one, since without it there is no RTT and a proxy may close it while idle. |
+| `Config` | `SetupTimeout` (default 5 s) bounds the dial. The probe settings are on [Probe](/moq/probe/#configuring-probe-behaviour). |
+| `Transport` | A `quic.Transport` the default dials use, owned by you. Set it to move the session back onto this socket later with `Session.AddPath`. If nil, each dial gets its own. |
+| `DialQUICFunc`, `DialWebTransportFunc`, `DialWebSocketFunc` | Replace the handshake of one binding. `Dial` still parses the URL and picks the binding from it. Each receives `QUICConfig` as it is: turning on what WebTransport needs and refusing a negative keep-alive is left to the function. |
+| `FetchHandler` | Serves the FETCH requests the server sends on sessions this Dialer opens. If nil, they are not handled. See [Fetch](/moq/fetch/). |
+| `OnGoaway` | Called when the server sends GOAWAY. See [Handle GOAWAY](#handle-goaway). |
+| `CheckRedirect` | Decides which subscription redirects are followed. See [Redirects](/moq/subscribe/#redirects). |
+| `Logger` | If nil, nothing is logged. |
+
+By default native QUIC runs on [`quic-go`](https://github.com/quic-go/quic-go) and
+WebTransport on [`okdaichi/webtransport-go`](https://github.com/okdaichi/webtransport-go), a
+fork of `quic-go/webtransport-go` with a custom upgrader.
+
+## Dial
+
+`Dial` is the only way to open a session. The URL's scheme selects the binding:
+
+- `https://`: WebTransport over HTTP/3
+- `moqt://`: native QUIC
+- `wss://`: QMux over WebSocket, for clients that cannot use WebTransport (`ws://` without TLS)
+
+Any other scheme returns `moqt.ErrInvalidScheme`. When `mux` is nil, `moqt.DefaultMux`
+serves what the server asks of this client (subscriptions, announcements).
+
+### WebSocket
+
+Over WebSocket every stream shares one TCP connection: a lost segment delays every stream,
+and there are no unreliable datagrams. Prefer WebTransport or native QUIC where they work.
+
+### Request path and query
+
+The URL's path selects the server-side endpoint and is reported by
+[`Session.RequestURI`](/moq/session/#request-uri). A URL with no path is dialed as `/`.
+
+A query reaches the server on all three bindings, and `Session.RequestURI` carries it after
+`?` on both sides. On `https://` and `wss://` the path and query are the HTTP request URI; on
+`moqt://`, which has no request URI, they travel in the SETUP Path parameter, as
+draft-ietf-moq-transport and the moq-lite reference implementation do. That is how a
+credential such as `?jwt=` reaches a server over native QUIC. Userinfo and a fragment are
+client-side only and are never sent.
+
+## Handle GOAWAY
+
+A server that shuts down gracefully sends GOAWAY, optionally with the URI of another server
+(see [Graceful shutdown](/moq/server/#graceful-shutdown)). `OnGoaway` receives that URI,
+which may be empty. The session is not closed for you: dial the new URI, move your
+subscriptions there, then close the old session.
 
 ```go
 dialer := moqt.Dialer{
-    // Set dialer options here
+    OnGoaway: func(newSessionURI string) {
+        if newSessionURI == "" {
+            slog.Info("server is shutting down")
+            return
+        }
+        slog.Info("server asked us to move", "uri", newSessionURI)
+        // Dial newSessionURI and re-subscribe there.
+    },
 }
 ```
-
-### Configuration
-
-The following table describes the public fields of the `moqt.Dialer` struct:
-
-| Field                  | Type                        | Description                                 |
-|------------------------|-----------------------------|---------------------------------------------|
-| `TLSConfig`            | [`*tls.Config`](https://pkg.go.dev/crypto/tls#Config) | TLS configuration for secure connections    |
-| `QUICConfig`           | [`*quic.Config`](https://pkg.go.dev/github.com/quic-go/quic-go#Config)              | QUIC configuration for raw QUIC connections and for the connection under a WebTransport session (datagrams and stream reset with partial delivery are turned on there). A WebSocket session takes the settings QMux shares with QUIC. A zero `KeepAlivePeriod` sends no keep-alives on any transport; a negative one is refused. |
-| `Config`               | [`*moqt.Config`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#Config)                   | MoQ protocol configuration                  |
-| `DialQUICFunc`         | `func(ctx, addr, tlsConfig, quicConfig) (StreamConn, error)` | Custom QUIC dial function. If nil, the default dialer is used. |
-| `DialWebTransportFunc` | `func(ctx, addr, header, tlsConfig, quicConfig) (*http.Response, WebTransportSession, error)` | Custom WebTransport dial function. If nil, the default dialer is used. `quicConfig` is `QUICConfig` as it is. |
-| `FetchHandler`         | [`moqt.FetchHandler`](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#FetchHandler) | Handles incoming fetch requests on WebTransport sessions. If nil, fetch requests are not handled. |
-| `OnGoaway`             | `func(newSessionURI string)` | Called when the server requests session migration. The `newSessionURI` parameter contains the redirect URI, which may be empty. |
-| `Logger`               | [`*slog.Logger`](https://pkg.go.dev/log/slog#Logger)              | Logger for connection and session events. If nil, logging is disabled.         |
-
-<Tabs>
-<TabItem label="Using Default QUIC">
-
-[`quic-go/quic-go`](https://github.com/quic-go/quic-go) is used internally as the default QUIC implementation when relevant fields which is set for customization are not set or `nil`.
-
-[`quic-go/quic-go`](https://github.com/quic-go/quic-go)
-
-</TabItem>
-<TabItem label="Using Custom QUIC">
-
-To use a custom QUIC implementation, you need to provide your own dial function. When `Dialer.DialQUICFunc` is set, it is used to dial QUIC connections instead of the default implementation.
-
-```go title="gomoqt/moqt/dialer.go"
-type Dialer struct {
-    // ...
-    DialQUICFunc func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error)
-    // ...
-}
-```
-</TabItem>
-
-</Tabs>
-
-<Tabs>
-<TabItem label="Using Default WebTransport">
-
-[`okdaichi/webtransport-go`](https://github.com/okdaichi/webtransport-go) — a fork of `quic-go/webtransport-go` carrying a custom upgrader — is used internally as the default WebTransport implementation when the relevant customization fields are not set or are `nil`.
-
-[`okdaichi/webtransport-go`](https://github.com/okdaichi/webtransport-go)
-
-</TabItem>
-<TabItem label="Using Custom WebTransport">
-
-To use a custom WebTransport implementation, you need to provide your own dial function. When `Dialer.DialWebTransportFunc` is set, it is used to dial WebTransport connections instead of the default implementation.
-
-```go title="gomoqt/moqt/dialer.go"
-type Dialer struct {
-    // ...
-    DialWebTransportFunc func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error)
-    // ...
-}
-```
-</TabItem>
-
-</Tabs>
-
-## Dial and Establish Session
-
-`Dial` is the only way to establish a session. It selects the transport from the URL scheme:
-- `https://` — WebTransport (HTTP/3)
-- `moqt://` — Native QUIC
-- `wss://` — QMux over WebSocket, the binding for clients that cannot use WebTransport (`ws://` does without TLS)
-
-Over WebSocket everything shares one TCP connection: a lost segment delays every stream, and there are no unreliable datagrams. Prefer the other two where they work. `Dialer.QUICConfig` configures a WebSocket session too, with the settings QMux shares with QUIC (stream limits, receive windows, keep-alive, idle and handshake timeouts, datagrams), and `Dialer.DialWebSocketFunc` replaces the dial. Like the other two dial functions it receives `QUICConfig` as it is: what the default dials do with it (turning on what WebTransport needs, and refusing a negative keep-alive) is left to the function.
-
-```go
-var mux *moqt.TrackMux
-sess, err := dialer.Dial(ctx, "https://[addr]:[port]/[path]", mux)
-if err != nil {
-    // Handle error
-    return
-}
-
-// Handle session
-```
-
-The URL's path selects the server-side endpoint and is reported by
-[`Session.RequestURI`](/moq/session#request-uri). A URL with no path is dialed as `/`.
-On native QUIC the path travels as the SETUP Path parameter, since that binding
-has no request URI of its own.
-
-:::note
-**Note: Queries**
-
-A query reaches the server on both bindings, and
-[`Session.RequestURI`](/moq/session#request-uri) carries it after `?` on both
-sides. On `https://` it is part of the HTTP request URI; on `moqt://` it is
-appended to the SETUP Path parameter after `?`, as draft-ietf-moq-transport and
-the moq-lite reference implementation do. That is how a credential such as `?jwt=` reaches a server over native QUIC.
-A fragment is client-side only and is never sent on either binding.
-:::
-
-To supply your own connection or handshake, set `DialQUICFunc` or
-`DialWebTransportFunc` on the `Dialer` — see the **Using Custom QUIC** tab under
-[Initialize a Dialer](#initialize-a-dialer). These replace the handshake `Dial`
-performs; `Dial` still parses the URL and selects the transport from it, so they
-are not a way to bypass URL handling.
-
-:::note
-**Note: Nil TrackMux**
-
-When `mux` is set to `nil`, the `moqt.DefaultMux` will be used by default.
-Ensure that the `mux` is properly configured for your use case to avoid unexpected behavior.
-:::
-
-:::note
-**Note: ALPN Negotiation**
-
-For native QUIC connections, the dialer automatically sets the ALPN token to `moq-lite-06` (`moqt.NextProtoMOQ`) if `TLSConfig.NextProtos` is not configured.
-:::

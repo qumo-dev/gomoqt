@@ -2,40 +2,22 @@
 title: "Session"
 ---
 
-import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+A `moqt.Session` exists once a client dials a server with a [`Dialer`](/moq/dialer/) or a
+[`Server`](/moq/server/) accepts a connection and hands it to its `Handler`. Both sides hold
+the same type. Its methods are listed on
+[pkg.go.dev](https://pkg.go.dev/github.com/qumo-dev/gomoqt/moqt#Session).
 
-A MOQ Session is established when a client dials a server (via `moqt.Dialer`) or a server accepts a connection (via `moqt.Handler`). The session manages subscriptions, announcements, fetches, and probes over the underlying QUIC connection.
-
-## Implementation
-
-### `moqt.Session`
-
-```go
-type Session struct {
-    // contains filtered or unexported fields
-}
-
-func (s *Session) Subscribe(ctx context.Context, path BroadcastPath, name TrackName, config *SubscribeConfig) (*TrackReader, error)
-func (s *Session) AcceptAnnounce(prefix string) (*AnnouncementReader, error)
-func (s *Session) Fetch(req *FetchRequest) (*GroupReader, error)
-func (s *Session) TrackInfo(ctx context.Context, path BroadcastPath, name TrackName) (*PublishInfo, error)
-func (s *Session) Probe(targetBitrate uint64) (<-chan ProbeResult, error)
-func (s *Session) ProbeTargets() <-chan ProbeResult
-func (s *Session) Stats() SessionStats
-func (s *Session) CloseWithError(code SessionErrorCode, msg string) error
-func (s *Session) Context() context.Context
-func (s *Session) ConnectionState() ConnectionState
-func (s *Session) LocalAddr() net.Addr
-func (s *Session) RemoteAddr() net.Addr
-```
-
-Outgoing requests such as subscribing to tracks, fetching specific groups, probing bitrate, or discovering available tracks are handled by the session.
+What you ask of the peer goes through the session:
+[`Subscribe`](/moq/subscribe/), [`AcceptAnnounce`](/moq/subscribe/#discover-broadcasts),
+[`Fetch`](/moq/fetch/), [`Probe`](/moq/probe/) and [`TrackInfo`](#track-info). What the peer
+asks of you (subscriptions, announcement requests) is answered by the session's
+`TrackMux`, not by methods on `Session`: see [Publish](/moq/publish/).
 
 ## Request URI
 
 `Session.RequestURI` returns the session's request URI as received, like Go's
 `http.Request.RequestURI` — the path, plus `?` and the query when there is one, with
-no scheme or host — on either transport binding and on either side of the session:
+no scheme or host — on every transport binding and on either side of the session:
 
 ```go
 func (h *HandlerImpl) ServeMOQ(sess *moqt.Session) {
@@ -61,14 +43,13 @@ A query commonly carries a credential, so avoid logging the whole value.
 The path is resolved by the binding before the session is constructed, so it is
 available immediately — you never wait on the peer's SETUP to read it:
 
-- **WebTransport:** the path is the HTTP request's path and query as received
-  (`r.URL.RequestURI()`), resolved by the HTTP handshake. It is also still available directly on the `*http.Request` in
-  your `http.Handler`, which is where you route with `http.ServeMux`.
+- **WebTransport and WebSocket:** the path is the HTTP request's path and query as received
+  (`r.URL.RequestURI()`), resolved by the HTTP handshake. It is also still available on the
+  `*http.Request` in your `http.Handler`, which is where you route with `http.ServeMux`.
 - **Native QUIC:** native QUIC has no handshake-time request URI, so the client
   conveys the path in its SETUP message, as the mandatory Path parameter, with `?`
-  and the query appended when there is one. A
-  server-side router reads it before constructing the session; a SETUP that omits
-  it, or whose path is not rooted at `/`, is rejected.
+  and the query appended when there is one. The server reads it before constructing the
+  session; a SETUP that omits it, or whose path is not rooted at `/`, is rejected.
 
 A path is always rooted at `/` — dialing `moqt://host` or `https://host` with no
 path yields `"/"`. `RequestURI` returns `""` only for a session constructed without a
@@ -81,26 +62,20 @@ endpoint. It is unrelated to `BroadcastPath`, which identifies a broadcast
 request URI and not `Path`: in this package "path" already means `BroadcastPath`.
 :::
 
-## Connection State
+## Connection state
 
-After a session is established, you can retrieve connection metadata via `ConnectionState()`:
+`ConnectionState` returns the negotiated protocol version (such as `"moq-lite-06"`) and the
+TLS state, when the transport exposes it:
 
 ```go
 state := sess.ConnectionState()
-fmt.Println("Protocol version:", state.Version) // e.g., "moq-lite-06"
+fmt.Println("Protocol version:", state.Version)
 fmt.Println("TLS state:", state.TLS)
 ```
 
-The `ConnectionState` struct contains:
+## Connection statistics
 
-| Field     | Type                      | Description                                 |
-|-----------|---------------------------|---------------------------------------------|
-| `Version` | `string`                  | The negotiated MOQ protocol version (e.g., `"moq-lite-06"`) |
-| `TLS`     | `*tls.ConnectionState`     | TLS connection state when available          |
-
-## Connection Statistics
-
-Use `Session.Stats()` to fetch a point-in-time snapshot of the session's observable metrics.
+`Session.Stats` returns a point-in-time snapshot of the session's metrics:
 
 ```go
 stats := sess.Stats()
@@ -110,22 +85,16 @@ fmt.Printf("bytes sent=%d\n", stats.BytesSent)
 fmt.Printf("bytes received=%d\n", stats.BytesReceived)
 ```
 
-`SessionStats` includes:
+`EstimatedBitrate` is the latest outbound bitrate measured by the [probe](/moq/probe/)
+mechanism, zero until there is a measurement. `RTT` is the transport's smoothed round-trip
+time, and `BytesSent` and `BytesReceived` count the whole connection. The values are zero
+when the transport does not expose the metric, as on some WebTransport browser sessions.
 
-| Field             | Type           | Description |
-|------------------|----------------|-------------|
-| `EstimatedBitrate` | `uint64`       | Latest measured outbound bitrate from the probe mechanism. Zero until a measurement is available. |
-| `RTT`            | `time.Duration`| Smoothed round-trip time from the underlying transport. Zero when unavailable. |
-| `BytesSent`      | `uint64`       | Total bytes sent on the underlying connection. Zero when unavailable. |
-| `BytesReceived`  | `uint64`       | Total bytes received on the underlying connection. Zero when unavailable. |
+## Track info
 
-## Track Info
-
-`Session.TrackInfo` opens a Track Stream and requests a track's immutable
-publisher properties (TRACK_INFO) — priority, ordering preference, max
-latency, and the `Timescale` needed to interpret frame timestamps — without
-subscribing to it. The returned properties are fixed for the lifetime of the
-track and should be cached by the caller.
+`Session.TrackInfo` asks the publisher for a track's fixed properties (TRACK_INFO) without
+subscribing to it: its priority, its max age, and the `Timescale` that frame timestamps are
+counted in. They do not change for the life of the track, so cache them.
 
 ```go
 info, err := sess.TrackInfo(ctx, "/live/alice", "video")
@@ -135,61 +104,11 @@ if err != nil {
 fmt.Println("Timescale:", info.Timescale)
 ```
 
-A publisher can customize the properties a subscriber sees in TRACK_INFO by
-implementing `TrackInfoProvider` on its `TrackHandler`; see
-[Producing a Track](/moq/produce_track#track-info).
+A publisher sets what it reports by implementing `TrackInfoProvider`; see
+[Publish](/moq/publish/#track-info).
 
-The values are zero when the current transport does not expose the corresponding metrics, such as some WebTransport browser sessions.
+## Close a session
 
-## Subscribe to a Track
-
-<CardGrid>
-    <LinkCard title="Subscribe to a Track" href="/moq/subscribe#subscribe-to-a-track" />
-</CardGrid>
-
-## Discover Available Broadcasts
-
-<CardGrid>
-    <LinkCard title="Discover Broadcasts" href="/moq/announce_discover#discover-broadcasts" />
-</CardGrid>
-
-## Fetch a Group
-
-<CardGrid>
-    <LinkCard title="Fetch" href="/moq/fetch" />
-</CardGrid>
-
-## Probe Bitrate
-
-<CardGrid>
-    <LinkCard title="Probe" href="/moq/probe" />
-</CardGrid>
-
-## Incoming Requests
-
-Incoming requests, such as track subscriptions and discovery broadcasts, are handled internally by the session's `moqt.TrackMux`, not directly by the `moqt.Session` struct. Therefore, there are no dedicated methods for these requests on `moqt.Session`.
-
-### Handle Track Subscriptions
-
-<CardGrid>
-    <LinkCard title="Handle Track Subscriptions" href="/moq/publish#handle-track-subscriptions" />
-</CardGrid>
-
-### Announce Broadcasts
-
-<CardGrid>
-    <LinkCard title="Announce Broadcasts" href="/moq/announce_discover#announce-broadcasts" />
-</CardGrid>
-
-## Terminating a Session
-
-To explicitly close a session due to protocol violations, errors, or other reasons, use the `Session.CloseWithError` method. This closes all associated streams.
-
-```go
-func (s *Session) CloseWithError(code SessionErrorCode, msg string) error
-```
-
-- `code`: Error code (e.g., from built-in codes)
-- `msg`: Descriptive message
-
-Prefer reserved error codes for standard reasons. See [Built-in Error Codes](/moq/errors#built-in-error-codes) for details.
+`Session.CloseWithError(code, msg)` closes the session and every stream on it. Use
+`moqt.NoError` for a normal close, and a reserved code for a standard reason: see
+[Built-in Error Codes](/moq/errors/#built-in-error-codes).

@@ -3,6 +3,8 @@ title: "MoQ"
 description: "What Media over QUIC is, its data model, and how a gomoqt session goes from connecting to relaying."
 ---
 
+import Sequence from "../../../components/Sequence.astro";
+
 MoQ (Media over QUIC) delivers live media over QUIC and WebTransport. Publishers send
 tracks, subscribers pick the ones they want, and relays fan them out. Each group of
 frames travels on its own stream, so a late or lost group never holds up the newest one.
@@ -25,21 +27,45 @@ moqt.PublishFunc(ctx, "/live/room-1", func(tw *moqt.TrackWriter) {
 | Group | A run of frames that decode on their own (a GOP, say), sent on one QUIC stream | `GroupWriter`, `GroupReader` |
 | Frame | One payload, with its timestamp | `Frame` |
 
-[Track/Group/Frame](/moq/track_group_frame/) covers each in detail.
+A **track** is named within its broadcast, often after a media layer: `video`, `audio`, or one
+layer of a scalable encoding. A publisher writes it through a `TrackWriter`, opening and
+closing groups; a subscriber reads it through a `TrackReader`, accepting groups as they arrive.
+
+A **group** is processed and sent on its own, so its frames may depend on one another (the
+I, P and B frames of a GOP) but not on another group. Each group has a sequence number, and
+because each one is a separate stream, a subscriber that falls behind can skip to the newest
+group instead of waiting for an old one. `GroupWriter` writes frames to one group and
+`GroupReader` reads them back in order.
+
+A **frame** is the smallest unit: one video picture or a run of audio samples, as a payload
+plus a timestamp in the track's timescale. Frames may stand alone, as a keyframe does, or
+depend on earlier ones in the group. A `Frame` is a reusable buffer: `Write` appends to its
+payload and `Reset` empties it for the next one.
+
+[Publish](/moq/publish/) and [Subscribe](/moq/subscribe/) show how each is written and read.
 
 ## How a session goes
 
+<Sequence
+  caption="The four stages at a glance. Each client sets up its own session with the server, which forwards announcements, subscriptions and groups between them. Each stage's page shows its full exchange."
+  participants={["Publisher", "Server / relay", "Subscriber"]}
+  steps={[
+    { from: 2, to: 1, label: "1. Connect: SETUP" },
+    { from: 0, to: 2, label: "2. Announce: ANNOUNCE_START /live/room-1" },
+    { from: 2, to: 0, label: "3. Subscribe: SUBSCRIBE video" },
+    { from: 0, to: 2, label: "4. Media: GROUP 41, 42, …", stream: true },
+  ]}
+/>
+
 1. **Connect.** A client dials with a [`Dialer`](/moq/dialer/); a [`Server`](/moq/server/)
    accepts. Both sides then hold a [`Session`](/moq/session/).
-2. **Publish.** Register track handlers on a `TrackMux` and announce broadcasts:
-   [Publish](/moq/publish/), [Produce a Track](/moq/produce_track/),
-   [Announce & Discover](/moq/announce_discover/).
+2. **Publish.** Register track handlers on a `TrackMux`, which announces their broadcasts and
+   serves subscriptions to them: [Publish](/moq/publish/).
 3. **Subscribe.** Discover announcements, subscribe to tracks and read them:
-   [Subscribe](/moq/subscribe/), [Consume a Track](/moq/consume_track/), or
-   [Fetch](/moq/fetch/) a past group.
+   [Subscribe](/moq/subscribe/), or [Fetch](/moq/fetch/) a past group.
 4. **Operate.** Forward tracks between sessions with a [Relay](/moq/relay/), move clients
-   to another server with [Migrate](/moq/migrate/), measure bandwidth with
-   [Probe](/moq/probe/), and handle [Errors](/moq/errors/).
+   to another server with a [graceful shutdown](/moq/server/#graceful-shutdown), measure
+   bandwidth with [Probe](/moq/probe/), and handle [Errors](/moq/errors/).
 
 ## Why QUIC
 

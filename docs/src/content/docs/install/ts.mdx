@@ -8,14 +8,12 @@ import { Steps, TabItem, Tabs } from "@astrojs/starlight/components";
 The Go package runs the server (or a Go client) these sessions connect to: see [Go](/install/go/).
 :::
 
-## Building Web Applications
-
-A significant feature of MoQ is that it is available on web browsers using WebTransport. This allows for real-time media streaming directly in the browser without the need for additional plugins or software.
-We provide a JavaScript client library to facilitate this integration.
+`@qumo/moq` is the MoQ client for browsers and other JavaScript runtimes.
 
 ### Prerequisites
 
-- A runtime with WebTransport support — a modern browser, or [Deno](https://deno.com/)
+- A runtime with WebTransport, such as a modern browser or [Deno](https://deno.com/), or
+  with WebSocket for the QMux fallback
 - A package manager that can install from [JSR](https://jsr.io/): `deno`, `npm`, `pnpm`, `yarn`, or `bun`
 
 <Steps>
@@ -78,9 +76,15 @@ We provide a JavaScript client library to facilitate this integration.
 
 </Steps>
 
-:::note
-**Note: Browser compatibility**
+:::note[Without WebTransport]
+`connect` uses WebTransport unless you pass `{ transport: "websocket" }`, which carries the
+session over QMux on a WebSocket at the same host and port (`wss:` for `https:`). The
+application chooses; nothing switches for it when WebTransport fails. Use it where
+WebTransport is missing ([Can I Use](https://caniuse.com/webtransport)) or unreliable, such as
+on WebKit (`isWebKit` tells), and see the server side under
+[WebSocket handler](/moq/server/#websocket-handler).
 
-If your browser does not support WebTransport, `moqt` does not work.
-Check the [Can I Use](https://caniuse.com/webtransport) for the latest compatibility information.
+```ts
+const session = await connect(url, { transport: "websocket" });
+```
 :::

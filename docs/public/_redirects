@@ -4,3 +4,15 @@
 /introduction/ /overview/ 301
 /about /overview/#community-and-contact 301
 /about/ /overview/#community-and-contact 301
+/moq/produce_track /moq/publish/ 301
+/moq/produce_track/ /moq/publish/ 301
+/moq/consume_track /moq/subscribe/ 301
+/moq/consume_track/ /moq/subscribe/ 301
+/moq/announce_discover /moq/subscribe/ 301
+/moq/announce_discover/ /moq/subscribe/ 301
+/moq/migrate /moq/server/ 301
+/moq/migrate/ /moq/server/ 301
+/moq/track_group_frame /moq/overview/ 301
+/moq/track_group_frame/ /moq/overview/ 301
+/demo /overview/ 301
+/demo/ /overview/ 301

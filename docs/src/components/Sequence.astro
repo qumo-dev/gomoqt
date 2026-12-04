@@ -1,0 +1,139 @@
+---
+// A sequence diagram drawn as inline SVG: one lifeline per participant and one
+// row per message. Used to show each workflow's messages (moq-lite-06 names)
+// without a diagram dependency in the build.
+//
+//   <Sequence
+//     participants={["Subscriber", "Server"]}
+//     steps={[{ from: 0, to: 1, label: "SUBSCRIBE video" }]}
+//   />
+//
+// A step with `note` instead of from/to prints a line of text across the
+// diagram; `stream: true` draws a thicker arrow for data on its own stream.
+interface Step {
+  from?: number;
+  to?: number;
+  label?: string;
+  note?: string;
+  stream?: boolean;
+}
+interface Props {
+  participants: string[];
+  steps: Step[];
+  caption?: string;
+}
+
+const { participants, steps, caption } = Astro.props;
+const colW = 200;
+const head = 56;
+const rowH = 44;
+const width = colW * participants.length;
+const height = head + rowH * steps.length + 24;
+const x = (i: number) => colW * i + colW / 2;
+---
+
+<figure class="sequence not-content">
+  <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={caption ?? participants.join(", ")}>
+    <defs>
+      <marker id="seq-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" class="head" />
+      </marker>
+    </defs>
+    {
+      participants.map((p, i) => (
+        <g>
+          <rect x={x(i) - 76} y="8" width="152" height="32" rx="8" class="actor" />
+          <text x={x(i)} y="29" text-anchor="middle" class="actor-label">{p}</text>
+          <line x1={x(i)} y1="40" x2={x(i)} y2={height - 8} class="lifeline" />
+        </g>
+      ))
+    }
+    {
+      steps.map((s, k) => {
+        const y = head + rowH * k + rowH / 2;
+        if (s.note) {
+          return (
+            <text x={width / 2} y={y + 4} text-anchor="middle" class="note">
+              {s.note}
+            </text>
+          );
+        }
+        const x1 = x(s.from!);
+        const x2 = x(s.to!);
+        const dir = x2 > x1 ? 1 : -1;
+        return (
+          <g>
+            <line
+              x1={x1 + dir * 4}
+              y1={y}
+              x2={x2 - dir * 4}
+              y2={y}
+              class:list={["msg", { stream: s.stream }]}
+              marker-end="url(#seq-arrow)"
+            />
+            <text x={(x1 + x2) / 2} y={y - 7} text-anchor="middle" class="msg-label">
+              {s.label}
+            </text>
+          </g>
+        );
+      })
+    }
+  </svg>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+  .sequence {
+    margin: 1.5rem 0;
+    padding: 1rem;
+    border: 1px solid var(--sl-color-gray-6);
+    border-radius: 1rem;
+    overflow-x: auto;
+  }
+  svg {
+    display: block;
+    width: 100%;
+    min-width: 32rem;
+    height: auto;
+    font-family: var(--sl-font);
+  }
+  .actor {
+    fill: var(--sl-color-accent-low);
+    stroke: var(--sl-color-accent);
+  }
+  .actor-label {
+    fill: var(--sl-color-white);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .lifeline {
+    stroke: var(--sl-color-gray-5);
+    stroke-dasharray: 4 4;
+  }
+  .msg {
+    stroke: var(--sl-color-gray-2);
+    stroke-width: 1.5;
+  }
+  .msg.stream {
+    stroke: var(--sl-color-accent);
+    stroke-width: 4;
+  }
+  .head {
+    fill: var(--sl-color-gray-2);
+  }
+  .msg-label {
+    fill: var(--sl-color-white);
+    font-family: var(--sl-font-mono);
+    font-size: 12px;
+  }
+  .note {
+    fill: var(--sl-color-gray-3);
+    font-size: 12px;
+    font-style: italic;
+  }
+  figcaption {
+    margin-top: 0.5rem;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+  }
+</style>
