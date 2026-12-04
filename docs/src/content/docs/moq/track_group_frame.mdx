@@ -18,9 +18,9 @@ The `moqt.TrackWriter` handles all aspects of writing data to a track, including
 
 ```go
 type TrackWriter struct {
-	BroadcastPath BroadcastPath
-	TrackName     TrackName
-	// contains filtered or unexported fields
+    BroadcastPath BroadcastPath
+    TrackName     TrackName
+    // contains filtered or unexported fields
 }
 
 func (*TrackWriter) Close() error
@@ -41,9 +41,9 @@ The `moqt.TrackReader` is responsible for reading data from a track, receiving g
 
 ```go
 type TrackReader struct {
-	BroadcastPath BroadcastPath
-	TrackName     TrackName
-	// contains filtered or unexported fields
+    BroadcastPath BroadcastPath
+    TrackName     TrackName
+    // contains filtered or unexported fields
 }
 
 func (*TrackReader) AcceptGroup(context.Context) (*GroupReader, error)
@@ -81,7 +81,7 @@ The GroupReader reads frames sequentially, can cancel reads, and provides group 
 
 ```go
 type GroupReader struct {
-	// contains filtered or unexported fields
+    // contains filtered or unexported fields
 }
 
 func (*GroupReader) GroupSequence() GroupSequence
@@ -101,8 +101,8 @@ The Frame struct represents the smallest unit of media data. It ensures that dat
 
 ```go
 type Frame struct {
-	Timestamp uint64
-	// contains filtered or unexported fields
+    Timestamp uint64
+    // contains filtered or unexported fields
 }
 
 func NewFrame(int) *Frame

@@ -86,9 +86,9 @@ request URI and not `Path`: in this package "path" already means `BroadcastPath`
 After a session is established, you can retrieve connection metadata via `ConnectionState()`:
 
 ```go
-    state := sess.ConnectionState()
-    fmt.Println("Protocol version:", state.Version) // e.g., "moq-lite-06"
-    fmt.Println("TLS state:", state.TLS)
+state := sess.ConnectionState()
+fmt.Println("Protocol version:", state.Version) // e.g., "moq-lite-06"
+fmt.Println("TLS state:", state.TLS)
 ```
 
 The `ConnectionState` struct contains:
@@ -130,7 +130,7 @@ track and should be cached by the caller.
 ```go
 info, err := sess.TrackInfo(ctx, "/live/alice", "video")
 if err != nil {
-	// Handle error
+    // Handle error
 }
 fmt.Println("Timescale:", info.Timescale)
 ```

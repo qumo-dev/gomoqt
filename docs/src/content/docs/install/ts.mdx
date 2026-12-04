@@ -65,7 +65,7 @@ We provide a JavaScript client library to facilitate this integration.
    // before using the reader.
    const [reader, err] = await session.subscribe("/broadcast", "video");
    if (err !== undefined) {
-   	throw err;
+       throw err;
    }
 
    // reader is a TrackReader here.

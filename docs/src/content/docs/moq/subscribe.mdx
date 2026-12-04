@@ -11,18 +11,18 @@ Subscribing is the mechanism for receiving media tracks from a broadcast, either
 To subscribe to a track, you need to call the `Session.Subscribe` method.
 
 ```go
-    var session *moqt.Session
-    config := &moqt.SubscribeConfig{
-        // Specify subscription configuration options here
-    }
-    tr, err := session.Subscribe(context.Background(), "/broadcast_path", "track_name", config)
-    if err != nil {
-        // Handle error
-        return
-    }
-    defer tr.Close() // Make sure to close the TrackReader when done
+var session *moqt.Session
+config := &moqt.SubscribeConfig{
+    // Specify subscription configuration options here
+}
+tr, err := session.Subscribe(context.Background(), "/broadcast_path", "track_name", config)
+if err != nil {
+    // Handle error
+    return
+}
+defer tr.Close() // Make sure to close the TrackReader when done
 
-    // Handle the TrackReader
+// Handle the TrackReader
 ```
 
 - **Context**: The context is used while opening the stream, sending SUBSCRIBE, and waiting for the response.
@@ -39,14 +39,14 @@ By specifying options in the `moqt.SubscribeConfig` when calling `Session.Subscr
 You can adjust the subscription parameters at any time by calling the `TrackReader.Update` method. This allows you to change options such as the priority.
 
 ```go
-    var tr *moqt.TrackReader
+var tr *moqt.TrackReader
 
-    config := &moqt.SubscribeConfig{
-        // Specify updated subscription configuration options here
-    }
-    tr.Update(config)
+config := &moqt.SubscribeConfig{
+    // Specify updated subscription configuration options here
+}
+tr.Update(config)
 
-    // Handle the TrackReader
+// Handle the TrackReader
 ```
 
 ### Redirects
@@ -56,41 +56,41 @@ A publisher may answer a subscription with a redirect instead of serving it. `Se
 `CheckRedirect` on the `Dialer` (or the `Server`, for a server that subscribes to its clients) decides whether a redirect within the session is followed, from its target and the subscription history in `via`, as `http.Client.CheckRedirect` does for HTTP. `via[0]` holds the initial subscription (`BroadcastPath` and `TrackName`), followed by each redirect already followed. Return `moqt.ErrStopRedirect` to get it back as a `*moqt.RedirectError` instead. Without it, `Subscribe` follows two in a row and returns `moqt.ErrTooManyRedirects` on the third; with it, `Subscribe` still stops after ten.
 
 ```go
-    dialer := moqt.Dialer{
-        CheckRedirect: func(to moqt.Redirect, via []moqt.Redirect) error {
-            if strings.HasPrefix(string(via[0].BroadcastPath), "/public/") &&
-                !strings.HasPrefix(string(to.BroadcastPath), "/acme/") {
-                return moqt.ErrStopRedirect // the caller decides
-            }
-            return nil
-        },
-    }
+dialer := moqt.Dialer{
+    CheckRedirect: func(to moqt.Redirect, via []moqt.Redirect) error {
+        if strings.HasPrefix(string(via[0].BroadcastPath), "/public/") &&
+            !strings.HasPrefix(string(to.BroadcastPath), "/acme/") {
+            return moqt.ErrStopRedirect // the caller decides
+        }
+        return nil
+    },
+}
 ```
 
 ```go
-    tr, err := session.Subscribe(ctx, "/public/cam", "video", nil)
-    if redirect, ok := errors.AsType[*moqt.RedirectError](err); ok {
-        // Dial redirect.Redirect.URI, then subscribe to
-        // redirect.Redirect.BroadcastPath and redirect.Redirect.TrackName.
-    }
+tr, err := session.Subscribe(ctx, "/public/cam", "video", nil)
+if redirect, ok := errors.AsType[*moqt.RedirectError](err); ok {
+    // Dial redirect.Redirect.URI, then subscribe to
+    // redirect.Redirect.BroadcastPath and redirect.Redirect.TrackName.
+}
 ```
 
 On the publishing side, `moqt.RedirectHandler` answers every subscription with a redirect and closes with `moqt.SubscribeErrorCodeNotFound` if the subscriber does not follow redirects. An empty `TrackName` keeps the subscriber's, so one handler redirects a whole broadcast:
 
 ```go
-    mux.Publish(ctx, "/public/cam", moqt.RedirectHandler(moqt.Redirect{BroadcastPath: "/acme/cam"}))
+mux.Publish(ctx, "/public/cam", moqt.RedirectHandler(moqt.Redirect{BroadcastPath: "/acme/cam"}))
 ```
 
 Call `TrackWriter.Redirect` directly when you need a custom fallback (such as serving the track locally if redirects are not supported):
 
 ```go
-    mux.PublishFunc(ctx, "/public/cam", func(tw *moqt.TrackWriter) {
-        if err := tw.Redirect(tw.Context(), moqt.Redirect{BroadcastPath: "/acme/cam"}); err != nil {
-            // The subscriber does not follow redirects (moqt.ErrRedirectNotSupported),
-            // such as an older @qumo/moq: serve the track here, or refuse it.
-            tw.CloseWithError(moqt.SubscribeErrorCodeNotFound)
-        }
-    })
+mux.PublishFunc(ctx, "/public/cam", func(tw *moqt.TrackWriter) {
+    if err := tw.Redirect(tw.Context(), moqt.Redirect{BroadcastPath: "/acme/cam"}); err != nil {
+        // The subscriber does not follow redirects (moqt.ErrRedirectNotSupported),
+        // such as an older @qumo/moq: serve the track here, or refuse it.
+        tw.CloseWithError(moqt.SubscribeErrorCodeNotFound)
+    }
+})
 ```
 
 ## Announced Broadcasts
@@ -105,17 +105,17 @@ To do this, peers can specify the prefix for the broadcast path they are interes
 After receiving an `moqt.Announcement`, broadcast path can be obtained using the `Announcement.BroadcastPath` method.
 
 ```go
-    var ann *moqt.Announcement
+var ann *moqt.Announcement
 
-    path := ann.BroadcastPath()
+path := ann.BroadcastPath()
 
-    tr, err := sess.Subscribe(context.Background(), path, /* specific track name */, nil)
-    if err != nil {
-        // Handle error
-        return
-    }
+tr, err := sess.Subscribe(context.Background(), path, /* specific track name */, nil)
+if err != nil {
+    // Handle error
+    return
+}
 
-    // Handle the TrackReader
+// Handle the TrackReader
 ```
 
 ### Discover Available Tracks

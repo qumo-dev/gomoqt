@@ -10,8 +10,7 @@ The server uses ALPN (Application-Layer Protocol Negotiation) to determine the t
 - `moq-lite-06` (`moqt.NextProtoMOQ`) — Native QUIC, dispatched to `Server.Handler`
 - `h3` (`moqt.NextProtoH3`) — WebTransport via HTTP/3, dispatched to `Server.WebTransportServer`
 
-<details>
-<summary>Overview</summary>
+## Example
 
 ```go
 func main() {
@@ -45,7 +44,6 @@ func main() {
 }
 ```
 
-</details>
 
 ## Initialize a Server
 
@@ -53,9 +51,9 @@ There is no dedicated function (such as a constructor) for initializing a server
 Users define the struct directly and assign values to its fields as needed.
 
 ```go
-    server := moqt.Server{
-        // Set server options here
-    }
+server := moqt.Server{
+    // Set server options here
+}
 ```
 
 ### Configuration
@@ -90,10 +88,10 @@ The following table describes the public fields of the `Server` struct:
 
 To use a custom QUIC implementation, you need to provide your own `ListenFunc`. When `Server.ListenFunc` is set, it is used to listen for incoming QUIC connections instead of the default implementation.
 
-```go {filename="gomoqt/moqt/server.go",base_url="https://github.com/qumo-dev/gomoqt/tree/main/moqt/server.go"}
+```go title="gomoqt/moqt/server.go"
 type Server struct {
     // ...
-	ListenFunc func(addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (QUICListener, error)
+    ListenFunc func(addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (QUICListener, error)
     // ...
 }
 ```
@@ -113,7 +111,7 @@ type Server struct {
 
 To use a custom WebTransport implementation, provide your own implementation of the `WebTransportServer` interface:
 
-```go {filename="gomoqt/moqt/server.go",base_url="https://github.com/qumo-dev/gomoqt/tree/main/moqt/server.go"}
+```go title="gomoqt/moqt/server.go"
 type WebTransportServer interface {
     ServeQUICConn(conn StreamConn) error
     Close() error
@@ -130,8 +128,8 @@ type WebTransportServer interface {
 `ServeQUICConn` detects the negotiated ALPN protocol and dispatches the connection accordingly:
 
 ```go
-    // Native QUIC (moq-lite-06) → Server.Handler.ServeMOQ(sess)
-    // HTTP/3 (h3)               → Server.WebTransportServer.ServeQUICConn(conn)
+// Native QUIC (moq-lite-06) → Server.Handler.ServeMOQ(sess)
+// HTTP/3 (h3)               → Server.WebTransportServer.ServeQUICConn(conn)
 ```
 
 ### Native QUIC Handler
@@ -145,16 +143,16 @@ type Handler interface {
 ```
 
 ```go
-    server := moqt.Server{
-        Handler: moqt.HandleFunc(func(sess *moqt.Session) {
-            slog.Info("Session established",
-                "remote", sess.RemoteAddr(),
-                "version", sess.ConnectionState().Version,
-            )
-            <-sess.Context().Done()
-        }),
-        // ...
-    }
+server := moqt.Server{
+    Handler: moqt.HandleFunc(func(sess *moqt.Session) {
+        slog.Info("Session established",
+            "remote", sess.RemoteAddr(),
+            "version", sess.ConnectionState().Version,
+        )
+        <-sess.Context().Done()
+    }),
+    // ...
+}
 ```
 
 ### WebTransport Handler
@@ -162,22 +160,22 @@ type Handler interface {
 For WebTransport connections, use `moqt.WebTransportHandler` to handle HTTP upgrade and session setup:
 
 ```go
-    wtHandler := &moqt.WebTransportHandler{
-        TrackMux: mux,
-        Handler: moqt.HandleFunc(func(sess *moqt.Session) {
-            slog.Info("WebTransport session established")
-            <-sess.Context().Done()
-        }),
-        CheckOrigin: func(r *http.Request) bool {
-            return r.Header.Get("Origin") == "https://trusted.example.com"
-        },
-        FetchHandler: moqt.FetchHandlerFunc(func(w *moqt.GroupWriter, r *moqt.FetchRequest) {
-            // Handle fetch requests
-        }),
-        Logger: logger,
-    }
+wtHandler := &moqt.WebTransportHandler{
+    TrackMux: mux,
+    Handler: moqt.HandleFunc(func(sess *moqt.Session) {
+        slog.Info("WebTransport session established")
+        <-sess.Context().Done()
+    }),
+    CheckOrigin: func(r *http.Request) bool {
+        return r.Header.Get("Origin") == "https://trusted.example.com"
+    },
+    FetchHandler: moqt.FetchHandlerFunc(func(w *moqt.GroupWriter, r *moqt.FetchRequest) {
+        // Handle fetch requests
+    }),
+    Logger: logger,
+}
 
-    http.Handle("/moq", wtHandler)
+http.Handle("/moq", wtHandler)
 ```
 
 `WebTransportHandler` implements `http.Handler` and can be used with any HTTP server. It upgrades the HTTP/3 connection to WebTransport, creates a session, and invokes the configured `Handler`.
@@ -200,17 +198,17 @@ For WebTransport connections, use `moqt.WebTransportHandler` to handle HTTP upgr
 WebTransport does not work in every browser: on WebKit, which is every browser on iOS, a session stalls after about 7,600 streams or 16 MB ([WebKit bug 319818](https://bugs.webkit.org/show_bug.cgi?id=319818)). `moqt.WebSocketHandler` serves such clients over [QMux](https://www.ietf.org/archive/id/draft-ietf-quic-qmux-02.html) on WebSocket. It is an `http.Handler` for an HTTP/1.1 server with TLS:
 
 ```go
-    wsHandler := &moqt.WebSocketHandler{
-        TrackMux:    mux,
-        CheckOrigin: func(r *http.Request) bool { return allowed(r.Header.Get("Origin")) },
-        Server:      server,
-        Handler: moqt.HandleFunc(func(sess *moqt.Session) {
-            <-sess.Context().Done()
-        }),
-    }
+wsHandler := &moqt.WebSocketHandler{
+    TrackMux:    mux,
+    CheckOrigin: func(r *http.Request) bool { return allowed(r.Header.Get("Origin")) },
+    Server:      server,
+    Handler: moqt.HandleFunc(func(sess *moqt.Session) {
+        <-sess.Context().Done()
+    }),
+}
 
-    httpServer := &http.Server{Addr: ":4433", Handler: wsHandler, TLSConfig: tlsConfig}
-    go httpServer.ListenAndServeTLS("", "")
+httpServer := &http.Server{Addr: ":4433", Handler: wsHandler, TLSConfig: tlsConfig}
+go httpServer.ListenAndServeTLS("", "")
 ```
 
 - **Set `CheckOrigin`.** Browsers do not apply CORS to WebSocket, so this is the only origin check. Without it only same-origin requests are accepted.
@@ -224,7 +222,7 @@ WebTransport does not work in every browser: on WebKit, which is every browser o
 `Server.ListenAndServe` starts the server listening for incoming connections.
 
 ```go
-    server.ListenAndServe()
+server.ListenAndServe()
 ```
 
 For more advanced use cases:
@@ -241,7 +239,7 @@ Servers also support immediate and graceful shutdowns.
 `Server.Close` method terminates all sessions and closes listeners forcefully.
 
 ```go
-    server.Close() // Immediate shutdown
+server.Close() // Immediate shutdown
 ```
 
 ### Graceful Shutdown
@@ -249,17 +247,17 @@ Servers also support immediate and graceful shutdowns.
 `Server.Shutdown` method notifies all active sessions with `NextSessionURI` as the redirect and waits for them to close gracefully before forcing termination.
 
 ```go
-    server := moqt.Server{
-        NextSessionURI: "https://backup.example.com/moq",
-        // ...
-    }
+server := moqt.Server{
+    NextSessionURI: "https://backup.example.com/moq",
+    // ...
+}
 
-    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-    defer cancel()
-    err := server.Shutdown(ctx)
-    if err != nil {
-        // Handle forced termination
-    }
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+err := server.Shutdown(ctx)
+if err != nil {
+    // Handle forced termination
+}
 ```
 
 If the context expires before all sessions close, remaining connections are closed with a `GoAwayTimeoutErrorCode`.

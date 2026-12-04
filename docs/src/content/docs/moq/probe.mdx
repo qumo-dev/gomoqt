@@ -35,18 +35,18 @@ func (s *Session) Probe(targetBitrate uint64) (<-chan ProbeResult, error)
 ```
 
 ```go
-    probeCh, err := sess.Probe(5_000_000) // hint: 5 Mbps
-    if err != nil {
-        // Handle error
-        return
-    }
+probeCh, err := sess.Probe(5_000_000) // hint: 5 Mbps
+if err != nil {
+    // Handle error
+    return
+}
 
-    result, ok := <-probeCh
-    if !ok {
-        // Stream closed without a result.
-        return
-    }
-    fmt.Printf("Measured bitrate: %d bps\n", result.Bitrate)
+result, ok := <-probeCh
+if !ok {
+    // Stream closed without a result.
+    return
+}
+fmt.Printf("Measured bitrate: %d bps\n", result.Bitrate)
 ```
 
 ## Receive Target Bitrate
@@ -60,10 +60,10 @@ func (s *Session) ProbeTargets() <-chan ProbeResult
 ```
 
 ```go
-    for result := range sess.ProbeTargets() {
-        fmt.Printf("Subscriber target: %d bps\n", result.Bitrate)
-        // Adjust encoding bitrate accordingly.
-    }
+for result := range sess.ProbeTargets() {
+    fmt.Printf("Subscriber target: %d bps\n", result.Bitrate)
+    // Adjust encoding bitrate accordingly.
+}
 ```
 
 The publisher automatically enforces a single active incoming probe stream;
@@ -74,11 +74,11 @@ if the subscriber opens a new stream the previous one is cancelled.
 The probe loop timing can be tuned via `moqt.Config`:
 
 ```go
-    cfg := &moqt.Config{
-        ProbeInterval: 50 * time.Millisecond,
-        ProbeMaxAge:   5 * time.Second,
-        ProbeMaxDelta: 0.05,
-    }
+cfg := &moqt.Config{
+    ProbeInterval: 50 * time.Millisecond,
+    ProbeMaxAge:   5 * time.Second,
+    ProbeMaxDelta: 0.05,
+}
 ```
 
 | Field           | Type            | Default | Description                                                          |
@@ -92,18 +92,18 @@ The probe loop timing can be tuned via `moqt.Config`:
 Probe operations may return `*moqt.ProbeError` or `*moqt.SessionError`:
 
 ```go
-    probeCh, err := sess.Probe(5_000_000)
-    if err != nil {
-        var probeErr *moqt.ProbeError
-        if errors.As(err, &probeErr) {
-            switch probeErr.ProbeErrorCode() {
-            case moqt.ProbeErrorCodeNotSupported:
-                // Remote peer does not support probing
-            default:
-                // Internal error
-            }
+probeCh, err := sess.Probe(5_000_000)
+if err != nil {
+    var probeErr *moqt.ProbeError
+    if errors.As(err, &probeErr) {
+        switch probeErr.ProbeErrorCode() {
+        case moqt.ProbeErrorCodeNotSupported:
+            // Remote peer does not support probing
+        default:
+            // Internal error
         }
     }
+}
 ```
 
 See [Built-in Error Codes](/moq/errors#built-in-error-codes) for `ProbeErrorCode` values.

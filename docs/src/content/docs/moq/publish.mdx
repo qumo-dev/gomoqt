@@ -32,12 +32,12 @@ mux.Publish(ctx, "/broadcast_path", trackHandler)
 
 **Using `PublishFunc`**:
 ```go
-    mux := moqt.NewTrackMux(0)
-    mux.PublishFunc(ctx, "/broadcast_path", func(tw *moqt.TrackWriter) {
-        defer tw.Close() // Always close when done
+mux := moqt.NewTrackMux(0)
+mux.PublishFunc(ctx, "/broadcast_path", func(tw *moqt.TrackWriter) {
+    defer tw.Close() // Always close when done
 
-        // Handle track subscription
-    })
+    // Handle track subscription
+})
 ```
 
 - **Context**:

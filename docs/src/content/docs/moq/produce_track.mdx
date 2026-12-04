@@ -8,39 +8,37 @@ Producing a track involves writing media data to a `moqt.TrackWriter`, which man
 `moqt.TrackWriter` is responsible for handling the track's lifecycle, including opening and closing groups.
 `moqt.TrackWriter` is created when being subscribed to a track from the peer on the session. Created `moqt.TrackWriter` is then routed via the session's `moqt.TrackMux` and can be used to publish media data.
 
-<details>
-<summary>Overview</summary>
+## Example
 
 ```go
-    mux := moqt.NewTrackMux(0)
+mux := moqt.NewTrackMux(0)
 
-    // Set the mux to a session
-    // This differs from if it is client-side or server-side
+// Set the mux to a session
+// This differs from if it is client-side or server-side
 
-    mux.PublishFunc(ctx, "/broadcast_path", func(tw *moqt.TrackWriter) {
-        defer tw.Close() // Always close when done
+mux.PublishFunc(ctx, "/broadcast_path", func(tw *moqt.TrackWriter) {
+    defer tw.Close() // Always close when done
 
-        for {
-            gw, err := tw.OpenGroup(ctx) // Create a new group
-            if err != nil {
-                // Handle error
-                return
-            }
-
-            frame := moqt.NewFrame(1024)
-            payload := []byte("sample data")
-            frame.Write(payload)
-
-            err = gw.WriteFrame(frame)
-            if err != nil {
-                // Handle error
-                return
-            }
+    for {
+        gw, err := tw.OpenGroup(ctx) // Create a new group
+        if err != nil {
+            // Handle error
+            return
         }
-    })
+
+        frame := moqt.NewFrame(1024)
+        payload := []byte("sample data")
+        frame.Write(payload)
+
+        err = gw.WriteFrame(frame)
+        if err != nil {
+            // Handle error
+            return
+        }
+    }
+})
 ```
 
-</details>
 
 ## Handle Track Subscriptions
 
@@ -51,36 +49,36 @@ When the other side (client or server) subscribes to a broadcast path, the regis
 </CardGrid>
 
 ```go
-    var mux *moqt.TrackMux
+var mux *moqt.TrackMux
 
-    // Register the track handler with PublishFunc
-    mux.PublishFunc(ctx, "/broadcast_path", func(tw *moqt.TrackWriter) {
-        defer tw.Close() // Always close when done
+// Register the track handler with PublishFunc
+mux.PublishFunc(ctx, "/broadcast_path", func(tw *moqt.TrackWriter) {
+    defer tw.Close() // Always close when done
 
-        // Handle track subscription
-    })
+    // Handle track subscription
+})
 ```
 
 ```go
-    // trackHandler implements moqt.TrackHandler
-    var _ moqt.TrackHandler = (*trackHandler)(nil)
+// trackHandler implements moqt.TrackHandler
+var _ moqt.TrackHandler = (*trackHandler)(nil)
 
-    type trackHandler struct{}
+type trackHandler struct{}
 
-    func (h *trackHandler) ServeTrack(tw *moqt.TrackWriter) {
-        defer tw.Close() // Always close when done
+func (h *trackHandler) ServeTrack(tw *moqt.TrackWriter) {
+    defer tw.Close() // Always close when done
 
-        // Handle track subscription
-    }
+    // Handle track subscription
+}
 
-    var mux *moqt.TrackMux
+var mux *moqt.TrackMux
 
-    // Register the track handler
-    mux.Publish(ctx, "/broadcast_path", &trackHandler{})
+// Register the track handler
+mux.Publish(ctx, "/broadcast_path", &trackHandler{})
 
-    // Register the track handler using an Announcement
-    var ann *moqt.Announcement
-    mux.Announce(ann, &trackHandler{})
+// Register the track handler using an Announcement
+var ann *moqt.Announcement
+mux.Announce(ann, &trackHandler{})
 ```
 
 ## Create a Group
@@ -90,23 +88,23 @@ To start a new group within a track, use `TrackWriter.OpenGroup` method. This cr
 For explicit sequence control, use `TrackWriter.OpenGroupAt` method with a specific `moqt.GroupSequence`.
 
 ```go
-    var tw *moqt.TrackWriter
-    gw, err := tw.OpenGroup(context.Background()) // Auto-incrementing sequence
-    if err != nil {
-        // Handle error
-        return
-    }
-    defer gw.Close() // Always close when done
-    // Use gw to write frames
+var tw *moqt.TrackWriter
+gw, err := tw.OpenGroup(context.Background()) // Auto-incrementing sequence
+if err != nil {
+    // Handle error
+    return
+}
+defer gw.Close() // Always close when done
+// Use gw to write frames
 ```
 
 ```go
-    // Or use OpenGroupAt for explicit sequence control
-    gw, err := tw.OpenGroupAt(context.Background(), moqt.GroupSequence(42))
-    if err != nil {
-        // Handle error
-        return
-    }
+// Or use OpenGroupAt for explicit sequence control
+gw, err := tw.OpenGroupAt(context.Background(), moqt.GroupSequence(42))
+if err != nil {
+    // Handle error
+    return
+}
 ```
 
 :::note
@@ -133,14 +131,14 @@ Sequence number 0 has a special meaning: it is reserved for special identifiers 
 To add media data to a group, use `GroupWriter.WriteFrame` method. Each frame represents a chunk of media data (audio, video, etc.) to be sent as part of the group.
 
 ```go
-    var gw *moqt.GroupWriter
-    frame := moqt.NewFrame(0)
-    payload := []byte("sample payload")
-    frame.Write(payload) // Populate payload
-    err := gw.WriteFrame(frame)
-    if err != nil {
-        // Handle error
-    }
+var gw *moqt.GroupWriter
+frame := moqt.NewFrame(0)
+payload := []byte("sample payload")
+frame.Write(payload) // Populate payload
+err := gw.WriteFrame(frame)
+if err != nil {
+    // Handle error
+}
 ```
 
 ### Frame Creation
@@ -148,13 +146,13 @@ To add media data to a group, use `GroupWriter.WriteFrame` method. Each frame re
 Create frames with `moqt.NewFrame(capacity)`, reuse the buffer with `Reset` (which also clears `Timestamp`, so set it afterwards), and append payload via `Write` or by manipulating `Body()` when needed.
 
 ```go
-    frame := moqt.NewFrame(1024)
-    frame.Write([]byte("Good Morning"))
-    fmt.Println(string(frame.Body())) // "Good Morning"
+frame := moqt.NewFrame(1024)
+frame.Write([]byte("Good Morning"))
+fmt.Println(string(frame.Body())) // "Good Morning"
 
-    frame.Reset() // Reuse buffer for next frame
-    frame.Write([]byte("Good Evening"))
-    fmt.Println(string(frame.Body())) // "Good Evening"
+frame.Reset() // Reuse buffer for next frame
+frame.Write([]byte("Good Evening"))
+fmt.Println(string(frame.Body())) // "Good Evening"
 ```
 
 Frames are reused for efficiency; clone with `frame.Clone()` when you need to retain a copy after the next write.
@@ -168,8 +166,8 @@ Frames are reused for efficiency; clone with `frame.Clone()` when you need to re
 To finalize a group and indicate that no more frames will be sent, call `GroupWriter.Close` method.
 
 ```go
-    var gw *moqt.GroupWriter
-    gw.Close()
+var gw *moqt.GroupWriter
+gw.Close()
 ```
 
 ## Cancel Group Writing
@@ -177,9 +175,9 @@ To finalize a group and indicate that no more frames will be sent, call `GroupWr
 To cancel a group and stop sending frames, call `GroupWriter.CancelWrite` method with an error code.
 
 ```go
-    var group *moqt.GroupWriter
-    var code moqt.GroupErrorCode
-    group.CancelWrite(code)
+var group *moqt.GroupWriter
+var code moqt.GroupErrorCode
+group.CancelWrite(code)
 ```
 
 ## Stop a Track
@@ -187,16 +185,16 @@ To cancel a group and stop sending frames, call `GroupWriter.CancelWrite` method
 To stop a track and indicate that no more groups will exist, call `TrackWriter.Close` method.
 
 ```go
-    var tw *moqt.TrackWriter
-    tw.Close()
+var tw *moqt.TrackWriter
+tw.Close()
 ```
 
 To abort a track and indicate that no more groups will exist due to an error, call `TrackWriter.CloseWithError` method with an error code.
 
 ```go
-    var tw *moqt.TrackWriter
-    var code moqt.SubscribeErrorCode
-    tw.CloseWithError(code)
+var tw *moqt.TrackWriter
+var code moqt.SubscribeErrorCode
+tw.CloseWithError(code)
 ```
 
 - **Subscribe Error Code**:
@@ -217,30 +215,30 @@ var _ moqt.TrackHandler = (*trackHandler)(nil)
 var _ moqt.TrackInfoProvider = (*trackHandler)(nil)
 
 func (h *trackHandler) ServeTrack(tw *moqt.TrackWriter) {
-	defer tw.Close()
-	// Handle track subscription
+    defer tw.Close()
+    // Handle track subscription
 }
 
 // TrackInfo returns the publisher properties for the named track of the
 // broadcast at path and whether the track exists.
 func (h *trackHandler) TrackInfo(path moqt.BroadcastPath, name moqt.TrackName) (moqt.PublishInfo, bool) {
-	return moqt.PublishInfo{
-		Priority:  128,
-		MaxAge:    2 * time.Second,
-		Timescale: 90_000, // units of Frame.Timestamp on this track
-	}, true
+    return moqt.PublishInfo{
+        Priority:  128,
+        MaxAge:    2 * time.Second,
+        Timescale: 90_000, // units of Frame.Timestamp on this track
+    }, true
 }
 ```
 
 `Frame.Timestamp` is a number of the track's `Timescale` units, which a relay passes on as it is. To work in time, convert at the edges with `moqt.MediaTime`, a timestamp together with its timescale. It computes each conversion in 128 bits and rounds once, so a timestamp computed from its position does not drift the way adding up an interval does:
 
 ```go
-	frame.Timestamp = moqt.MediaTimeOf(elapsed, info.Timescale).Timestamp()           // a time.Duration as a timestamp
-	at := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Duration()                // a timestamp as a time.Duration
-	frame.Timestamp = moqt.NewMediaTime(n*1001, 30_000).In(info.Timescale).Timestamp() // frame n at 29.97 fps
-	us := moqt.NewMediaTime(rtpTimestamp, 48_000).In(1_000_000).Timestamp()           // another timescale
-	later := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Add(20 * time.Second)  // 20 s later
-	lag := audio.Sub(video)                                                            // a time.Duration, across timescales
+frame.Timestamp = moqt.MediaTimeOf(elapsed, info.Timescale).Timestamp()           // a time.Duration as a timestamp
+at := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Duration()                // a timestamp as a time.Duration
+frame.Timestamp = moqt.NewMediaTime(n*1001, 30_000).In(info.Timescale).Timestamp() // frame n at 29.97 fps
+us := moqt.NewMediaTime(rtpTimestamp, 48_000).In(1_000_000).Timestamp()           // another timescale
+later := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Add(20 * time.Second)  // 20 s later
+lag := audio.Sub(video)                                                            // a time.Duration, across timescales
 ```
 
 `Add` rounds its duration to a unit on each call, so add a total from a fixed base (`base.Add(time.Duration(n) * interval)`) rather than an interval again and again. A zero timescale is `DefaultTimescale`. A subscriber that needs the timescale asks for it with `Session.TrackInfo`.
@@ -251,16 +249,16 @@ The `TrackInfoProvider` type assertion runs against the handler registered with 
 
 ```go
 type broadcast struct {
-	*msf.Broadcast
-	info map[moqt.TrackName]moqt.PublishInfo
+    *msf.Broadcast
+    info map[moqt.TrackName]moqt.PublishInfo
 }
 
 // TrackInfo implements moqt.TrackInfoProvider. *msf.Broadcast already
 // satisfies moqt.TrackHandler (ServeTrack is promoted), so this is the
 // only method the wrapper needs to add.
 func (b *broadcast) TrackInfo(_ moqt.BroadcastPath, name moqt.TrackName) (moqt.PublishInfo, bool) {
-	info, ok := b.info[name]
-	return info, ok
+    info, ok := b.info[name]
+    return info, ok
 }
 
 // mux.Publish(ctx, "/broadcast_path", &broadcast{Broadcast: msfBroadcast, info: infoByTrack})

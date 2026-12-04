@@ -127,10 +127,10 @@ Implementations in `gomoqt/moqt` return specific error types for different error
 - **Example: When `moqt.TrackWriter` returns an error**
 
 ```go
-    var subErr *moqt.SubscribeError
-    if errors.As(err, &subErr) {
-        // Handle SubscribeError
-    }
+var subErr *moqt.SubscribeError
+if errors.As(err, &subErr) {
+    // Handle SubscribeError
+}
 ```
 
 :::note
@@ -151,10 +151,10 @@ func Cause(ctx context.Context) error
 **Example: Get MoQ cause from context.Context**
 
 ```go
-    var ctx context.Context
+var ctx context.Context
 
-    var cause error
-    cause = moqt.Cause(ctx)
+var cause error
+cause = moqt.Cause(ctx)
 ```
 
 To get the MoQ cause from a context, use `errors.As` function with corresponding error type.
@@ -162,20 +162,20 @@ To get the MoQ cause from a context, use `errors.As` function with corresponding
 **Example: When `moqt.TrackWriter`'s context is canceled**
 
 ```go
-    var tw *moqt.TrackWriter
-    ctx := tw.Context()
+var tw *moqt.TrackWriter
+ctx := tw.Context()
 
-    if err := moqt.Cause(ctx); err != nil {
-        var subErr *moqt.SubscribeError
-        if errors.As(err, &subErr) {
-            // Handle SubscribeError
-        }
-
-        var sessErr *moqt.SessionError
-        if errors.As(err, &sessErr) {
-            // Handle SessionError
-        }
+if err := moqt.Cause(ctx); err != nil {
+    var subErr *moqt.SubscribeError
+    if errors.As(err, &subErr) {
+        // Handle SubscribeError
     }
+
+    var sessErr *moqt.SessionError
+    if errors.As(err, &sessErr) {
+        // Handle SessionError
+    }
+}
 
 ```
 

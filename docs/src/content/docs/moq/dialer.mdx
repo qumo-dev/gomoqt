@@ -6,29 +6,27 @@ import { TabItem, Tabs } from "@astrojs/starlight/components";
 
 `moqt.Dialer` manages client-side operations for the MoQ protocol. It establishes sessions with MoQ servers over WebTransport, native QUIC, and QMux over WebSocket.
 
-<details>
-<summary>Overview</summary>
+## Example
 
 ```go
 func main() {
     // Create a new dialer
-	dialer := moqt.Dialer{
-		TLSConfig: &tls.Config{
-			InsecureSkipVerify: true,
-		},
-	}
+    dialer := moqt.Dialer{
+        TLSConfig: &tls.Config{
+            InsecureSkipVerify: true,
+        },
+    }
 
-	// Dial and establish a session with the server
-	sess, err := dialer.Dial(context.Background(), "https://[addr]:[port]/[path]", nil)
-	if err != nil {
-		log.Fatalf("Failed to dial: %v", err)
-	}
-	defer sess.CloseWithError(moqt.NoError, "done")
+    // Dial and establish a session with the server
+    sess, err := dialer.Dial(context.Background(), "https://[addr]:[port]/[path]", nil)
+    if err != nil {
+        log.Fatalf("Failed to dial: %v", err)
+    }
+    defer sess.CloseWithError(moqt.NoError, "done")
 
-	// Use the session (e.g., subscribe to tracks, receive announcements)
+    // Use the session (e.g., subscribe to tracks, receive announcements)
 }
 ```
-</details>
 
 ## Initialize a Dialer
 
@@ -36,9 +34,9 @@ There is no dedicated function (such as a constructor) for initializing a dialer
 Users define the struct directly and assign values to its fields as needed.
 
 ```go
-    dialer := moqt.Dialer{
-		// Set dialer options here
-	}
+dialer := moqt.Dialer{
+    // Set dialer options here
+}
 ```
 
 ### Configuration
@@ -68,10 +66,10 @@ The following table describes the public fields of the `moqt.Dialer` struct:
 
 To use a custom QUIC implementation, you need to provide your own dial function. When `Dialer.DialQUICFunc` is set, it is used to dial QUIC connections instead of the default implementation.
 
-```go {filename="gomoqt/moqt/dialer.go",base_url="https://github.com/qumo-dev/gomoqt/tree/main/moqt/dialer.go"}
+```go title="gomoqt/moqt/dialer.go"
 type Dialer struct {
     // ...
-	DialQUICFunc func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error)
+    DialQUICFunc func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error)
     // ...
 }
 ```
@@ -91,10 +89,10 @@ type Dialer struct {
 
 To use a custom WebTransport implementation, you need to provide your own dial function. When `Dialer.DialWebTransportFunc` is set, it is used to dial WebTransport connections instead of the default implementation.
 
-```go {filename="gomoqt/moqt/dialer.go",base_url="https://github.com/qumo-dev/gomoqt/tree/main/moqt/dialer.go"}
+```go title="gomoqt/moqt/dialer.go"
 type Dialer struct {
     // ...
-	DialWebTransportFunc func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error)
+    DialWebTransportFunc func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error)
     // ...
 }
 ```
@@ -112,14 +110,14 @@ type Dialer struct {
 Over WebSocket everything shares one TCP connection: a lost segment delays every stream, and there are no unreliable datagrams. Prefer the other two where they work. `Dialer.QUICConfig` configures a WebSocket session too, with the settings QMux shares with QUIC (stream limits, receive windows, keep-alive, idle and handshake timeouts, datagrams), and `Dialer.DialWebSocketFunc` replaces the dial. Like the other two dial functions it receives `QUICConfig` as it is: what the default dials do with it (turning on what WebTransport needs, and refusing a negative keep-alive) is left to the function.
 
 ```go
-	var mux *moqt.TrackMux
-	sess, err := dialer.Dial(ctx, "https://[addr]:[port]/[path]", mux)
-	if err != nil {
-		// Handle error
-		return
-	}
+var mux *moqt.TrackMux
+sess, err := dialer.Dial(ctx, "https://[addr]:[port]/[path]", mux)
+if err != nil {
+    // Handle error
+    return
+}
 
-	// Handle session
+// Handle session
 ```
 
 The URL's path selects the server-side endpoint and is reported by
