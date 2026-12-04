@@ -29,7 +29,8 @@ export default defineConfig({
       // A broken internal link or anchor fails the build.
       plugins: [starlightLinksValidator()],
       // Grouped as Hono's docs are: getting started, concepts, then one group
-      // per package. Groups other than the current page's start collapsed.
+      // per package, then the external links. Groups other than the current
+      // page's start collapsed.
       sidebar: [
         {
           label: "Getting Started",
@@ -64,18 +65,22 @@ export default defineConfig({
             "msf/broadcast",
           ],
         },
+        // Always shown at the bottom, under a rule, as the Hextra sidebar had
+        // them; Sponsor is in the header.
         {
-          label: "Links",
-          collapsed: true,
-          items: [
-            { label: "pkg.go.dev", link: "https://pkg.go.dev/github.com/qumo-dev/gomoqt" },
-            { label: "JSR (@qumo/moq)", link: "https://jsr.io/@qumo/moq" },
-            {
-              label: "MoQ Lite spec",
-              link: "https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html",
-            },
-            { label: "Sponsor", link: "https://github.com/sponsors/qumo-dev" },
-          ],
+          label: "pkg.go.dev ↗",
+          link: "https://pkg.go.dev/github.com/qumo-dev/gomoqt",
+          attrs: { class: "sidebar-external first" },
+        },
+        {
+          label: "JSR (@qumo/moq) ↗",
+          link: "https://jsr.io/@qumo/moq",
+          attrs: { class: "sidebar-external" },
+        },
+        {
+          label: "MoQ Lite spec ↗",
+          link: "https://www.ietf.org/archive/id/draft-lcurley-moq-lite-06.html",
+          attrs: { class: "sidebar-external" },
         },
       ],
       // Shell commands render without the terminal window frame, as on Hono.

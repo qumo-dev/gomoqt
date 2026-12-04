@@ -89,3 +89,14 @@ button[data-open-modal] {
 html {
   scrollbar-gutter: stable;
 }
+
+/* The sidebar's external links sit under a rule, smaller and muted. */
+.sidebar-content li:has(> a.sidebar-external.first) {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--sl-color-hairline-light);
+}
+.sidebar-content a.sidebar-external {
+  font-weight: 400;
+  color: var(--sl-color-gray-3);
+}
