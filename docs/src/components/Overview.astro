@@ -14,7 +14,7 @@ const groups = [
     packages: [
       {
         branch: "├─",
-        name: "moqt/",
+        name: "moqt",
         uses: "transport",
         body: "Servers, clients, sessions, tracks, groups and frames: the protocol itself.",
         guide: "/moq/overview/",
@@ -23,7 +23,7 @@ const groups = [
       },
       {
         branch: "├─",
-        name: "msf/",
+        name: "msf",
         uses: "moqt",
         body: "MOQT Streaming Format: catalogs, catalog deltas and media timelines.",
         guide: "/msf/overview/",
@@ -32,7 +32,7 @@ const groups = [
       },
       {
         branch: "└─",
-        name: "transport/",
+        name: "transport",
         body: "The stream and connection interfaces a QUIC or WebTransport implementation plugs into.",
         ref: "https://pkg.go.dev/github.com/qumo-dev/gomoqt/transport",
         refLabel: "pkg.go.dev",
@@ -42,22 +42,22 @@ const groups = [
   {
     title: "TypeScript",
     lead: "One package on JSR for the browser and Deno.",
-    root: "jsr:@qumo/moq",
+    root: "@qumo (JSR)",
     install: "deno add jsr:@qumo/moq   # or: npx jsr add @qumo/moq",
     firstTime: { label: "Install for the browser", href: "/install/ts/" },
     packages: [
       {
-        branch: "├─",
-        name: "@qumo/moq",
+        branch: "└─",
+        name: "moq",
         body: "The client, over WebTransport or QMux over WebSocket, with the same API as Go.",
         guide: "/moq/overview/",
         ref: "https://jsr.io/@qumo/moq",
         refLabel: "JSR",
       },
       {
-        branch: "└─",
-        name: "@qumo/moq/msf",
-        uses: "@qumo/moq",
+        branch: "   └─",
+        name: "msf",
+        uses: "moq",
         body: "MSF for the browser, matching the Go msf package.",
         guide: "/msf/overview/",
         ref: "https://jsr.io/@qumo/moq/doc/msf",
@@ -95,8 +95,10 @@ const starts = [
           <div class="root">{g.root}</div>
           {g.packages.map((p) => (
             <div class="row">
-              <span class="branch" aria-hidden="true">{p.branch}</span>
-              <code class="name">{p.name}</code>
+              <span class="node-name">
+                <span class="branch" aria-hidden="true">{p.branch} </span>
+                <code class="name">{p.name}</code>
+              </span>
               <span class="desc">
                 {p.body}
                 {p.uses && <span class="uses"> Builds on <code>{p.uses}</code>.</span>}
@@ -228,7 +230,7 @@ const starts = [
   }
   .row {
     display: grid;
-    grid-template-columns: 1.5rem 9.5rem 1fr auto;
+    grid-template-columns: 10rem 1fr auto;
     gap: 0.75rem;
     align-items: baseline;
     padding: 0.5rem 0;
@@ -238,7 +240,11 @@ const starts = [
   }
   .branch {
     font-family: var(--sl-font-mono);
+    white-space: pre;
     color: var(--sl-color-gray-4);
+  }
+  .node-name {
+    white-space: pre;
   }
   .name {
     color: var(--sl-color-white);
@@ -254,11 +260,7 @@ const starts = [
   }
   @media (max-width: 40rem) {
     .row {
-      grid-template-columns: 1.5rem 1fr;
-    }
-    .desc,
-    .links {
-      grid-column: 2;
+      grid-template-columns: 1fr;
     }
   }
   .links {
