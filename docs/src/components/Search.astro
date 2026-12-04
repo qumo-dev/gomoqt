@@ -1,0 +1,113 @@
+---
+// Starlight's search, plus suggestions so the dialog never looks dead: with
+// no query it lists the main pages, and when a query finds nothing it offers
+// terms that do.
+import Default from "@astrojs/starlight/components/Search.astro";
+
+const pages = [
+  { label: "Overview", href: "/overview/" },
+  { label: "Install for Go", href: "/install/go/" },
+  { label: "Install for the browser", href: "/install/ts/" },
+  { label: "MoQ concepts", href: "/moq/overview/" },
+  { label: "Server", href: "/moq/server/" },
+  { label: "Client (Dialer)", href: "/moq/dialer/" },
+  { label: "Subscribe", href: "/moq/subscribe/" },
+  { label: "MSF catalog", href: "/msf/catalog/" },
+];
+const terms = ["session", "subscribe", "announce", "track", "group", "relay", "catalog", "error"];
+---
+
+<Default />
+
+<template id="search-suggestions">
+  <div class="search-suggestions" data-state="empty">
+    <div class="when-empty">
+      <p>Popular pages</p>
+      <ul>{pages.map((p) => <li><a href={p.href}>{p.label}</a></li>)}</ul>
+    </div>
+    <div class="when-none">
+      <p>No matches. Try one of these:</p>
+      <div class="terms">{terms.map((t) => <button type="button" data-term={t}>{t}</button>)}</div>
+    </div>
+  </div>
+</template>
+
+<script>
+  // Pagefind renders its UI into #starlight__search after the page is idle;
+  // attach once its input exists.
+  function attach(): boolean {
+    const root = document.querySelector("#starlight__search");
+    const input = root?.querySelector<HTMLInputElement>("input.pagefind-ui__search-input");
+    const tpl = document.querySelector<HTMLTemplateElement>("#search-suggestions");
+    if (!root || !input || !tpl) return false;
+
+    const panel = tpl.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    root.after(panel);
+
+    const update = () => {
+      const q = input.value.trim();
+      const zero = root.querySelector(".pagefind-ui__message")?.textContent?.startsWith("No results");
+      panel.dataset.state = q === "" ? "empty" : zero ? "none" : "hidden";
+    };
+    input.addEventListener("input", () => setTimeout(update, 400));
+    new MutationObserver(update).observe(root, { childList: true, subtree: true });
+    panel.querySelectorAll<HTMLButtonElement>("button[data-term]").forEach((b) =>
+      b.addEventListener("click", () => {
+        input.value = b.dataset.term!;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      })
+    );
+    update();
+    return true;
+  }
+  const timer = setInterval(() => attach() && clearInterval(timer), 300);
+</script>
+
+<style is:global>
+  .search-suggestions {
+    padding: 0.5rem 0.25rem 1rem;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  .search-suggestions[data-state="hidden"],
+  .search-suggestions:not([data-state="empty"]) .when-empty,
+  .search-suggestions:not([data-state="none"]) .when-none {
+    display: none;
+  }
+  .search-suggestions p {
+    margin-bottom: 0.5rem;
+  }
+  .search-suggestions ul {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    gap: 0.25rem;
+  }
+  .search-suggestions a {
+    display: block;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    color: var(--sl-color-white);
+    text-decoration: none;
+  }
+  .search-suggestions a:hover {
+    background: var(--sl-color-gray-6);
+  }
+  .search-suggestions .terms {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .search-suggestions button {
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--sl-color-white);
+    cursor: pointer;
+  }
+  .search-suggestions button:hover {
+    border-color: var(--sl-color-accent);
+  }
+</style>

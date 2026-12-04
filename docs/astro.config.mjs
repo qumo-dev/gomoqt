@@ -13,7 +13,10 @@ export default defineConfig({
       description:
         "Fast, simply designed MoQ implementation for building scalable real-time apps.",
       customCss: ["./src/styles/custom.css"],
-      components: { SocialIcons: "./src/components/SocialIcons.astro" },
+      components: {
+        SocialIcons: "./src/components/SocialIcons.astro",
+        Search: "./src/components/Search.astro",
+      },
       editLink: { baseUrl: "https://github.com/qumo-dev/gomoqt/edit/main/docs/" },
       head: [
         { tag: "meta", attrs: { property: "og:image", content: "/images/og-image.png" } },
