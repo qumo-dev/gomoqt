@@ -10,14 +10,11 @@ group the publisher dropped from live delivery (reported with SUBSCRIBE_DROP, as
 continuous.
 
 <Sequence
-  caption="A fetch. The request and the group it asks for share one bidirectional stream."
-  participants={["Requester", "Publisher / relay"]}
+  caption="Fetch asks for one past group and gets it on one stream."
+  participants={["Requester", "Publisher"]}
   steps={[
-    { note: "sess.Fetch(req)" },
-    { from: 0, to: 1, label: "FETCH /live/room-1 video 42" },
-    { note: "FetchHandler.ServeFetch(w, r)" },
-    { from: 1, to: 0, label: "group 42: frames", stream: true },
-    { note: "the stream ends with the group; a refusal resets it" },
+    { from: 0, to: 1, label: "FETCH group 42" },
+    { from: 1, to: 0, label: "group 42", stream: true },
   ]}
 />
 

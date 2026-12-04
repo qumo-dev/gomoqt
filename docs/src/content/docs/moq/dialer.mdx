@@ -10,16 +10,12 @@ QMux over WebSocket. Its fields are listed on
 what they do.
 
 <Sequence
-  caption="Connecting. Each side sends SETUP on a unidirectional stream of its own; on native QUIC the client's SETUP carries the request path."
+  caption="A client dials; both sides send SETUP and hold a Session."
   participants={["Client (Dialer)", "Server"]}
   steps={[
-    { from: 0, to: 1, label: "QUIC + TLS (ALPN h3 or moq-lite-06)" },
-    { note: "https:// only: an HTTP/3 request upgrades to WebTransport" },
-    { from: 0, to: 1, label: "CONNECT /live" },
-    { from: 1, to: 0, label: "200" },
-    { from: 0, to: 1, label: "SETUP (+ Path on moqt://)" },
+    { from: 0, to: 1, label: "QUIC + TLS, or WebTransport" },
+    { from: 0, to: 1, label: "SETUP" },
     { from: 1, to: 0, label: "SETUP" },
-    { note: "Dial returns the Session; the server calls Handler.ServeMOQ" },
   ]}
 />
 

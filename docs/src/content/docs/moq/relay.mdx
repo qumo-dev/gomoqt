@@ -17,19 +17,13 @@ read it as a worked example of the pieces on this page. Its documentation is at
 :::
 
 <Sequence
-  caption="One upstream subscription fanned out to two downstream subscribers. When to subscribe upstream is the relay's choice; this one does so on the first downstream SUBSCRIBE."
-  participants={["Subscriber A", "Subscriber B", "Relay", "Publisher"]}
+  caption="One upstream subscription, fanned out to every downstream subscriber."
+  participants={["Subscribers", "Relay", "Publisher"]}
   steps={[
-    { from: 0, to: 2, label: "SUBSCRIBE video" },
-    { from: 2, to: 3, label: "SUBSCRIBE video" },
-    { from: 3, to: 2, label: "SUBSCRIBE_OK" },
-    { from: 2, to: 0, label: "SUBSCRIBE_OK" },
-    { from: 1, to: 2, label: "SUBSCRIBE video" },
-    { note: "already subscribed upstream: nothing new is sent there" },
-    { from: 2, to: 1, label: "SUBSCRIBE_OK" },
-    { from: 3, to: 2, label: "GROUP 42", stream: true },
-    { from: 2, to: 0, label: "GROUP 42", stream: true },
+    { from: 0, to: 1, label: "SUBSCRIBE ×2" },
+    { from: 1, to: 2, label: "SUBSCRIBE ×1" },
     { from: 2, to: 1, label: "GROUP 42", stream: true },
+    { from: 1, to: 0, label: "GROUP 42 to each", stream: true },
   ]}
 />
 

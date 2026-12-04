@@ -24,11 +24,11 @@ interface Props {
 }
 
 const { participants, steps, caption } = Astro.props;
-const colW = 200;
-const head = 56;
-const rowH = 44;
+const colW = 170;
+const head = 44;
+const rowH = 32;
 const width = colW * participants.length;
-const height = head + rowH * steps.length + 24;
+const height = head + rowH * steps.length + 12;
 const x = (i: number) => colW * i + colW / 2;
 ---
 
@@ -42,9 +42,9 @@ const x = (i: number) => colW * i + colW / 2;
     {
       participants.map((p, i) => (
         <g>
-          <rect x={x(i) - 76} y="8" width="152" height="32" rx="8" class="actor" />
-          <text x={x(i)} y="29" text-anchor="middle" class="actor-label">{p}</text>
-          <line x1={x(i)} y1="40" x2={x(i)} y2={height - 8} class="lifeline" />
+          <rect x={x(i) - 66} y="6" width="132" height="26" rx="7" class="actor" />
+          <text x={x(i)} y="23" text-anchor="middle" class="actor-label">{p}</text>
+          <line x1={x(i)} y1="32" x2={x(i)} y2={height - 8} class="lifeline" />
         </g>
       ))
     }
@@ -84,8 +84,9 @@ const x = (i: number) => colW * i + colW / 2;
 
 <style>
   .sequence {
-    margin: 1.5rem 0;
-    padding: 1rem;
+    margin: 1.25rem auto;
+    max-width: 34rem;
+    padding: 0.75rem;
     border: 1px solid var(--sl-color-gray-6);
     border-radius: 1rem;
     overflow-x: auto;
@@ -93,7 +94,7 @@ const x = (i: number) => colW * i + colW / 2;
   svg {
     display: block;
     width: 100%;
-    min-width: 32rem;
+    min-width: 24rem;
     height: auto;
     font-family: var(--sl-font);
   }
@@ -103,7 +104,7 @@ const x = (i: number) => colW * i + colW / 2;
   }
   .actor-label {
     fill: var(--sl-color-white);
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
   }
   .lifeline {

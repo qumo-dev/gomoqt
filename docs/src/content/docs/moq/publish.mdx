@@ -11,20 +11,12 @@ calls the handler with a `TrackWriter` for each subscription to one of its track
 server publish the same way.
 
 <Sequence
-  caption="A peer discovers a broadcast and subscribes to one of its tracks. The Announce and Subscribe streams are bidirectional; each group travels on a unidirectional stream of its own."
-  participants={["Publisher (TrackMux)", "Peer"]}
+  caption="The publisher announces, then serves each subscription with groups."
+  participants={["Publisher", "Peer"]}
   steps={[
-    { note: "mux.Publish(ctx, \"/live/room-1\", handler)" },
-    { from: 1, to: 0, label: "ANNOUNCE_REQUEST /live/" },
-    { from: 0, to: 1, label: "ANNOUNCE_OK" },
-    { from: 0, to: 1, label: "ANNOUNCE_START room-1" },
-    { from: 1, to: 0, label: "SUBSCRIBE /live/room-1 video" },
-    { note: "handler.ServeTrack(tw)" },
-    { from: 0, to: 1, label: "SUBSCRIBE_OK" },
-    { from: 0, to: 1, label: "GROUP 1: frames", stream: true },
-    { from: 0, to: 1, label: "GROUP 2: frames", stream: true },
-    { from: 0, to: 1, label: "SUBSCRIBE_END (tw.Close)" },
-    { from: 0, to: 1, label: "ANNOUNCE_END (ctx cancelled)" },
+    { from: 0, to: 1, label: "ANNOUNCE_START /live/room-1" },
+    { from: 1, to: 0, label: "SUBSCRIBE video" },
+    { from: 0, to: 1, label: "GROUP 41, 42, …", stream: true },
   ]}
 />
 

@@ -10,19 +10,12 @@ shuts them down. Its fields are listed on
 what they do.
 
 <Sequence
-  caption="A session's life on a server, ending in a graceful shutdown that moves the client to another server."
+  caption="On Shutdown the server sends GOAWAY; the client moves to the next server."
   participants={["Client", "Server", "Next server"]}
   steps={[
-    { from: 0, to: 1, label: "QUIC + TLS, then SETUP" },
-    { from: 1, to: 0, label: "SETUP" },
-    { note: "Handler.ServeMOQ(sess) serves the session" },
-    { note: "Server.Shutdown(ctx)" },
-    { from: 1, to: 0, label: "GOAWAY (NextSessionURI)" },
-    { note: "the client's Dialer calls OnGoaway(uri)" },
-    { from: 0, to: 2, label: "dial uri: QUIC + TLS, SETUP" },
-    { from: 2, to: 0, label: "SETUP" },
-    { from: 0, to: 1, label: "close the old session" },
-    { note: "Shutdown returns once every session has closed" },
+    { from: 0, to: 1, label: "SETUP" },
+    { from: 1, to: 0, label: "GOAWAY (next URI)" },
+    { from: 0, to: 2, label: "SETUP" },
   ]}
 />
 

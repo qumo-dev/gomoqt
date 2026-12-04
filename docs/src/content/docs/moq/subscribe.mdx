@@ -10,18 +10,13 @@ broadcasts with `Session.AcceptAnnounce`, subscribe to a track with `Session.Sub
 read its groups and frames from the returned `TrackReader`.
 
 <Sequence
-  caption="A subscription. SUBSCRIBE and the messages that answer it share one bidirectional stream; each group arrives on a unidirectional stream of its own."
+  caption="Subscribe, receive groups, update as you go."
   participants={["Subscriber", "Publisher"]}
   steps={[
-    { from: 0, to: 1, label: "SUBSCRIBE /live/room-1 video" },
-    { from: 1, to: 0, label: "SUBSCRIBE_OK (start group 41)" },
-    { from: 1, to: 0, label: "GROUP 41: frames", stream: true },
-    { from: 1, to: 0, label: "GROUP 42: frames", stream: true },
-    { from: 0, to: 1, label: "SUBSCRIBE_UPDATE (tr.Update)" },
-    { from: 1, to: 0, label: "SUBSCRIBE_DROP 43–44" },
-    { from: 1, to: 0, label: "GROUP 45: frames", stream: true },
-    { from: 1, to: 0, label: "SUBSCRIBE_END 46 (tw.Close)" },
-    { note: "or the subscriber ends it first: tr.Close closes the stream" },
+    { from: 0, to: 1, label: "SUBSCRIBE video" },
+    { from: 1, to: 0, label: "SUBSCRIBE_OK" },
+    { from: 1, to: 0, label: "GROUP 41, 42, …", stream: true },
+    { from: 0, to: 1, label: "SUBSCRIBE_UPDATE" },
   ]}
 />
 
@@ -108,17 +103,6 @@ start at. A nil config is the zero config.
 
 ### Redirects
 
-<Sequence
-  caption="A redirect within the session, which Subscribe follows by itself."
-  participants={["Subscriber", "Publisher"]}
-  steps={[
-    { from: 0, to: 1, label: "SUBSCRIBE /public/cam video" },
-    { from: 1, to: 0, label: "SUBSCRIBE_REDIRECT /acme/cam" },
-    { note: "CheckRedirect allows it" },
-    { from: 0, to: 1, label: "SUBSCRIBE /acme/cam video" },
-    { from: 1, to: 0, label: "SUBSCRIBE_OK" },
-  ]}
-/>
 
 A publisher may answer a subscription with a redirect instead of serving it. `Session.Subscribe` follows a redirect to another track on the same session by itself and returns the reader of the track it ended at: check `tr.BroadcastPath` and `tr.TrackName` to see which. A redirect to another session returns a `*moqt.RedirectError`; dial its `Redirect.URI` and subscribe there.
 

@@ -10,16 +10,11 @@ on the connection, so the subscriber can pick a rendition without a subscription
 with.
 
 <Sequence
-  caption="A probe. The PROBE messages in both directions share one bidirectional stream."
+  caption="Probe asks for a target bitrate and gets back what was measured."
   participants={["Subscriber", "Publisher"]}
   steps={[
-    { from: 1, to: 0, label: "SETUP (Probe capability)" },
-    { note: "without it, Probe returns ErrProbeNotSupported" },
     { from: 0, to: 1, label: "PROBE target 5 Mbps" },
-    { note: "the publisher's ProbeTargets() yields 5 Mbps" },
-    { from: 1, to: 0, label: "PROBE measured 4.2 Mbps, RTT" },
-    { from: 1, to: 0, label: "PROBE … (on change, or every ProbeMaxAge)" },
-    { from: 0, to: 1, label: "PROBE target 3 Mbps (Probe again)" },
+    { from: 1, to: 0, label: "PROBE measured 4.2 Mbps" },
   ]}
 />
 
