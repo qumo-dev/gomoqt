@@ -9,7 +9,7 @@ MoQ (Media over QUIC) delivers live media over QUIC and WebTransport. Publishers
 tracks, subscribers pick the ones they want, and relays fan them out. Each group of
 frames travels on its own stream, so a late or lost group never holds up the newest one.
 
-In gomoqt the protocol is the `moqt` package in Go and `@qumo/moq` in TypeScript.
+In gomoqt the protocol is `github.com/qumo-dev/gomoqt/moqt` in Go and `@qumo/moq` in TypeScript.
 
 ```go
 // Announce the broadcast /live/room-1 and answer every subscription to it.
