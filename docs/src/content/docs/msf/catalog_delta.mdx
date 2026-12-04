@@ -1,8 +1,12 @@
 ---
-title: "Catalog Delta"
+title: "Catalog deltas"
 ---
 
+import DeltaFigure from "../../../components/msf/DeltaFigure.astro";
+
 A `CatalogDelta` represents an incremental update to an existing catalog. Instead of resending the full track list, a delta carries `add`, `remove`, `clone` and `update` operations, plus the `generatedAt` timestamp every delta must have. A delta must not carry any other root catalog field (`version`, `isComplete`, `tracks`, `publishTracks`, `initDataList`).
+
+<DeltaFigure />
 
 ## Parse and Apply
 
