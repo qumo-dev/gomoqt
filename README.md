@@ -22,6 +22,7 @@ A Go implementation of Media over QUIC Transport (MOQT), specifically implementi
 - [Specification Compliance](#specification-compliance)
 - [Development](#development)
 - [Contributing](#contributing)
+- [Project & community](#project--community)
 - [License](#license)
 - [Acknowledgments](#acknowledgments)
 
@@ -131,6 +132,12 @@ We welcome contributions! Here's how you can help:
 5. Commit your changes (`git commit -m 'Add amazing feature'`).
 6. Push your branch (`git push origin feature/amazing-feature`).
 7. Open a Pull Request.
+
+## Project & community
+- **qumo** — gomoqt is the MoQ library under the [qumo](https://github.com/qumo-dev/qumo) relay.
+- **Managed relays** — [qumo deploy](https://qumo-deploy.com) runs qumo as a managed MoQ relay network, operated by FOALK, Inc. (株式会社FOALK).
+- **Kyoto Mitou** — 京都未踏クリエイター採択（QUMOプロジェクト）.
+- **Community** — questions and discussion on [Discord](https://discord.gg/u25j99S9cZ).
 
 ## License
 This project is licensed under the MIT License; see [LICENSE](LICENSE) for details.

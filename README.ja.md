@@ -22,6 +22,7 @@ Media over QUIC (MOQ) の Go 実装で、MOQ Lite 仕様に基づき QUIC 上で
 - [仕様準拠](#仕様準拠)
 - [開発](#開発)
 - [コントリビューション](#コントリビューション)
+- [プロジェクトとコミュニティ](#プロジェクトとコミュニティ)
 - [ライセンス](#ライセンス)
 - [付録](#付録)
 
@@ -132,6 +133,12 @@ mage help
 5. コミット (`git commit -m 'Add amazing feature'`)
 6. プッシュ (`git push origin feature/amazing-feature`)
 7. プルリクエストを作成
+
+## プロジェクトとコミュニティ
+- **qumo** — gomoqt は [qumo](https://github.com/qumo-dev/qumo) リレーの土台となる MoQ ライブラリです。
+- **マネージドリレー** — [qumo deploy](https://qumo-deploy.com) は qumo をマネージドな MoQ リレー網として提供するサービスで、株式会社FOALK が運営しています。
+- **京都未踏** — 京都未踏クリエイター採択（QUMOプロジェクト）。
+- **コミュニティ** — 質問や議論は [Discord](https://discord.gg/u25j99S9cZ) で。
 
 ## ライセンス
 本プロジェクトは MIT ライセンスです。詳細は [LICENSE](LICENSE) を参照してください。
