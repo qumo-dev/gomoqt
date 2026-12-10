@@ -1,7 +1,7 @@
 import { Session } from "./session.ts";
 import type { ConnectInit, TransportFactory } from "./options.ts";
 import { WebTransportSession } from "./internal/webtransport/mod.ts";
-import { ALPN, openWebSocketTransport } from "./transport.ts";
+import { ALPN, OFFERED_PROTOCOLS, openWebSocketTransport } from "./transport.ts";
 import { tryInOrder } from "./internal/try_in_order.ts";
 
 export { ALPN };
@@ -11,7 +11,7 @@ const DefaultWebTransportOptions: WebTransportOptions = {
 	congestionControl: "low-latency",
 	requireUnreliable: true,
 	// deno-lint-ignore no-explicit-any
-	...(({ protocols: [ALPN] }) as any),
+	...(({ protocols: [...OFFERED_PROTOCOLS] }) as any),
 };
 
 /**
@@ -58,6 +58,8 @@ const DefaultWebTransportOptions: WebTransportOptions = {
  * @param init - Connection init object (mux, onGoaway, transport, transportOptions, transportFactory).
  * @returns A ready-to-use {@link Session}.
  * @throws TypeError if `init.transport` is neither `"webtransport"` nor `"websocket"`.
+ * @throws Error whose `cause` is a {@link ProtocolMismatchError} when the server speaks none of
+ * the MOQ versions offered.
  */
 export async function connect(
 	url: string | URL,
@@ -117,12 +119,55 @@ async function open(
 			? session.ready
 			: Promise.race([session.ready, aborted(signal)]));
 		signal?.throwIfAborted();
+		checkNegotiated(session.protocol, offeredProtocols(transportOptions));
 		return session;
 	} catch (err) {
 		// Not awaited: a transport that is stuck would hold up the failure
 		// it is being closed for. close() settles its own errors.
 		session?.close().catch(() => {});
 		throw new Error(`failed to connect: ${err}`, { cause: err });
+	}
+}
+
+/** The MOQ versions `options` offers: its `protocols`, or {@link OFFERED_PROTOCOLS}. */
+function offeredProtocols(options: WebTransportOptions): readonly string[] {
+	const protocols: unknown = (options as { protocols?: unknown }).protocols;
+	return Array.isArray(protocols) ? protocols : OFFERED_PROTOCOLS;
+}
+
+/**
+ * Fails a session whose server picked a version that was not offered, or
+ * picked none while several were: the session would speak a version the
+ * server does not. A server that names no version while one was offered is
+ * taken to speak it, as servers that do not negotiate do.
+ *
+ * @throws ProtocolMismatchError
+ */
+function checkNegotiated(negotiated: string, offered: readonly string[]): void {
+	if (negotiated === "" ? offered.length <= 1 : offered.includes(negotiated)) return;
+	throw new ProtocolMismatchError(offered, negotiated);
+}
+
+/**
+ * Raised by {@link connect} when the server speaks none of the MOQ versions
+ * the client offered. Upgrade whichever side is behind.
+ */
+export class ProtocolMismatchError extends Error {
+	/** The versions the client offered, most preferred first. */
+	readonly offered: readonly string[];
+	/** The version the server picked; empty when it picked none. */
+	readonly negotiated: string;
+
+	/** Made by {@link connect}; `negotiated` is empty when the server picked none. */
+	constructor(offered: readonly string[], negotiated: string) {
+		super(
+			`moq: the server ${
+				negotiated === "" ? "picked no version" : `picked ${negotiated}`
+			}; the client offered ${offered.join(", ")}`,
+		);
+		this.name = "ProtocolMismatchError";
+		this.offered = [...offered];
+		this.negotiated = negotiated;
 	}
 }
 

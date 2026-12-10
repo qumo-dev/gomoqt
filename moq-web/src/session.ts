@@ -195,7 +195,11 @@ export class Session {
 	 * This is available after {@link ready} resolves and is useful for
 	 * diagnostics and version-gated application behavior.
 	 */
-	readonly protocol: string;
+	get protocol(): string {
+		// Read from the transport each time: WebTransport learns it only once
+		// ready, after this session is constructed.
+		return this.#webtransport.protocol;
+	}
 	#resolveClosed!: (info: MOQCloseInfo) => void;
 	#webtransport: StreamConn;
 	#ctx: Context;
@@ -243,7 +247,6 @@ export class Session {
 
 	constructor(options: SessionInit) {
 		this.#webtransport = options.transport;
-		this.protocol = this.#webtransport.protocol;
 		this.mux = options.mux ?? DefaultTrackMux;
 		this.#fetchHandler = options.fetchHandler;
 		this.#onGoaway = options.onGoaway;
