@@ -2,12 +2,13 @@
 #
 # gomoqt is a Go library: the tag itself is the release artifact (consumed via
 # `go get github.com/qumo-dev/gomoqt@vX.Y.Z`), so there is nothing to compile.
-# Release notes come from GitHub's auto-generator (`--generate-notes`), grouped
-# into sections by the label configuration in .github/release.yml.
+# The release notes are the tag's section of CHANGELOG.md plus the standard
+# links (.github/scripts/release-notes.sh; CONTRIBUTING.md, "Changelog and
+# release notes"), the same format as qumo's releases.
 #
-# Also runnable via workflow_dispatch (e.g. to re-publish a release or rebuild
-# its notes after fixing .github/release.yml) without re-pushing the tag, and
-# called by tag-release.yml for the tag it pushes.
+# Also runnable via workflow_dispatch (e.g. to re-publish a release or rewrite
+# its notes after fixing its CHANGELOG.md section on main) without re-pushing
+# the tag, and called by tag-release.yml for the tag it pushes.
 name: Release
 
 on:
@@ -46,19 +47,24 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Publishing release for $tag"
 
+      # Fails the release when CHANGELOG.md has no section for the tag.
+      - name: Write release notes
+        run: sh .github/scripts/release-notes.sh "${{ steps.tag.outputs.tag }}" > "$RUNNER_TEMP/release-notes.md"
+
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
           tag="${{ steps.tag.outputs.tag }}"
+          notes="$RUNNER_TEMP/release-notes.md"
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag already exists; regenerating notes."
-            gh release edit "$tag" --generate-notes
+            echo "Release $tag already exists; rewriting its notes."
+            gh release edit "$tag" --notes-file "$notes"
           else
             # --verify-tag fails the job if the tag does not point at a real commit.
             gh release create "$tag" \
-              --generate-notes \
+              --notes-file "$notes" \
               --verify-tag \
               --title "$tag"
           fi

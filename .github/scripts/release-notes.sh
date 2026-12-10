@@ -41,5 +41,4 @@ $section
 - **All changes:** $changes
 - **Community:** https://discord.gg/u25j99S9cZ
 - **Relay built on gomoqt:** https://github.com/qumo-dev/qumo
-- **Managed relays:** https://qumo-deploy.com
 EOF
