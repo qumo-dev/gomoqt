@@ -320,6 +320,18 @@ Deno.test({
 			await session.close();
 		});
 
+		await t.step("protocol follows the transport once it is ready", async () => {
+			const mock = new MockWebTransportSession({});
+			const session = new Session({ transport: mock });
+			// WebTransport learns its protocol in the handshake, after the
+			// session is made.
+			(mock as { protocol: string }).protocol = "moq-lite-06";
+			await session.ready;
+
+			assertEquals(session.protocol, "moq-lite-06");
+			await session.close();
+		});
+
 		await t.step("closed stays pending until close()", async () => {
 			const mock = new MockWebTransportSession({});
 			const session = new Session({ transport: mock });
