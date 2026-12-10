@@ -136,7 +136,7 @@ mage help
 
 ## プロジェクトとコミュニティ
 - **qumo** — gomoqt は [qumo](https://github.com/qumo-dev/qumo) リレーの土台となる MoQ ライブラリです。
-- **マネージドリレー** — [qumo deploy](https://qumo-deploy.com) は qumo をマネージドな MoQ リレー網として提供するサービスで、株式会社FOALK が運営しています。
+- **マネージドリレー** — [Qumo Deploy](https://qumo-deploy.com) は qumo をマネージドな MoQ リレー網として提供するサービスで、株式会社FOALK が運営しています。
 - **京都未踏** — 京都未踏クリエイター採択（QUMOプロジェクト）。
 - **コミュニティ** — 質問や議論は [Discord](https://discord.gg/u25j99S9cZ) で。
 
