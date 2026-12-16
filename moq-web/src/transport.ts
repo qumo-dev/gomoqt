@@ -4,6 +4,14 @@ import QMuxSession from "@moq/qmux";
 export const ALPN = "moq-lite-06";
 
 /**
+ * The MOQ versions a session offers, most preferred first: one for each
+ * version this library has a codec for. WebTransport offers them as
+ * application protocols, WebSocket as QMux subprotocols; the server picks
+ * one, which {@link Session.protocol} gives.
+ */
+export const OFFERED_PROTOCOLS: readonly string[] = [ALPN];
+
+/**
  * The QMux draft spoken over WebSocket. The WebSocket subprotocol names it
  * with the application protocol: `qmux-02.moq-lite-06`.
  */
@@ -57,8 +65,8 @@ export function isWebKit(userAgent: string): boolean {
  */
 export function openWebSocketTransport(url: string | URL): WebTransport {
 	return new QMuxSession(url, {
-		protocols: [ALPN],
-		versions: { [ALPN]: QMUX_VERSION },
+		protocols: [...OFFERED_PROTOCOLS],
+		versions: Object.fromEntries(OFFERED_PROTOCOLS.map((p) => [p, QMUX_VERSION])),
 		requireProtocol: true,
 	});
 }

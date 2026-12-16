@@ -1,4 +1,10 @@
-import { assertEquals, assertExists, assertRejects } from "@std/assert";
+import {
+	assertEquals,
+	assertExists,
+	assertInstanceOf,
+	assertRejects,
+	assertStringIncludes,
+} from "@std/assert";
 import { FakeTime } from "@std/testing/time";
 
 // Mock WebTransport for testing
@@ -73,7 +79,7 @@ class MockWebTransport implements WebTransport {
 	}
 }
 
-import { ALPN, Client, connect, connectAny } from "./client.ts";
+import { ALPN, Client, connect, connectAny, ProtocolMismatchError } from "./client.ts";
 import type { ConnectInit } from "./options.ts";
 
 Deno.test("connect - uses default WebTransport options", async () => {
@@ -171,6 +177,74 @@ Deno.test("connect - propagates transport errors", async () => {
 
 Deno.test("Client - ALPN constant is moq-lite-06", () => {
 	assertEquals(ALPN, "moq-lite-06");
+});
+
+/**
+ * A transport whose server picks `picked`, as WebTransport reports it: the
+ * protocol is empty until the handshake completes.
+ */
+class NegotiatingTransport extends MockWebTransport {
+	protocol = "";
+	constructor(url: string | URL, options: WebTransportOptions | undefined, picked: string) {
+		super(url, options);
+		this.ready = this.ready.then(() => {
+			this.protocol = picked;
+			return undefined;
+		});
+	}
+}
+
+Deno.test("connect offers moq-lite-06 and gives the version the server picked", async () => {
+	let offered: unknown;
+	const session = await connect("https://example.com", {
+		transportFactory: (u, o) => {
+			offered = (o as { protocols?: unknown }).protocols;
+			return new NegotiatingTransport(u, o, "moq-lite-06");
+		},
+	});
+	await session.close();
+
+	assertEquals(offered, ["moq-lite-06"]);
+	assertEquals(session.protocol, "moq-lite-06");
+});
+
+Deno.test("connect checks the version the server picks", async (t) => {
+	const cases: { name: string; offered?: string[]; picked: string; mismatch: boolean }[] = [
+		{ name: "a server that names none speaks the one offered", picked: "", mismatch: false },
+		{ name: "one offered, another picked", picked: "moq-lite-07", mismatch: true },
+		{
+			name: "several offered, one picked",
+			offered: ["moq-lite-07", "moq-lite-06"],
+			picked: "moq-lite-06",
+			mismatch: false,
+		},
+		{
+			name: "several offered, none picked",
+			offered: ["moq-lite-07", "moq-lite-06"],
+			picked: "",
+			mismatch: true,
+		},
+	];
+	for (const c of cases) {
+		await t.step(c.name, async () => {
+			const init: ConnectInit = {
+				transportOptions: c.offered ? ({ protocols: c.offered } as any) : undefined,
+				transportFactory: (u, o) => new NegotiatingTransport(u, o, c.picked),
+			};
+			if (!c.mismatch) {
+				const session = await connect("https://example.com", init);
+				await session.close();
+				return;
+			}
+			const offered = c.offered ?? ["moq-lite-06"];
+			const err = await assertRejects(() => connect("https://example.com", init), Error);
+			const cause = err.cause;
+			assertInstanceOf(cause, ProtocolMismatchError);
+			assertEquals(cause.offered, offered);
+			assertEquals(cause.negotiated, c.picked);
+			assertStringIncludes(cause.message, offered.join(", "));
+		});
+	}
 });
 
 // A transport whose handshake fails, as a full relay's refused upgrade does.

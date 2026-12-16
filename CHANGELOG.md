@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`ProtocolMismatchError` (`moq-web`).** `connect` and `connectAny` now fail a session whose server picked a MOQ version the client did not offer, or picked none while several were offered, instead of running a session the two ends speak differently. The error is the `cause` of the connect error and names the versions offered (`offered`) and the one picked (`negotiated`). A server that names no version while one was offered is still taken to speak it. The versions offered come from one list, `OFFERED_PROTOCOLS` in `transport.ts` (moq-lite-06 today), which WebTransport and the WebSocket subprotocol both use, so a later version is offered by adding its codec to that list.
+- **README: moving on GOAWAY (`moq-web`).** How to leave a relay that sends GOAWAY and connect where its URI, or the application's own discovery, says.
+
+### Fixed
+
+- **`Session.protocol` was always empty on WebTransport (`moq-web`).** It was read when the session was made, before the handshake that sets it. It is now read from the transport, so it gives the version the server picked once `ready` resolves, as documented.
+
 ### Changed
 
 - **docs:** The documentation site moves from Mintlify to [Starlight](https://starlight.astro.build) on Cloudflare Pages, from `https://gomoqt.mintlify.site/` to `https://gomoqt.pages.dev/`. The 27 pages move to `docs/src/content/docs/` with the Mintlify components converted to Starlight's (`<Columns>`/`<Card>` → `<CardGrid>`/`<Card>`/`<LinkCard>`, `<Tab>` → `<TabItem>`, `<Accordion>` → `<details>`, `<Steps>` keeps its numbered list, `<Note>`/`<Tip>` → asides); the sidebar moves from `docs.json` to `docs/astro.config.mjs`. The build fails on a broken internal link or anchor, and Cloudflare Pages builds a preview for every pull request (`.github/workflows/docs.yml` checks the build). Search is built in (Pagefind). The two in-repo references (`.github/ISSUE_TEMPLATE/config.yml`, `moqt/README.md`) follow.

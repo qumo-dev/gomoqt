@@ -56,6 +56,29 @@ const { session, url } = await connectAny([
 ]);
 ```
 
+### When the relay sends GOAWAY
+
+A relay going away sends GOAWAY, which calls `onGoaway` with the URI to move to, or an empty
+string when it names none. The session stays as it is: the application decides where to go.
+Leave the old session first, so a publisher is never live on two relays at once, then connect
+where the URI says or where your own discovery says, and publish or subscribe again there:
+
+```ts
+async function join(urls: string[]): Promise<void> {
+	const { session } = await connectAny(urls, {
+		onGoaway: async (uri) => {
+			await session.close();
+			await join(uri !== "" ? [uri] : await findRelays()); // findRelays: your discovery
+		},
+	});
+	await start(session); // your subscriptions and publications
+}
+```
+
+`session.protocol` is the MOQ version the relay picked. A relay that speaks none of the versions
+the client offers fails `connect` with a `ProtocolMismatchError` as the error's `cause`, naming
+what was offered and what the relay picked: upgrade whichever side is behind.
+
 ## Development
 
 This project uses Deno as its primary environment (TypeScript-native with built-in fmt/lint/test).
