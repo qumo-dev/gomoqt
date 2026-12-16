@@ -197,6 +197,32 @@ When submitting a pull request:
 5. **Breaking Changes**: Clearly mark any breaking changes
 6. **Changelog**: Add or update an entry in `CHANGELOG.md` describing your changes. A GitHub workflow enforces this requirement and will block the PR if `CHANGELOG.md` isn't modified.
 
+### Changelog and release notes
+
+A release's section of `CHANGELOG.md` is also its GitHub Release: the release workflow publishes the section as it is, followed by links to install, the docs, the full diff, Discord and qumo (`.github/scripts/release-notes.sh`; run it locally to preview). qumo uses the same format. The release PR, which turns `[Unreleased]` into `## [vX.Y.Z] - YYYY-MM-DD`, writes the section in this order:
+
+```markdown
+## [vX.Y.Z] - YYYY-MM-DD
+
+One or two sentences on what this release brings and who should upgrade.
+
+### Highlights
+
+- Up to three user-facing changes worth announcing, one line each.
+
+> **Breaking for …** what breaks, with up to three sub-bullets on how to move over.
+
+### Added
+### Changed
+### Removed
+### Fixed
+…
+```
+
+- **Summary and Highlights are written to be posted as they are** (an X post, the Discord announcement), so they stand alone: no PR numbers or "see above". Leave Highlights out of a release with nothing to announce, such as a dependency bump. Say in the summary when `@qumo/moq` ships at the same version.
+- **Breaking changes** get a `> **Breaking for …**` line after Highlights, and their entry below starts with **BREAKING:**.
+- **The change list** follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/): one `###` heading per type, in the order Added, Changed, Deprecated, Removed, Fixed, Security.
+- Public wording only: the Kyoto Mitou credit is 「京都未踏クリエイター採択（QUMOプロジェクト）」 verbatim, a release that mentions the managed service names it by its public site (https://qumo-deploy.com), and no release claims to be the first commercial MoQ operation in Japan.
 
 ### Testing Requirements
 

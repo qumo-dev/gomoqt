@@ -16,7 +16,7 @@ import (
 )
 
 // docsDir holds the msf pages of the documentation site.
-const docsDir = "../docs/msf"
+const docsDir = "../docs/src/content/docs/msf"
 
 // docBlockPattern matches a fenced code block and captures its language and
 // body.
