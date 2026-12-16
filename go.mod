@@ -11,7 +11,7 @@ require (
 	github.com/okdaichi/webtransport-go v0.13.0-okdaichi.7
 	github.com/quic-go/quic-go v0.66.0
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
