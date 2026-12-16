@@ -9,7 +9,7 @@ import (
 	"github.com/qumo-dev/gomoqt/msf"
 )
 
-// The bodies of these examples are also shown in docs/msf/*.mdx, in code
+// The bodies of these examples are also shown in docs/src/content/docs/msf/*.mdx, in code
 // blocks that start with "// Example: <name>". TestDocs_GoBlocksMatchExamples
 // keeps the two identical, so the documented code compiles and runs.
 
