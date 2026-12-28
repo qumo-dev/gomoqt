@@ -51,7 +51,7 @@ mage interop:go
   - **Поддержка Web** — поддержка браузеров с использованием WebTransport
   - **Нативная поддержка QUIC** — нативная поддержка QUIC через обёртки `quic`
 - **Гибкий дизайн зависимостей** — разделяет зависимости, такие как QUIC и WebTransport, позволяя использовать только необходимые компоненты
-- **Примеры и interop** — примеры приложений и набор interop в `examples/` и `cmd/interop` (broadcast, echo, relay, native_quic, interop сервер/клиент)
+- **Примеры и interop** — примеры приложений и набор interop в `examples/` и `cmd/interop` (broadcast, echo, interop сервер/клиент)
 
 ### Также см.
 - [moqt/](moqt/) — основной пакет (фреймы, сессии, мультиплексирование треков)
@@ -59,22 +59,20 @@ mage interop:go
 - [transport/](transport/) — интерфейсы транспортного уровня (StreamConn, Stream, SendStream, ReceiveStream)
 - [moqt/internal/](moqt/internal/) — внутренние адаптеры QUIC (`quicgo`) и WebTransport (`webtransportgo`)
 - [moq-web/](moq-web/) — реализация веб-клиента на TypeScript / WebTransport
-- [examples/](examples/) — образцы (broadcast, echo, native_quic, relay)
+- [examples/](examples/) — образцы (broadcast, echo)
 
 ## Компоненты
 - `moqt` — основной Go-пакет для протокола Media over QUIC (MOQ).
 - `msf` — пакет моделирования каталогов, дельт и таймлайнов MOQT Streaming Format.
 - `moq-web` — реализация для веб-клиента на TypeScript.
 - `cmd/interop` — сервер и клиенты для тестирования совместимости (Go/TypeScript).
-- `examples` — демонстрационные приложения (broadcast, echo, native_quic, relay).
+- `examples` — демонстрационные приложения (broadcast, echo).
 
 ## Примеры
 Каталог [examples](examples) содержит примеры приложений, демонстрирующих использование gomoqt:
 - **Interop Server и Client** (`cmd/interop/`): тестирование совместимости между различными реализациями MOQ
 - **Пример трансляции** (`examples/broadcast/`): демонстрация функциональности вещания
 - **Пример эхо-сервера** (`examples/echo/`): простой эхо-сервер и клиент
-- **Нативный QUIC** (`examples/native_quic/`): примеры прямых QUIC-подключений
-- **Релей** (`examples/relay/`): ретрансляция медиапотоков
 
 ## Документация
 - [GoDoc](https://pkg.go.dev/github.com/qumo-dev/gomoqt)

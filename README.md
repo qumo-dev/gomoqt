@@ -49,7 +49,7 @@ mage interop:go
   - **Web support** — Browser support using WebTransport
   - **QUIC native support** — Native QUIC support via `quic` wrappers
 - **Flexible dependency design** — Separates dependencies like QUIC and WebTransport, allowing use of only necessary components
-- **Examples & Interop** — Sample applications and interop suite in `examples/` and `cmd/interop` (broadcast, echo, relay, native_quic, interop server/client)
+- **Examples & Interop** — Sample applications and interop suite in `examples/` and `cmd/interop` (broadcast, echo, interop server/client)
 
 ### See also
 - [moqt/](moqt/) — core package (frames, session, track muxing)
@@ -57,22 +57,20 @@ mage interop:go
 - [transport/](transport/) — transport layer interfaces (StreamConn, Stream, SendStream, ReceiveStream)
 - [moqt/internal/](moqt/internal/) — internal QUIC (`quicgo`) and WebTransport (`webtransportgo`) adapters
 - [moq-web/](moq-web/) — TypeScript / WebTransport client implementation
-- [examples/](examples/) — sample apps (broadcast, echo, native_quic, relay)
+- [examples/](examples/) — sample apps (broadcast, echo)
 
 ## Components
 - `moqt` — Core Go package for Media over QUIC (MOQ) protocol.
 - `msf` — MOQT Streaming Format catalog, delta, and timeline modeling package.
 - `moq-web` — TypeScript implementation for the web client side.
 - `cmd/interop` — Interoperability server and clients (Go/TypeScript).
-- `examples` — Demonstration apps (broadcast, echo, native_quic, relay).
+- `examples` — Demonstration apps (broadcast, echo).
 
 ## Examples
 The [examples](examples) directory includes sample applications demonstrating how to use gomoqt:
 - **Interop Server and Client** (`cmd/interop/`): Interoperability testing between different MOQ implementations
 - **Broadcast Example** (`examples/broadcast/`): Broadcasting functionality demonstration
 - **Echo Example** (`examples/echo/`): Simple echo server and client implementation
-- **Native QUIC** (`examples/native_quic/`): Direct QUIC connection examples
-- **Relay** (`examples/relay/`): Relay functionality for media streaming
 
 ## Documentation
 - [GoDoc](https://pkg.go.dev/github.com/qumo-dev/gomoqt)

@@ -49,7 +49,7 @@ mage interop:go
   - **Web 支持** — 使用 WebTransport 支持浏览器
   - **原生 QUIC 支持** — 通过 `quic` 包装器提供原生 QUIC 支持
 - **灵活的依赖设计** — 将 QUIC、WebTransport 等依赖进行解耦,可按需启用或替换
-- **示例与互通测试** — 在 `examples/` 与 `cmd/interop` 中提供示例及互操作性测试集(broadcast、echo、relay、native_quic、interop 服务器/客户端)
+- **示例与互通测试** — 在 `examples/` 与 `cmd/interop` 中提供示例及互操作性测试集(broadcast、echo、interop 服务器/客户端)
 
 ### 另请参阅
 - [moqt/](moqt/) — 核心包(帧、会话、轨道复用)
@@ -57,22 +57,20 @@ mage interop:go
 - [transport/](transport/) — 传输层接口 (StreamConn, Stream, SendStream, ReceiveStream)
 - [moqt/internal/](moqt/internal/) — 内部 QUIC (`quicgo`) 和 WebTransport (`webtransportgo`) 适配器
 - [moq-web/](moq-web/) — TypeScript / WebTransport 客户端实现
-- [examples/](examples/) — 示例应用(广播、回显、原生 QUIC、中继)
+- [examples/](examples/) — 示例应用(广播、回显)
 
 ## 组件
 - `moqt` — 用于媒体传输(MOQ)协议的核心 Go 包。
 - `msf` — MOQT Streaming Format 目录、增量和时间线建模包。
 - `moq-web` — Web 客户端的 TypeScript 实现。
 - `cmd/interop` — 互操作性服务器和客户端(Go/TypeScript)。
-- `examples` — 演示应用(广播、回显、原生 QUIC、中继)。
+- `examples` — 演示应用(广播、回显)。
 
 ## 示例
 [examples](examples) 目录包含演示如何使用 gomoqt 的示例应用:
 - **互操作服务器和客户端**(`cmd/interop/`):不同 MOQ 实现之间的互操作性测试
 - **广播示例**(`examples/broadcast/`):广播功能演示
 - **回显示例**(`examples/echo/`):简单的回显服务器和客户端实现
-- **原生 QUIC**(`examples/native_quic/`):直接 QUIC 连接示例
-- **中继**(`examples/relay/`):媒体流中继实现示例
 
 ## 文档
 - [GoDoc](https://pkg.go.dev/github.com/qumo-dev/gomoqt)

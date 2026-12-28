@@ -48,7 +48,7 @@ mage interop:go    # Go-Client + Server
   - **Web-Unterstützung** — Browser-Unterstützung über WebTransport
   - **Native QUIC-Unterstützung** — Native QUIC-Unterstützung über `quic`-Wrapper
 - **Flexibles Dependency-Design** — Trennt Abhängigkeiten wie QUIC und WebTransport, ermöglicht Nutzung nur benötigter Komponenten
-- **Beispiele & Interop** — Beispielanwendungen und Interop-Suite in `examples/` und `cmd/interop` (broadcast, echo, relay, native_quic, Interop-Server/Client)
+- **Beispiele & Interop** — Beispielanwendungen und Interop-Suite in `examples/` und `cmd/interop` (broadcast, echo, Interop-Server/Client)
 
 ### Siehe auch
 - [moqt/](moqt/) — Kernpaket (Frames, Sessions, Track-Muxing)
@@ -56,22 +56,20 @@ mage interop:go    # Go-Client + Server
 - [transport/](transport/) — Transportschicht-Schnittstellen (StreamConn, Stream, SendStream, ReceiveStream)
 - [moqt/internal/](moqt/internal/) — interne QUIC- (`quicgo`) und WebTransport- (`webtransportgo`) Adapter
 - [moq-web/](moq-web/) — TypeScript / WebTransport Client-Implementierung
-- [examples/](examples/) — Beispiel-Apps (broadcast, echo, native_quic, relay)
+- [examples/](examples/) — Beispiel-Apps (broadcast, echo)
 
 ## Komponenten
 - `moqt` — zentrales Go-Paket für das Media over QUIC (MOQ)-Protokoll.
 - `msf` — MOQT Streaming Format: Katalog-, Delta- und Timeline-Modellierungspaket.
 - `moq-web` — TypeScript-Implementierung für Web-Clients.
 - `cmd/interop` — Interop-Server und -Clients (Go/TypeScript).
-- `examples` — Beispielanwendungen (broadcast, echo, native_quic, relay).
+- `examples` — Beispielanwendungen (broadcast, echo).
 
 ## Beispiele
 Das Verzeichnis [examples](examples) enthält Beispielanwendungen zur Nutzung von gomoqt:
 - **Interop Server und Client** (`cmd/interop/`): Interoperabilitätstests zwischen verschiedenen MOQ-Implementierungen
 - **Broadcast-Beispiel** (`examples/broadcast/`): Demonstration der Broadcast-Funktionalität
 - **Echo-Beispiel** (`examples/echo/`): Einfacher Echo-Server und -Client
-- **Native QUIC** (`examples/native_quic/`): Direkte QUIC-Verbindungen
-- **Relay** (`examples/relay/`): Weiterleitung von Medienströmen
 
 ## Dokumentation
 - [GoDoc](https://pkg.go.dev/github.com/qumo-dev/gomoqt)

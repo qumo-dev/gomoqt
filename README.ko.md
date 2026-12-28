@@ -49,7 +49,7 @@ mage interop:go
   - **웹 지원** — WebTransport를 사용한 브라우저 지원
   - **QUIC 네이티브 지원** — `quic` 래퍼를 통한 네이티브 QUIC 지원
 - **유연한 의존성 설계** — QUIC 및 WebTransport와 같은 의존성을 분리하여 필요한 구성 요소만 사용 가능
-- **예제 & Interop** — `examples/` 및 `cmd/interop`의 샘플 애플리케이션 및 상호 운용성 테스트 모음 (broadcast, echo, relay, native_quic, interop 서버/클라이언트)
+- **예제 & Interop** — `examples/` 및 `cmd/interop`의 샘플 애플리케이션 및 상호 운용성 테스트 모음 (broadcast, echo, interop 서버/클라이언트)
 
 ### 함께 보기
 - [moqt/](moqt/) — 핵심 패키지 (프레임, 세션, 트랙 멀티플렉싱)
@@ -57,22 +57,20 @@ mage interop:go
 - [transport/](transport/) — 전송 계층 인터페이스 (StreamConn, Stream, SendStream, ReceiveStream)
 - [moqt/internal/](moqt/internal/) — 내부 QUIC (`quicgo`) 및 WebTransport (`webtransportgo`) 어댑터
 - [moq-web/](moq-web/) — TypeScript / WebTransport 클라이언트 구현
-- [examples/](examples/) — 샘플 앱 (broadcast, echo, native_quic, relay)
+- [examples/](examples/) — 샘플 앱 (broadcast, echo)
 
 ## 구성 요소
 - `moqt` — Media over QUIC (MOQ) 프로토콜의 핵심 Go 패키지
 - `msf` — MOQT Streaming Format 카탈로그, 델타 및 타임라인 모델링 패키지
 - `moq-web` — 웹 클라이언트용 TypeScript 구현
 - `cmd/interop` — 상호 운용성 서버 및 클라이언트 (Go/TypeScript)
-- `examples` — 데모 애플리케이션 (broadcast, echo, native_quic, relay)
+- `examples` — 데모 애플리케이션 (broadcast, echo)
 
 ## 예제
 [examples](examples) 디렉토리에는 gomoqt 사용 방법을 보여주는 샘플 애플리케이션이 포함되어 있습니다:
 - **Interop 서버 및 클라이언트** (`cmd/interop/`): 다양한 MOQ 구현 간의 상호 운용성 테스트
 - **브로드캐스트 예제** (`examples/broadcast/`): 브로드캐스팅 기능 시연
 - **에코 예제** (`examples/echo/`): 간단한 에코 서버 및 클라이언트 구현
-- **네이티브 QUIC** (`examples/native_quic/`): 직접 QUIC 연결 예제
-- **릴레이** (`examples/relay/`): 미디어 스트리밍 릴레이 기능
 
 ## 문서
 - [GoDoc](https://pkg.go.dev/github.com/qumo-dev/gomoqt)
