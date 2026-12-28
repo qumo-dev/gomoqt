@@ -51,19 +51,9 @@ func (wrapper *connWrapper) LocalAddr() net.Addr {
 	return wrapper.conn.LocalAddr()
 }
 
-func (wrapper *connWrapper) OpenStream() (transport.Stream, error) {
-	stream, err := wrapper.conn.OpenStream()
-	return &rawQuicStream{stream: stream}, err
-}
-
 func (wrapper *connWrapper) OpenStreamSync(ctx context.Context) (transport.Stream, error) {
 	stream, err := wrapper.conn.OpenStreamSync(ctx)
 	return &rawQuicStream{stream: stream}, err
-}
-
-func (wrapper *connWrapper) OpenUniStream() (transport.SendStream, error) {
-	stream, err := wrapper.conn.OpenUniStream()
-	return &rawQuicSendStream{stream: stream}, err
 }
 
 func (wrapper *connWrapper) OpenUniStreamSync(ctx context.Context) (transport.SendStream, error) {

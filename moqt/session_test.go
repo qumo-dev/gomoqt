@@ -22,8 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newTestSession(conn StreamConn) *Session {
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+func newTestSession(conn transport.StreamConn) *Session {
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	markPeerSetupReceived(sess, message.ProbeLevelReport)
 	return sess
 }
@@ -60,9 +60,7 @@ func (noStatsConn) AcceptUniStream(context.Context) (transport.ReceiveStream, er
 func (noStatsConn) CloseWithError(transport.ConnErrorCode, string) error     { return nil }
 func (noStatsConn) Context() context.Context                                 { return context.Background() }
 func (noStatsConn) LocalAddr() net.Addr                                      { return &net.TCPAddr{} }
-func (noStatsConn) OpenStream() (transport.Stream, error)                    { return nil, io.EOF }
 func (noStatsConn) OpenStreamSync(context.Context) (transport.Stream, error) { return nil, io.EOF }
-func (noStatsConn) OpenUniStream() (transport.SendStream, error)             { return nil, io.EOF }
 func (noStatsConn) OpenUniStreamSync(context.Context) (transport.SendStream, error) {
 	return nil, io.EOF
 }
@@ -73,7 +71,7 @@ func TestNewSession(t *testing.T) {
 	conn := &fakeStreamConn{}
 	mux := NewTrackMux(0)
 
-	session := newSession(conn, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	session := newSession(conn, mux, nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer func() { _ = session.CloseWithError(NoError, "") }() // not actionable: the test is over
 
 	assert.Equal(t, mux, session.mux)
@@ -97,7 +95,7 @@ func TestNewSession_AuthHandler(t *testing.T) {
 			conn := &fakeStreamConn{}
 			conn.openStreams = []biStreamResult{{Err: io.EOF}}
 
-			session := newSession(conn, NewTrackMux(0), nil, nil, nil, tt.handler, nil, nil, sessionSetup{}, nil)
+			session := newSession(conn, NewTrackMux(0), nil, nil, nil, tt.handler, nil, nil, sessionSetup{})
 			defer func() { _ = session.CloseWithError(NoError, "") }() // not actionable: the test is over
 
 			assert.Equal(t, tt.wantScope, session.authHandler != nil)
@@ -118,7 +116,7 @@ func TestNewSessionConnectionState(t *testing.T) {
 }
 
 func TestNewSessionWithNilMux(t *testing.T) {
-	session := newSession(&fakeStreamConn{}, nil, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	session := newSession(&fakeStreamConn{}, nil, nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer func() { _ = session.CloseWithError(NoError, "") }() // not actionable: the test is over
 
 	assert.Equal(t, DefaultMux, session.mux, "should use DefaultMux when nil mux is provided")
@@ -126,15 +124,15 @@ func TestNewSessionWithNilMux(t *testing.T) {
 
 func TestNewSession_ConfigIsCloned(t *testing.T) {
 	conn := &fakeStreamConn{}
-	cfg := &Config{ProbeInterval: 50 * time.Millisecond}
+	cfg := &Config{SetupTimeout: 50 * time.Millisecond}
 
-	session := newSession(conn, nil, nil, cfg, nil, nil, nil, nil, sessionSetup{}, nil)
+	session := newSession(conn, nil, nil, cfg, nil, nil, nil, nil, sessionSetup{})
 	defer session.CloseWithError(InternalSessionErrorCode, "terminate reason")
 
 	// mutate the original after newSession
-	cfg.ProbeInterval = 999 * time.Second
+	cfg.SetupTimeout = 999 * time.Second
 
-	assert.Equal(t, 50*time.Millisecond, session.config.ProbeInterval,
+	assert.Equal(t, 50*time.Millisecond, session.config.SetupTimeout,
 		"session.config should not be affected by mutations to the original Config")
 }
 
@@ -742,7 +740,7 @@ func TestSession_Stats_NoTransport(t *testing.T) {
 	// noStatsConn does not implement probeStatsProvider.
 	// Transport-derived fields must be zero values.
 	conn := noStatsConn{}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
 	stats := sess.Stats()
@@ -781,7 +779,7 @@ func TestSession_LazyMonitor_NoGoroutineBeforeProbe(t *testing.T) {
 	// the live goroutine stacks — none should be blocked in bitrateTracker.monitor.
 	conn := &fakeStreamConn{}
 	conn.stats = quic.ConnectionStats{BytesSent: 1}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
 	// Let newSession's own goroutines (handleBiStreams, handleUniStreams) settle.
@@ -802,8 +800,7 @@ func TestSession_Stats_EstimatedBitrateUpdatedByLazySampling(t *testing.T) {
 	// Simulate ongoing traffic: each sample advances BytesSent by 100 kB so
 	// that BitrateTracker sees a non-zero byte delta.
 	conn.statsBytesSentStep = 100_000
-	cfg := &Config{ProbeInterval: 5 * time.Millisecond, ProbeMaxAge: 10 * time.Millisecond}
-	sess := newSession(conn, NewTrackMux(0), nil, cfg, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
 	assert.Eventually(t, func() bool {
@@ -852,7 +849,7 @@ func TestNewSession_ContextFromConnContext(t *testing.T) {
 	connCtx, kick := context.WithCancel(context.WithValue(context.Background(), connValueKey{}, "conn-value"))
 	defer kick()
 
-	session := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{ctx: connCtx}, nil)
+	session := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{ctx: connCtx})
 	assert.Equal(t, "conn-value", session.Context().Value(connValueKey{}))
 	kick()
 
@@ -888,7 +885,7 @@ func TestNewSession_WebTransportLifetime(t *testing.T) {
 			lifetime, cancelLifetime := context.WithCancelCause(context.Background())
 			defer cancelLifetime(nil)
 			session := newSession(&fakeStreamConn{parentCtx: transportCtx}, NewTrackMux(0), nil, nil, nil, nil, nil, nil,
-				sessionSetup{ctx: requestCtx, lifetime: lifetime}, nil)
+				sessionSetup{ctx: requestCtx, lifetime: lifetime})
 
 			cancelRequest()
 			require.NoError(t, session.Context().Err(), "the upgrade request's own cancellation doesn't end the session")
@@ -912,7 +909,7 @@ func TestSession_StreamContext(t *testing.T) {
 	connCtx := context.WithValue(context.Background(), connValueKey{}, "conn-value")
 
 	t.Run("carries the connection context's values", func(t *testing.T) {
-		session := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{ctx: connCtx}, nil)
+		session := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{ctx: connCtx})
 		stream, end := newStream()
 		defer end(nil)
 
@@ -923,7 +920,7 @@ func TestSession_StreamContext(t *testing.T) {
 		assert.NoError(t, ctx.Err())
 	})
 	t.Run("ends with the stream, keeping its cause", func(t *testing.T) {
-		session := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{ctx: connCtx}, nil)
+		session := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{ctx: connCtx})
 		stream, end := newStream()
 		ctx, cancel := session.streamContext(stream)
 		defer cancel()
@@ -938,7 +935,7 @@ func TestSession_StreamContext(t *testing.T) {
 	})
 	t.Run("ends with the session", func(t *testing.T) {
 		sessParent, endSession := context.WithCancel(connCtx)
-		session := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{ctx: sessParent}, nil)
+		session := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{ctx: sessParent})
 		stream, end := newStream()
 		defer end(nil)
 		ctx, cancel := session.streamContext(stream)
@@ -949,7 +946,7 @@ func TestSession_StreamContext(t *testing.T) {
 		assert.Error(t, ctx.Err(), "a child of the session's context ends with it at once")
 	})
 	t.Run("the server's cancel ends it after the handler", func(t *testing.T) {
-		session := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{ctx: connCtx}, nil)
+		session := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{ctx: connCtx})
 		stream, end := newStream()
 		defer end(nil)
 		ctx, cancel := session.streamContext(stream)
@@ -965,7 +962,7 @@ func TestSession_ProcessBiStream_Subscribe(t *testing.T) {
 	conn.openUniStreams = []sendStreamResult{{Stream: &fakeQUICSendStream{}}}
 
 	session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil,
-		sessionSetup{ctx: context.WithValue(context.Background(), connValueKey{}, "conn-value")}, nil)
+		sessionSetup{ctx: context.WithValue(context.Background(), connValueKey{}, "conn-value")})
 	blockHandler := make(chan struct{})
 	trackReady := make(chan *TrackWriter, 1)
 	session.mux.PublishFunc(context.Background(), BroadcastPath("/test/path"), func(tw *TrackWriter) {
@@ -1131,7 +1128,7 @@ func TestSession_ProcessBiStream_Fetch(t *testing.T) {
 	conn := &fakeStreamConn{}
 
 	session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil,
-		sessionSetup{ctx: context.WithValue(context.Background(), connValueKey{}, "conn-value")}, nil)
+		sessionSetup{ctx: context.WithValue(context.Background(), connValueKey{}, "conn-value")})
 
 	called := false
 	var gotReq *FetchRequest
@@ -1295,85 +1292,89 @@ func TestSession_Probe(t *testing.T) {
 	_ = session.CloseWithError(NoError, "")
 }
 
+// The probe loop runs on probeInterval, so the test runs in a synctest
+// bubble, where the wait for its first tick takes no real time.
 func TestSession_ProcessBiStream_Probe(t *testing.T) {
-	conn := &fakeStreamConn{}
-	conn.stats = quic.ConnectionStats{}
+	synctest.Test(t, func(t *testing.T) {
+		conn := &fakeStreamConn{}
+		conn.stats = quic.ConnectionStats{}
 
-	// Construct WITH the config — never mutate session.config after newSession:
-	// the lazily-started bitrate monitor reads probeInterval() concurrently.
-	session := newSession(conn, NewTrackMux(0), nil, &Config{ProbeInterval: 5 * time.Millisecond}, nil, nil, nil, nil, sessionSetup{}, nil)
+		session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 
-	probeStream := &fakeQUICStream{parentCtx: session.Context()}
+		probeStream := &fakeQUICStream{parentCtx: session.Context()}
 
-	probeWritten := make(chan struct{}, 10)
-	probeStream.writeNotify = probeWritten
+		probeWritten := make(chan struct{}, 10)
+		probeStream.writeNotify = probeWritten
 
-	// Subscriber sends StreamTypeProbe + ProbeMessage{Bitrate: targetBitrate}.
-	var incoming bytes.Buffer
-	require.NoError(t, message.StreamTypeProbe.Encode(&incoming))
-	require.NoError(t, message.ProbeMessage{Bitrate: 1000000}.Encode(&incoming))
-	data := incoming.Bytes()
-	// Stay readable until the session closes, so the stream remains registered.
-	probeStream.reads = []streamResult{{Data: data}, {Block: true}}
+		// Subscriber sends StreamTypeProbe + ProbeMessage{Bitrate: targetBitrate}.
+		var incoming bytes.Buffer
+		require.NoError(t, message.StreamTypeProbe.Encode(&incoming))
+		require.NoError(t, message.ProbeMessage{Bitrate: 1000000}.Encode(&incoming))
+		data := incoming.Bytes()
+		// Stay readable until the session closes, so the stream remains registered.
+		probeStream.reads = []streamResult{{Data: data}, {Block: true}}
 
-	done := make(chan struct{})
-	session.wg.Go(func() {
-		session.processBiStream(probeStream)
-		close(done)
+		done := make(chan struct{})
+		session.wg.Go(func() {
+			session.processBiStream(probeStream)
+			close(done)
+		})
+
+		// Wait for at least one write from the publisher.
+		select {
+		case <-probeWritten:
+		case <-time.After(200 * time.Millisecond):
+			t.Fatal("no probe message received")
+		}
+		assert.NotEmpty(t, decodeProbeMessages(t, probeStream.Written()),
+			"publisher should have written a decodable ProbeMessage")
+
+		_ = session.CloseWithError(NoError, "")
+		select {
+		case <-done:
+		case <-time.After(200 * time.Millisecond):
+			t.Fatal("processBiStream did not complete")
+		}
 	})
-
-	// Wait for at least one write from the publisher.
-	select {
-	case <-probeWritten:
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("no probe message received")
-	}
-	assert.NotEmpty(t, decodeProbeMessages(t, probeStream.Written()),
-		"publisher should have written a decodable ProbeMessage")
-
-	_ = session.CloseWithError(NoError, "")
-	select {
-	case <-done:
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("processBiStream did not complete")
-	}
 }
 
+// The probe loop resends after probeMaxAge, so the test runs in a synctest
+// bubble, where waiting out several of them takes no real time.
 func TestSession_ProcessBiStream_ProbeMultipleMessages(t *testing.T) {
-	conn := &fakeStreamConn{}
-	conn.stats = quic.ConnectionStats{}
+	synctest.Test(t, func(t *testing.T) {
+		conn := &fakeStreamConn{}
+		conn.stats = quic.ConnectionStats{}
 
-	session := newSession(conn, NewTrackMux(0), nil,
-		&Config{ProbeInterval: 5 * time.Millisecond, ProbeMaxAge: 15 * time.Millisecond},
-		nil, nil, nil, nil, sessionSetup{}, nil)
+		session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 
-	probeStream := &fakeQUICStream{parentCtx: session.Context()}
+		probeStream := &fakeQUICStream{parentCtx: session.Context()}
 
-	probeWritten := make(chan struct{}, 20)
-	probeStream.writeNotify = probeWritten
+		probeWritten := make(chan struct{}, 20)
+		probeStream.writeNotify = probeWritten
 
-	var incoming bytes.Buffer
-	require.NoError(t, message.StreamTypeProbe.Encode(&incoming))
-	require.NoError(t, message.ProbeMessage{Bitrate: 500000}.Encode(&incoming))
-	data := incoming.Bytes()
-	// Block after the data so the stream stays registered and
-	// runProbeResponder can keep writing measurements.
-	probeStream.reads = []streamResult{{Data: data}, {Block: true}}
+		var incoming bytes.Buffer
+		require.NoError(t, message.StreamTypeProbe.Encode(&incoming))
+		require.NoError(t, message.ProbeMessage{Bitrate: 500000}.Encode(&incoming))
+		data := incoming.Bytes()
+		// Block after the data so the stream stays registered and
+		// runProbeResponder can keep writing measurements.
+		probeStream.reads = []streamResult{{Data: data}, {Block: true}}
 
-	done := make(chan struct{})
-	session.wg.Go(func() {
-		session.processBiStream(probeStream)
-		close(done)
+		done := make(chan struct{})
+		session.wg.Go(func() {
+			session.processBiStream(probeStream)
+			close(done)
+		})
+
+		// Let multiple max-age-triggered sends accumulate.
+		time.Sleep(3 * probeMaxAge)
+
+		_ = session.CloseWithError(NoError, "")
+		<-done
+
+		assert.Greater(t, len(decodeProbeMessages(t, probeStream.Written())), 1,
+			"should have received multiple probe messages")
 	})
-
-	// Let multiple max-age-triggered sends accumulate.
-	time.Sleep(100 * time.Millisecond)
-
-	_ = session.CloseWithError(NoError, "")
-	<-done
-
-	assert.Greater(t, len(decodeProbeMessages(t, probeStream.Written())), 1,
-		"should have received multiple probe messages")
 }
 
 func TestSession_ProcessBiStream_ProbeTargets(t *testing.T) {
@@ -1612,7 +1613,7 @@ func TestSession_ProcessBiStream_ProbeUnsupported(t *testing.T) {
 	// never started.  handleProbeStream still registers the stream and reads
 	// PROBE messages; with no PROBE data it hits EOF immediately and returns nil.
 	conn := &noStatsConn{}
-	session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 
 	var incoming bytes.Buffer
 	require.NoError(t, message.StreamTypeProbe.Encode(&incoming))
@@ -2466,8 +2467,7 @@ func TestSession_ProbeMonitor_WritesBitrateBackOnInboundStream(t *testing.T) {
 	conn := &fakeStreamConn{stats: quic.ConnectionStats{BytesSent: 100_000}}
 	// Each sample advances BytesSent so measureBitrate sees a non-zero delta.
 	conn.statsBytesSentStep = 100_000
-	cfg := &Config{ProbeInterval: 5 * time.Millisecond, ProbeMaxAge: time.Hour, ProbeMaxDelta: 1000.0}
-	session := newSession(conn, NewTrackMux(0), nil, cfg, nil, nil, nil, nil, sessionSetup{}, nil)
+	session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	t.Cleanup(func() { _ = session.CloseWithError(NoError, "") })
 
 	// Inbound probe stream: StreamTypeProbe + one ProbeMessage, then block so
@@ -2509,7 +2509,7 @@ func TestSession_ProbeMonitor_WritesBitrateBackOnInboundStream(t *testing.T) {
 			}
 		}
 		return false
-	}, 500*time.Millisecond, 5*time.Millisecond)
+	}, 10*probeInterval, 5*time.Millisecond)
 }
 
 func TestSession_GetEstimatedBitrate_PassiveWhileMonitorRunning(t *testing.T) {
@@ -2520,7 +2520,7 @@ func TestSession_GetEstimatedBitrate_PassiveWhileMonitorRunning(t *testing.T) {
 
 	conn := &fakeStreamConn{}
 	conn.stats = quic.ConnectionStats{BytesSent: 1}
-	tr := newBitrateTracker(&Config{}, conn)
+	tr := newBitrateTracker(conn)
 	tr.monitorRunning.Store(true)
 	tr.estimatedBitrate.Store(4242)
 
@@ -2535,7 +2535,7 @@ func TestSession_GetEstimatedBitrate_LazySamplesWithoutMonitor(t *testing.T) {
 	// the first call sets the baseline (returns 0), the second measures a delta.
 	conn := &fakeStreamConn{}
 	conn.statsBytesSentStep = 100_000
-	tr := newBitrateTracker(&Config{}, conn)
+	tr := newBitrateTracker(conn)
 
 	assert.Zero(t, tr.getEstimatedBitrate(), "first sample sets the baseline")
 	time.Sleep(2 * time.Millisecond)
@@ -2543,7 +2543,7 @@ func TestSession_GetEstimatedBitrate_LazySamplesWithoutMonitor(t *testing.T) {
 }
 
 func TestBitrateTracker_Next_SameInstantKeepsEstimate(t *testing.T) {
-	tr := newBitrateTracker(&Config{}, nil)
+	tr := newBitrateTracker(nil)
 	now := time.Now()
 	tr.record(4242, now)
 	tr.next(quic.ConnectionStats{BytesSent: 1}, now) // the baseline
@@ -2567,7 +2567,7 @@ func TestSession_Probe_ConcurrentAccess(t *testing.T) {
 
 	conn.openStreams = []biStreamResult{{Stream: mockStream}}
 
-	session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	markPeerSetupReceived(session, message.ProbeLevelReport)
 
 	// Test concurrent access to Probe (receiving peer measurements)
@@ -2761,7 +2761,7 @@ func TestSession_HandleSubscribeStream_ServesPartialGroup(t *testing.T) {
 	var opened []*fakeQUICSendStream
 	var mu sync.Mutex
 	conn := &recordingUniConn{fakeStreamConn: &fakeStreamConn{}, opened: &opened, mu: &mu}
-	session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer session.CloseWithError(NoError, "")
 	served := make(chan struct{})
 	session.mux.PublishFunc(t.Context(), "/live", func(tw *TrackWriter) {
@@ -2873,7 +2873,7 @@ func TestSession_HandleSubscribeStream_Refusals(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			conn := &fakeStreamConn{}
-			session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+			session := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 			defer session.CloseWithError(NoError, "")
 			session.peerSetupReceived.Store(true)
 			session.peerHopID = tt.peerHop

@@ -79,7 +79,7 @@ class MockWebTransport implements WebTransport {
 	}
 }
 
-import { ALPN, Client, connect, connectAny, ProtocolMismatchError } from "./client.ts";
+import { ALPN, connect, connectAny, ProtocolMismatchError } from "./client.ts";
 import type { ConnectInit } from "./options.ts";
 
 Deno.test("connect - uses default WebTransport options", async () => {
@@ -142,21 +142,6 @@ Deno.test("connect opens the global WebTransport when given no transportFactory"
 	assertEquals(opened, ["https://example.com/moq"]);
 });
 
-Deno.test("Client.dial connects with the init it was made with", async () => {
-	const opened: string[] = [];
-	const client = new Client({
-		transportFactory: (u, o) => {
-			opened.push(String(u));
-			return new MockWebTransport(u, o);
-		},
-	});
-
-	const session = await client.dial("https://example.com");
-	await session.close();
-
-	assertEquals(opened, ["https://example.com"]);
-});
-
 Deno.test("connect - propagates transport errors", async () => {
 	class FailingTransport extends MockWebTransport {
 		constructor(url: string | URL, options?: WebTransportOptions) {
@@ -175,7 +160,7 @@ Deno.test("connect - propagates transport errors", async () => {
 	);
 });
 
-Deno.test("Client - ALPN constant is moq-lite-06", () => {
+Deno.test("ALPN constant is moq-lite-06", () => {
 	assertEquals(ALPN, "moq-lite-06");
 });
 

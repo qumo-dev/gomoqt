@@ -9,10 +9,7 @@ import (
 
 func TestConfig_Clone(t *testing.T) {
 	original := &Config{
-		SetupTimeout:  30 * time.Second,
-		ProbeInterval: 200 * time.Millisecond,
-		ProbeMaxAge:   5 * time.Second,
-		ProbeMaxDelta: 0.25,
+		SetupTimeout: 30 * time.Second,
 	}
 
 	cloned := original.Clone()

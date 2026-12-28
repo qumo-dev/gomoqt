@@ -248,7 +248,7 @@ func TestSession_handleGoawayStream_Violations(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			conn := &fakeStreamConn{}
-			sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{server: tt.server}, nil)
+			sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{server: tt.server})
 			defer sess.CloseWithError(NoError, "")
 
 			for _, g := range tt.goaways {
@@ -269,7 +269,7 @@ func TestSession_handleGoawayStream_Violations(t *testing.T) {
 
 func TestSession_handleGoawayStream_ServerAcceptsEmptyURI(t *testing.T) {
 	conn := &fakeStreamConn{}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{server: true}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{server: true})
 	defer sess.CloseWithError(NoError, "")
 
 	var goaway bytes.Buffer
@@ -281,7 +281,7 @@ func TestSession_handleGoawayStream_ServerAcceptsEmptyURI(t *testing.T) {
 
 func TestSession_handleGoawayStream_ResetStreamDoesNotCount(t *testing.T) {
 	conn := &fakeStreamConn{}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "")
 	reset := &transport.StreamError{ErrorCode: 1, Remote: true}
 	require.ErrorIs(t, sess.handleGoawayStream(&fakeQUICStream{reads: []streamResult{{Err: reset}}}), reset)

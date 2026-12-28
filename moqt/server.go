@@ -18,27 +18,6 @@ import (
 	"github.com/qumo-dev/gomoqt/transport"
 )
 
-// ServerCounters holds per-stage accept counters for diagnosing connection
-// pipeline bottlenecks (e.g. P>=3 scaling investigations). Each field is an
-// atomic counter incremented at the corresponding stage of the accept path.
-// A nil *ServerCounters is safe to use (increments are no-ops).
-type ServerCounters struct {
-	// QUICAccepts counts successful ln.Accept calls (QUIC handshake complete).
-	QUICAccepts atomic.Int64
-	// NativeSessions counts MoQ sessions created via handleNativeQUIC.
-	NativeSessions atomic.Int64
-	// BiStreamAccepts counts bidirectional streams accepted by handleBiStreams.
-	BiStreamAccepts atomic.Int64
-	// SubscribesReceived counts SUBSCRIBE messages decoded.
-	SubscribesReceived atomic.Int64
-	// SubscribesServed counts mux.serveTrack invocations.
-	SubscribesServed atomic.Int64
-	// AcceptErrors counts ln.Accept errors.
-	AcceptErrors atomic.Int64
-	// SubscribeErrors counts SUBSCRIBE decode failures.
-	SubscribeErrors atomic.Int64
-}
-
 // ListenAndServe starts a new Server bound to the specified address and TLS
 // configuration. It is a convenience helper that constructs a Server with the
 // provided settings and calls its ListenAndServe method.
@@ -142,7 +121,7 @@ func resolveWebTransportConfig(wtCfg *WebTransportConfig, quicCfg *quic.Config) 
 }
 
 type WebTransportServer interface {
-	ServeQUICConn(conn StreamConn) error
+	ServeQUICConn(conn transport.StreamConn) error
 	Close() error
 }
 
@@ -150,16 +129,9 @@ type WebTransportServer interface {
 // and default WebTransport stream limits.
 // By default, if the handler is nil, http.DefaultServeMux is used.
 func NewWebTransportServer(handler http.Handler) WebTransportServer {
-	return NewWebTransportServerWithConfig(handler, nil)
-}
-
-// NewWebTransportServerWithConfig creates a new WebTransportServer instance utilizing the optional HTTP handler
-// and specified WebTransport configuration. If config is nil, default WebTransport stream limits are used.
-func NewWebTransportServerWithConfig(handler http.Handler, config *WebTransportConfig) WebTransportServer {
-	wtConfig := resolveWebTransportConfig(config, nil)
 	return &webtransportgo.Server{
 		Handler: handler,
-		Config:  wtConfig,
+		Config:  resolveWebTransportConfig(nil, nil),
 	}
 }
 
@@ -170,9 +142,6 @@ func NewWebTransportServerWithConfig(handler http.Handler, config *WebTransportC
 // The server maintains active sessions and listeners and provides graceful
 // shutdown capabilities.
 type Server struct {
-	// Counters tracks per-stage accept pipeline counters. Nil is safe.
-	Counters *ServerCounters
-
 	// Address to listen on, in the form "host:port".
 	Addr string
 
@@ -191,7 +160,7 @@ type Server struct {
 
 	// ListenFunc is a function that creates a new QUIC listener
 	// If nil, the server will use quic.ListenAddrEarly from the quic-go library.
-	ListenFunc func(addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (QUICListener, error)
+	ListenFunc func(addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (transport.QUICListener, error)
 
 	// WebTransport server for handling WebTransport sessions.
 	// If nil, the server will use a default implementation.
@@ -233,10 +202,10 @@ type Server struct {
 	// to reconnect to a different server. If empty, no redirect URI is provided.
 	NextSessionURI string
 
-	ConnContext func(ctx context.Context, conn StreamConn) context.Context
+	ConnContext func(ctx context.Context, conn transport.StreamConn) context.Context
 
 	listenerMu    sync.RWMutex
-	listeners     map[QUICListener]struct{}
+	listeners     map[transport.QUICListener]struct{}
 	listenerGroup sync.WaitGroup
 
 	// connManager is nil once Close or Shutdown has taken it. Guarded by
@@ -254,11 +223,8 @@ type Server struct {
 
 func (s *Server) init() {
 	s.initOnce.Do(func() {
-		if s.Counters == nil {
-			s.Counters = new(ServerCounters)
-		}
 		s.shutdownCtx, s.shutdownCancel = context.WithCancel(context.Background())
-		s.listeners = make(map[QUICListener]struct{})
+		s.listeners = make(map[transport.QUICListener]struct{})
 		s.connManager = newConnManager()
 		if s.WebTransportServer == nil {
 			// Wire a WebTransportHandler built from the Server's fields so that,
@@ -309,7 +275,7 @@ type connLifetimeKey struct{}
 
 // ServeQUICListener accepts connections on the provided QUIC listener and handles them using the Server's configuration.
 // This runs until the listener is closed or the server shuts down.
-func (s *Server) ServeQUICListener(ln QUICListener) error {
+func (s *Server) ServeQUICListener(ln transport.QUICListener) error {
 	if s.shuttingDown() {
 		return ErrServerClosed
 	}
@@ -345,18 +311,11 @@ func (s *Server) ServeQUICListener(ln QUICListener) error {
 			if errors.Is(err, context.Canceled) {
 				return ErrServerClosed
 			}
-			if s.Counters != nil {
-				s.Counters.AcceptErrors.Add(1)
-			}
 			return fmt.Errorf("failed to accept QUIC connection: %w", err)
 		}
 
-		if s.Counters != nil {
-			s.Counters.QUICAccepts.Add(1)
-		}
-
 		// Handle connection in a goroutine
-		go func(conn StreamConn) {
+		go func(conn transport.StreamConn) {
 			_ = s.ServeQUICConn(conn)
 		}(conn)
 	}
@@ -364,7 +323,7 @@ func (s *Server) ServeQUICListener(ln QUICListener) error {
 
 // ServeQUICConn serves a single QUIC connection.
 // It detects whether the connection uses WebTransport or the native MOQ ALPN and dispatches to the appropriate handling logic for the session.
-func (s *Server) ServeQUICConn(conn StreamConn) error {
+func (s *Server) ServeQUICConn(conn transport.StreamConn) error {
 	if s.shuttingDown() {
 		return ErrServerClosed
 	}
@@ -406,7 +365,7 @@ func (s *Server) takeConnManager() *connManager {
 	return m
 }
 
-func (s *Server) connContext(ctx context.Context, conn StreamConn) context.Context {
+func (s *Server) connContext(ctx context.Context, conn transport.StreamConn) context.Context {
 	ctx = context.WithValue(ctx, serverContextKey, s.currentConnManager())
 
 	if s.ConnContext != nil {
@@ -419,11 +378,11 @@ func (s *Server) connContext(ctx context.Context, conn StreamConn) context.Conte
 	return ctx
 }
 
-// streamConnContext wraps a StreamConn to override its Context.
+// streamConnContext wraps a transport.StreamConn to override its Context.
 // It also delegates QUICConn() to the inner connection so that
 // webtransportgo.Server can extract the raw *quic.Conn.
 type streamConnContext struct {
-	StreamConn
+	transport.StreamConn
 	ctx context.Context
 }
 
@@ -481,9 +440,9 @@ type WebTransportHandler struct {
 	// Server.AuthHandler). Optional.
 	AuthHandler AuthHandler
 
-	// UpgradeFunc performs a custom upgrade from HTTP request to QUIC StreamConn.
+	// UpgradeFunc performs a custom upgrade from HTTP request to QUIC transport.StreamConn.
 	// If nil, the default WebTransport upgrader is used.
-	UpgradeFunc func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error)
+	UpgradeFunc func(w http.ResponseWriter, r *http.Request) (transport.WebTransportSession, error)
 
 	// FallbackHandler handles non-WebTransport requests (e.g., plain HTTP on the same endpoint).
 	// Optional; when nil, behavior is determined by the server’s default request handling.
@@ -493,7 +452,7 @@ type WebTransportHandler struct {
 	Logger *slog.Logger
 }
 
-func (u *WebTransportHandler) upgradeWebTransport(w http.ResponseWriter, r *http.Request) (WebTransportSession, error) {
+func (u *WebTransportHandler) upgradeWebTransport(w http.ResponseWriter, r *http.Request) (transport.WebTransportSession, error) {
 	if u.UpgradeFunc != nil {
 		return u.UpgradeFunc(w, r)
 	}
@@ -557,7 +516,7 @@ func (u *WebTransportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		lifetime = context.Background()
 	}
 	sess := newSession(conn, u.TrackMux, manager, u.Config, u.FetchHandler, u.AuthHandler, nil, u.Logger,
-		sessionSetup{path: requestPath(r), server: true, checkRedirect: u.CheckRedirect, ctx: r.Context(), lifetime: lifetime}, nil)
+		sessionSetup{path: requestPath(r), server: true, checkRedirect: u.CheckRedirect, ctx: r.Context(), lifetime: lifetime})
 	// Ensure the session is cleaned up (conn removed from the manager) when
 	// the Handler returns, even if it did not call CloseWithError itself (e.g.
 	// the peer closed the connection). Idempotent.
@@ -588,7 +547,7 @@ func (f HandleFunc) ServeMOQ(sess *Session) {
 // turn into a session is closed with an error code before it returns: no
 // Session owns it yet, so nothing else would close it, and the client would
 // otherwise hold it open without ever learning why.
-func (s *Server) handleNativeQUIC(conn StreamConn) error {
+func (s *Server) handleNativeQUIC(conn transport.StreamConn) error {
 	if s.Handler == nil {
 		_ = conn.CloseWithError(transport.ConnErrorCode(InternalSessionErrorCode), "no handler") // not actionable: the connection is being refused
 		return fmt.Errorf("no native QUIC handler configured")
@@ -615,10 +574,7 @@ func (s *Server) handleNativeQUIC(conn StreamConn) error {
 	// WebTransport's r.URL.RequestURI()) along with the decoded SETUP, so it seeds
 	// peer-probe state without re-reading the consumed stream.
 	sess := newSession(conn, s.TrackMux, s.currentConnManager(), s.Config, s.FetchHandler, s.AuthHandler, nil, s.Logger,
-		sessionSetup{path: path, server: true, checkRedirect: s.CheckRedirect, peerSetup: &sm, ctx: s.connContext(conn.Context(), conn)}, s.Counters)
-	if s.Counters != nil {
-		s.Counters.NativeSessions.Add(1)
-	}
+		sessionSetup{path: path, server: true, checkRedirect: s.CheckRedirect, peerSetup: &sm, ctx: s.connContext(conn.Context(), conn)})
 	// Clean up the session when the Handler returns (idempotent if the
 	// Handler already closed it), so the conn is removed from the manager.
 	defer sess.CloseWithError(NoError, "session ended")
@@ -650,7 +606,7 @@ func setupRequestURI(sm message.SetupMessage) (string, bool) {
 // stream on a native-QUIC connection) and returns the decoded SETUP message.
 // It must run before the Session is constructed so Session's handleUniStreams
 // deterministically sees only post-setup streams.
-func readClientSetup(conn StreamConn, timeout time.Duration) (message.SetupMessage, error) {
+func readClientSetup(conn transport.StreamConn, timeout time.Duration) (message.SetupMessage, error) {
 	ctx, cancel := context.WithTimeout(conn.Context(), timeout)
 	defer cancel()
 
@@ -778,7 +734,7 @@ func (s *Server) Close() error {
 	// draining the connManager. Previously this goroutine body was empty, so
 	// active connections were never closed and <-Done() hung forever (#181).
 	for _, conn := range connectionManager.drain() {
-		go func(conn StreamConn) {
+		go func(conn transport.StreamConn) {
 			_ = conn.CloseWithError(transport.ConnErrorCode(NoError), "server shutdown")
 		}(conn)
 	}
@@ -842,7 +798,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 	for _, conn := range connManager.drain() {
 		// Send goaway to sessions concurrently; log potential errors.
-		go func(conn StreamConn) {
+		go func(conn transport.StreamConn) {
 			err := s.goAway(ctx, conn)
 			if logger := s.Logger; logger != nil && err != nil {
 				logger.Error("error sending GOAWAY to connection during shutdown", "error", err)
@@ -889,7 +845,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // GoAwayTimeoutErrorCode once ctx ends, which also ends a GOAWAY that cannot
 // be opened or written, as to a client that stopped reading, and at once if
 // the GOAWAY cannot be sent.
-func (s *Server) goAway(ctx context.Context, conn StreamConn) error {
+func (s *Server) goAway(ctx context.Context, conn transport.StreamConn) error {
 	timeout := func() {
 		// not actionable: the connection is being abandoned either way.
 		_ = conn.CloseWithError(transport.ConnErrorCode(GoAwayTimeoutErrorCode), GoAwayTimeoutErrorCode.String())
@@ -906,7 +862,7 @@ func (s *Server) goAway(ctx context.Context, conn StreamConn) error {
 }
 
 // sendGoAway writes GOAWAY on a new bidirectional stream of conn.
-func (s *Server) sendGoAway(ctx context.Context, conn StreamConn) error {
+func (s *Server) sendGoAway(ctx context.Context, conn transport.StreamConn) error {
 	stream, err := conn.OpenStreamSync(ctx)
 	if err != nil {
 		return err
@@ -919,18 +875,18 @@ func (s *Server) sendGoAway(ctx context.Context, conn StreamConn) error {
 	return message.GoawayMessage{NewSessionURI: s.NextSessionURI}.Encode(stream)
 }
 
-func (s *Server) addListener(ln QUICListener) {
+func (s *Server) addListener(ln transport.QUICListener) {
 	s.listenerMu.Lock()
 	defer s.listenerMu.Unlock()
 
 	if s.listeners == nil {
-		s.listeners = make(map[QUICListener]struct{})
+		s.listeners = make(map[transport.QUICListener]struct{})
 	}
 	s.listeners[ln] = struct{}{}
 	s.listenerGroup.Add(1)
 }
 
-func (s *Server) removeListener(ln QUICListener) {
+func (s *Server) removeListener(ln transport.QUICListener) {
 	s.listenerMu.Lock()
 
 	_, ok := s.listeners[ln]

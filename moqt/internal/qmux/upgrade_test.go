@@ -101,12 +101,6 @@ func TestUpgrader_Upgrade(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "down", string(got))
 
-	// The non-blocking opens work once the handshake is done.
-	_, err = client.OpenStream() //nolint:staticcheck // deprecated in the interface, and still the adapter's to implement
-	require.NoError(t, err)
-	_, err = client.OpenUniStream() //nolint:staticcheck // deprecated in the interface, and still the adapter's to implement
-	require.NoError(t, err)
-
 	stats, ok := server.(interface {
 		ConnectionStats() transport.ConnectionStats
 	})
@@ -142,10 +136,6 @@ func TestSession_CloseWithError(t *testing.T) {
 	_, err = server.OpenStreamSync(ctx)
 	assert.ErrorAs(t, err, &appErr)
 	_, err = server.OpenUniStreamSync(ctx)
-	assert.ErrorAs(t, err, &appErr)
-	_, err = server.OpenStream() //nolint:staticcheck // deprecated in the interface, and still the adapter's to implement
-	assert.ErrorAs(t, err, &appErr)
-	_, err = server.OpenUniStream() //nolint:staticcheck // deprecated in the interface, and still the adapter's to implement
 	assert.ErrorAs(t, err, &appErr)
 }
 

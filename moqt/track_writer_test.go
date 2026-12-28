@@ -184,31 +184,6 @@ func TestTrackWriter_OpenGroup_AutoIncrement(t *testing.T) {
 	}
 }
 
-func TestTrackWriter_SkipGroups(t *testing.T) {
-	sender, _ := newRangeTestWriter(t, &SubscribeConfig{})
-
-	// First group
-	group1, err := sender.OpenGroup(context.Background())
-	assert.NoError(t, err)
-	assert.Equal(t, GroupSequence(1), group1.GroupSequence())
-
-	// Skip 3 groups (2, 3, 4)
-	sender.SkipGroups(3)
-
-	// Next group should be 5
-	group2, err := sender.OpenGroup(context.Background())
-	assert.NoError(t, err)
-	assert.Equal(t, GroupSequence(5), group2.GroupSequence())
-
-	// Skip 1 group (6)
-	sender.SkipGroups(1)
-
-	// Next should be 7
-	group3, err := sender.OpenGroup(context.Background())
-	assert.NoError(t, err)
-	assert.Equal(t, GroupSequence(7), group3.GroupSequence())
-}
-
 func TestTrackWriter_DropGroups(t *testing.T) {
 	sender, buf := newTrackWriterDropTestSender(t)
 
@@ -231,41 +206,6 @@ func TestTrackWriter_DropGroups(t *testing.T) {
 	require.NoError(t, okMsg.Decode(buf))
 	assert.Equal(t, uint64(5), okMsg.Group)
 	assert.Zero(t, buf.Len(), "no SUBSCRIBE_DROP should follow for a leading range")
-}
-
-func TestTrackWriter_DropNextGroups(t *testing.T) {
-	sender, buf := newTrackWriterDropTestSender(t)
-
-	group, err := sender.OpenGroup(context.Background())
-	require.NoError(t, err)
-	require.Equal(t, GroupSequence(1), group.GroupSequence())
-
-	err = sender.DropNextGroups(3, SubscribeErrorCodeInternal)
-	require.NoError(t, err)
-
-	group2, err := sender.OpenGroup(context.Background())
-	require.NoError(t, err)
-	require.Equal(t, GroupSequence(5), group2.GroupSequence())
-
-	// Read type prefix for SUBSCRIBE_OK
-	okType, err := buf.ReadByte()
-	require.NoError(t, err)
-	assert.Equal(t, byte(message.MessageTypeSubscribeOk), okType)
-
-	var okMsg message.SubscribeOkMessage
-	require.NoError(t, okMsg.Decode(buf))
-	assert.Equal(t, uint64(1), okMsg.Group)
-
-	// Read type prefix for SUBSCRIBE_DROP
-	dropType, err := buf.ReadByte()
-	require.NoError(t, err)
-	assert.Equal(t, byte(message.MessageTypeSubscribeDrop), dropType)
-
-	// SUBSCRIBE_DROP carries plain absolute sequences.
-	var dropMsg message.SubscribeDropMessage
-	require.NoError(t, dropMsg.Decode(buf))
-	assert.Equal(t, uint64(2), dropMsg.GroupStart)
-	assert.Equal(t, uint64(4), dropMsg.GroupEnd)
 }
 
 func TestTrackWriter_OpenGroupAt_AdvancesCounter(t *testing.T) {
@@ -355,15 +295,6 @@ func TestTrackWriter_DropGroups_InvalidRange(t *testing.T) {
 			assert.Zero(t, buf.Len(), "nothing is sent")
 		})
 	}
-}
-
-func TestTrackWriter_DropNextGroups_Zero(t *testing.T) {
-	sender, buf := newTrackWriterDropTestSender(t)
-
-	err := sender.DropNextGroups(0, SubscribeErrorCodeInternal)
-
-	assert.NoError(t, err)
-	assert.Zero(t, buf.Len(), "nothing is sent")
 }
 
 func TestTrackWriter_DropGroups_ContextCanceled(t *testing.T) {

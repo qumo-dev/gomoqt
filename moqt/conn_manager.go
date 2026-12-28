@@ -3,6 +3,8 @@ package moqt
 import (
 	"fmt"
 	"sync"
+
+	"github.com/qumo-dev/gomoqt/transport"
 )
 
 type connManager struct {
@@ -11,18 +13,18 @@ type connManager struct {
 	// connections to end: one that comes after would not be among them.
 	draining    bool
 	mu          sync.Mutex
-	connections map[StreamConn]struct{}
+	connections map[transport.StreamConn]struct{}
 
 	doneChan chan struct{}
 }
 
 func newConnManager() *connManager {
 	return &connManager{
-		connections: make(map[StreamConn]struct{}),
+		connections: make(map[transport.StreamConn]struct{}),
 	}
 }
 
-func (s *connManager) addConn(conn StreamConn) {
+func (s *connManager) addConn(conn transport.StreamConn) {
 	if conn == nil {
 		return
 	}
@@ -40,7 +42,7 @@ func (s *connManager) addConn(conn StreamConn) {
 // tracks reports whether conn is among the manager's connections. A
 // connection that came once the manager was draining is not: the shutdown
 // that drained it neither ends that connection nor waits for it.
-func (s *connManager) tracks(conn StreamConn) bool {
+func (s *connManager) tracks(conn transport.StreamConn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := s.connections[conn]
@@ -50,18 +52,18 @@ func (s *connManager) tracks(conn StreamConn) bool {
 // drain returns the connections for a shutdown to end, and takes no more:
 // a connection is either in what it returns or refused by addConn, so none
 // is left that the shutdown does not know of.
-func (s *connManager) drain() []StreamConn {
+func (s *connManager) drain() []transport.StreamConn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.draining = true
-	conns := make([]StreamConn, 0, len(s.connections))
+	conns := make([]transport.StreamConn, 0, len(s.connections))
 	for c := range s.connections {
 		conns = append(conns, c)
 	}
 	return conns
 }
 
-func (s *connManager) removeConn(conn StreamConn) {
+func (s *connManager) removeConn(conn transport.StreamConn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -87,10 +89,10 @@ func (s *connManager) countSessions() int {
 // be iterated while connections are concurrently added or removed (e.g. during
 // Server.Close/Shutdown, where closing a connection triggers removeConn on the
 // live map); iterating the map directly in those paths is a data race.
-func (s *connManager) conns() []StreamConn {
+func (s *connManager) conns() []transport.StreamConn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	conns := make([]StreamConn, 0, len(s.connections))
+	conns := make([]transport.StreamConn, 0, len(s.connections))
 	for c := range s.connections {
 		conns = append(conns, c)
 	}

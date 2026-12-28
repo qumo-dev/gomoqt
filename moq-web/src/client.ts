@@ -113,7 +113,6 @@ async function open(
 			fetchHandler: init?.fetchHandler,
 			onGoaway: init?.onGoaway,
 			checkRedirect: init?.checkRedirect,
-			options: init?.options,
 		});
 		await (signal === undefined
 			? session.ready
@@ -269,20 +268,4 @@ export async function connectAny(
 		{ attemptTimeout: attemptTimeout ?? DEFAULT_ATTEMPT_TIMEOUT, signal },
 	);
 	return { session: tried.value, url: tried.candidate.url, index: tried.index };
-}
-
-// Back-compat shim — kept so existing code compiled against the old Client
-// class still works. Deprecated: call {@link connect} directly.
-/** @deprecated Use {@link connect} instead. */
-export class Client {
-	#init: ConnectInit;
-
-	constructor(init?: ConnectInit) {
-		this.#init = { ...init };
-	}
-
-	/** @deprecated Use {@link connect} instead. */
-	dial(url: string | URL): Promise<Session> {
-		return connect(url, this.#init);
-	}
 }

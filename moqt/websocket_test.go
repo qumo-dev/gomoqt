@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/quic-go/quic-go"
+	"github.com/qumo-dev/gomoqt/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -248,7 +249,7 @@ func TestWebSocketHandler_ServeHTTP_UpgradeFunc(t *testing.T) {
 
 	var got *Session
 	handler := &WebSocketHandler{
-		UpgradeFunc: func(http.ResponseWriter, *http.Request) (WebTransportSession, error) {
+		UpgradeFunc: func(http.ResponseWriter, *http.Request) (transport.WebTransportSession, error) {
 			return conn, nil
 		},
 		Handler: HandleFunc(func(sess *Session) { got = sess }),
@@ -271,7 +272,7 @@ func TestDialer_Dial_WSSRoutesToDialWebSocket(t *testing.T) {
 			called := false
 			dialer := &Dialer{
 				Config: &Config{SetupTimeout: 50 * time.Millisecond},
-				DialWebSocketFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
+				DialWebSocketFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, transport.WebTransportSession, error) {
 					called = true
 					_, ok := ctx.Deadline()
 					assert.True(t, ok, "the dial is bounded by the setup timeout")
@@ -300,7 +301,7 @@ func TestDialer_Dial_WSSRoutesToDialWebSocket(t *testing.T) {
 func TestDialer_Dial_WebSocketError(t *testing.T) {
 	want := errors.New("refused")
 	dialer := &Dialer{
-		DialWebSocketFunc: func(context.Context, string, http.Header, *tls.Config, *quic.Config) (*http.Response, WebTransportSession, error) {
+		DialWebSocketFunc: func(context.Context, string, http.Header, *tls.Config, *quic.Config) (*http.Response, transport.WebTransportSession, error) {
 			return nil, nil, want
 		},
 	}
@@ -339,7 +340,7 @@ func TestWebSocketHandler_ServeHTTP_ConnContext(t *testing.T) {
 	defer cancel()
 
 	server := &Server{
-		ConnContext: func(ctx context.Context, _ StreamConn) context.Context {
+		ConnContext: func(ctx context.Context, _ transport.StreamConn) context.Context {
 			// It is given the request's context, values and all.
 			seen, _ := ctx.Value(key("request")).(string)
 			return context.WithValue(ctx, key("conn"), "saw "+seen)

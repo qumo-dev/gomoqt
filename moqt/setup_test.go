@@ -53,7 +53,7 @@ func TestSession_OpenSetupStream_QUICClientSendsPath(t *testing.T) {
 	conn, wait := collectSetupStream(t)
 
 	role := sessionSetup{path: "/live", sendPath: true}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, role, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, role)
 	defer sess.CloseWithError(NoError, "")
 
 	sm := decodeSetupBytes(t, wait())
@@ -67,7 +67,7 @@ func TestSession_OpenSetupStream_WebTransportClientOmitsPath(t *testing.T) {
 
 	// WebTransport: the path is known but sendPath is false → Path is omitted.
 	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil,
-		sessionSetup{path: "/live"}, nil)
+		sessionSetup{path: "/live"})
 	defer sess.CloseWithError(NoError, "")
 
 	sm := decodeSetupBytes(t, wait())
@@ -79,7 +79,7 @@ func TestSession_OpenSetupStream_WebTransportClientOmitsPath(t *testing.T) {
 func TestSession_OpenSetupStream_ServerOmitsPath(t *testing.T) {
 	conn, wait := collectSetupStream(t)
 
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "")
 
 	sm := decodeSetupBytes(t, wait())
@@ -114,7 +114,7 @@ func TestSession_HandleSetupStream(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			conn := &fakeStreamConn{}
-			sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+			sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 			defer sess.CloseWithError(NoError, "")
 
 			var buf bytes.Buffer
@@ -146,7 +146,7 @@ func TestSession_HandleSetupStream(t *testing.T) {
 
 func TestSession_HandleSetupStream_Duplicate(t *testing.T) {
 	conn := &fakeStreamConn{}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "")
 
 	encode := func() *fakeQUICReceiveStream {
@@ -173,7 +173,7 @@ func TestSession_HandleSetupStream_Duplicate(t *testing.T) {
 
 func TestSession_Probe_PeerWithoutProbeCapability(t *testing.T) {
 	conn := &fakeStreamConn{}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "")
 
 	markPeerSetupReceived(sess, message.ProbeLevelNone)
@@ -194,7 +194,7 @@ func TestSession_HandleSetupStream_Role(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			conn := &fakeStreamConn{}
-			sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{server: tt.server}, nil)
+			sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{server: tt.server})
 			defer sess.CloseWithError(NoError, "")
 
 			sm := message.SetupMessage{Parameters: []message.SetupParameter{{ID: message.SetupParamRole, Value: []byte{0x02}}}}
@@ -222,7 +222,7 @@ func TestSession_HandleSetupStream_Role(t *testing.T) {
 
 func TestSession_HandleSetupStream_CostAndHop(t *testing.T) {
 	conn := &fakeStreamConn{}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "")
 
 	var sm message.SetupMessage
@@ -252,7 +252,7 @@ func TestSession_OpenSetupStream_DeclaresHop(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setup := &fakeQUICSendStream{}
 			conn := &fakeStreamConn{openUniStreams: []sendStreamResult{{Stream: setup}}}
-			sess := newSession(conn, NewTrackMux(tt.hopID), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+			sess := newSession(conn, NewTrackMux(tt.hopID), nil, nil, nil, nil, nil, nil, sessionSetup{})
 			defer sess.CloseWithError(NoError, "")
 
 			require.Eventually(t, func() bool { return setup.Context().Err() != nil }, time.Second, time.Millisecond)

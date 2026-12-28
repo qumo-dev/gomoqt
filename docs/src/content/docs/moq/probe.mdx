@@ -53,15 +53,15 @@ for result := range sess.ProbeTargets() {
 Only one incoming probe stream is active at a time: a new one from the subscriber cancels the
 previous one.
 
-## Configuring probe behaviour
+## When the publisher reports
 
-The publisher's reporting loop is tuned with `moqt.Config`, on the `Dialer` or `Server`:
+The publisher's reporting loop is fixed, in `moqt` and `@qumo/moq` alike:
 
-| Field | Default | Meaning |
+| Setting | Value | Meaning |
 | :--- | :--- | :--- |
-| `ProbeInterval` | 100 ms | How often the publisher checks the measured bitrate. |
-| `ProbeMaxAge` | 10 s | The longest time between two reports, even without a change. |
-| `ProbeMaxDelta` | 0.10 | The fractional change that triggers a report sooner. |
+| Interval | 100 ms | How often the publisher checks the measured bitrate. |
+| Maximum age | 10 s | The longest time between two reports, even without a change. |
+| Change | 10% | The fractional change that triggers a report sooner. |
 
 ## Error handling
 

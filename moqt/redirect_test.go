@@ -144,7 +144,7 @@ func TestTrackWriter_Redirect_StreamFailures(t *testing.T) {
 }
 
 func TestSession_redirectAllowed_WaitsForSetupUntilCtx(t *testing.T) {
-	sess := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{server: true}, nil)
+	sess := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{server: true})
 	t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -227,7 +227,7 @@ func TestSession_redirectAllowed_PeerSetup(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			sess := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, &Config{SetupTimeout: 200 * time.Millisecond},
-				nil, nil, nil, nil, sessionSetup{server: true}, nil)
+				nil, nil, nil, nil, sessionSetup{server: true})
 			t.Cleanup(func() { _ = sess.CloseWithError(NoError, "") })
 
 			if tt.setupArrives {
@@ -252,7 +252,7 @@ func TestSession_redirectAllowed_PeerSetup(t *testing.T) {
 
 func TestSession_OpenSetupStream_AdvertisesRedirect(t *testing.T) {
 	conn, wait := collectSetupStream(t)
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "") //nolint:errcheck // not actionable: cleanup
 
 	sm := decodeSetupBytes(t, wait())
@@ -271,7 +271,7 @@ func TestSession_PeerFollowsRedirect(t *testing.T) {
 
 	for _, follows := range []bool{true, false} {
 		t.Run(fmt.Sprintf("Setup Stream, follows=%t", follows), func(t *testing.T) {
-			sess := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+			sess := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 			defer sess.CloseWithError(NoError, "") //nolint:errcheck // not actionable: cleanup
 			var buf bytes.Buffer
 			require.NoError(t, setup(follows).Encode(&buf))
@@ -284,7 +284,7 @@ func TestSession_PeerFollowsRedirect(t *testing.T) {
 		t.Run(fmt.Sprintf("native QUIC router, follows=%t", follows), func(t *testing.T) {
 			sm := setup(follows)
 			sess := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil,
-				sessionSetup{server: true, peerSetup: &sm}, nil)
+				sessionSetup{server: true, peerSetup: &sm})
 			defer sess.CloseWithError(NoError, "") //nolint:errcheck // not actionable: cleanup
 
 			assert.Equal(t, follows, sess.peerFollowsRedirect)

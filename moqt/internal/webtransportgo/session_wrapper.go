@@ -59,19 +59,9 @@ func (conn *sessionWrapper) LocalAddr() net.Addr {
 	return conn.sess.LocalAddr()
 }
 
-func (conn *sessionWrapper) OpenStream() (transport.Stream, error) {
-	stream, err := conn.sess.OpenStream()
-	return &streamWrapper{stream: stream}, err
-}
-
 func (conn *sessionWrapper) OpenStreamSync(ctx context.Context) (transport.Stream, error) {
 	stream, err := conn.sess.OpenStreamSync(ctx)
 	return &streamWrapper{stream: stream}, err
-}
-
-func (conn *sessionWrapper) OpenUniStream() (transport.SendStream, error) {
-	stream, err := conn.sess.OpenUniStream()
-	return &sendStreamWrapper{stream: stream}, err
 }
 
 func (conn *sessionWrapper) OpenUniStreamSync(ctx context.Context) (transport.SendStream, error) {
