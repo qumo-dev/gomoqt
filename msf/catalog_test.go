@@ -160,281 +160,6 @@ func TestParseCatalog_RejectsTrailingJSON(t *testing.T) {
 	assert.Contains(t, err.Error(), "after top-level value")
 }
 
-func TestParseCatalogDelta_ValidJSON(t *testing.T) {
-	input := []byte(`{
-		"generatedAt": 1, "deltaUpdate": [
-			{"op": "add", "tracks": [
-				{"name": "video", "packaging": "loc", "isLive": true}
-			]}
-		]
-	}`)
-
-	delta, err := ParseCatalogDelta(input)
-	require.NoError(t, err)
-	require.Len(t, delta.AddTracks, 1)
-	assert.Equal(t, "video", delta.AddTracks[0].Name)
-	assert.Equal(t, PackagingLOC, delta.AddTracks[0].Packaging)
-	require.NotNil(t, delta.AddTracks[0].IsLive)
-	assert.True(t, *delta.AddTracks[0].IsLive)
-	assert.Empty(t, delta.ExtraFields, "known members do not leak into ExtraFields")
-}
-
-func TestParseCatalogDelta_InvalidJSON(t *testing.T) {
-	input := []byte(`{
-		"generatedAt": 1, "deltaUpdate": [
-			{"op": "add", "tracks": [
-				{"name": "video", "packaging": "loc", "isLive": true
-			]}
-		]
-	}`)
-
-	_, err := ParseCatalogDelta(input)
-	require.Error(t, err)
-}
-
-func TestParseCatalogDelta_RejectsIndependentJSON(t *testing.T) {
-	_, err := ParseCatalogDelta([]byte(`{"version": "draft-02", "tracks": [{"name": "video", "packaging": "loc", "isLive": true}]}`))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "is not allowed in a delta catalog")
-}
-
-func TestParseCatalogDelta_RejectsTrailingJSON(t *testing.T) {
-	_, err := ParseCatalogDelta([]byte(`{"deltaUpdate":[{"op":"add","tracks":[{"name":"video","packaging":"loc","isLive":true}]}]} {"extra":2}`))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "after top-level value")
-}
-
-// Repeated same-type ops are legal and must accumulate, not
-// overwrite. encoding/json resets a destination slice before appending, so the
-// decoder must unmarshal into a fresh slice and append (see decodeDeltaOps).
-func TestParseCatalogDelta_RepeatedSameTypeOpsAccumulate(t *testing.T) {
-	delta, err := ParseCatalogDeltaString(`{
-		"generatedAt": 1, "deltaUpdate": [
-			{"op": "add", "tracks": [{"name": "a", "packaging": "loc", "isLive": true}]},
-			{"op": "remove", "tracks": [{"name": "old"}]},
-			{"op": "add", "tracks": [{"name": "b", "packaging": "loc", "isLive": true}]}
-		]
-	}`)
-	require.NoError(t, err)
-	require.Len(t, delta.AddTracks, 2)
-	assert.Equal(t, "a", delta.AddTracks[0].Name)
-	assert.Equal(t, "b", delta.AddTracks[1].Name)
-	require.Len(t, delta.RemoveTracks, 1)
-	assert.Equal(t, "old", delta.RemoveTracks[0].Name)
-}
-
-// TestCatalogApplyDelta_InterleavedOperations verifies interleaved same-type
-// operations apply in wire order, not grouped by type: remove, add, remove of
-// one track leaves it removed. Grouped, the second remove would run before the
-// add and fail on an unknown track.
-func TestCatalogApplyDelta_InterleavedOperations(t *testing.T) {
-	base := Catalog{
-		Version: CurrentVersion,
-		Tracks: []Track{
-			{Name: "video", Packaging: PackagingLOC, IsLive: new(true)},
-			{Name: "audio", Packaging: PackagingLOC, IsLive: new(true)},
-		},
-	}
-	delta, err := ParseCatalogDeltaString(`{
-		"generatedAt": 1, "deltaUpdate": [
-			{"op": "remove", "tracks": [{"name": "video"}]},
-			{"op": "add", "tracks": [{"name": "video", "packaging": "loc", "isLive": true}]},
-			{"op": "remove", "tracks": [{"name": "video"}]}
-		]
-	}`)
-	require.NoError(t, err)
-
-	updated, err := base.ApplyDelta(delta)
-
-	require.NoError(t, err)
-	require.Len(t, updated.Tracks, 1)
-	assert.Equal(t, "audio", updated.Tracks[0].Name)
-}
-
-// TestCatalogDelta_MarshalJSON_Operations verifies the encoded deltaUpdate
-// array keeps decoded operations in wire order, and that tracks added in code
-// beyond them follow as one operation of their kind.
-func TestCatalogDelta_MarshalJSON_Operations(t *testing.T) {
-	const wire = `{"deltaUpdate":[` +
-		`{"op":"remove","tracks":[{"name":"a"}]},` +
-		`{"op":"add","tracks":[{"isLive":true,"name":"a","packaging":"loc"}]},` +
-		`{"op":"remove","tracks":[{"name":"a"}]}]}`
-
-	tests := map[string]struct {
-		extend func(*CatalogDelta)
-		ops    []string
-	}{
-		"decoded":          {ops: []string{"remove", "add", "remove"}},
-		"extended in code": {extend: func(d *CatalogDelta) { d.AddTracks = append(d.AddTracks, Track{Name: "b"}) }, ops: []string{"remove", "add", "remove", "add"}},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			delta, err := ParseCatalogDeltaString(wire)
-			require.NoError(t, err)
-			if tt.extend != nil {
-				tt.extend(&delta)
-			}
-
-			data, err := json.Marshal(delta)
-			require.NoError(t, err)
-
-			var got struct {
-				DeltaUpdate []struct {
-					Op string `json:"op"`
-				} `json:"deltaUpdate"`
-			}
-			require.NoError(t, json.Unmarshal(data, &got))
-			ops := make([]string, 0, len(got.DeltaUpdate))
-			for _, op := range got.DeltaUpdate {
-				ops = append(ops, op.Op)
-			}
-			assert.Equal(t, tt.ops, ops)
-		})
-	}
-}
-
-func TestCatalogApplyDelta_CloneTrackInheritsParent(t *testing.T) {
-	base := Catalog{
-		Version: CurrentVersion,
-		Tracks: []Track{{
-			Name:        "video-1080",
-			Packaging:   PackagingLOC,
-			IsLive:      new(true),
-			Codec:       "av01",
-			Width:       new(int64(1920)),
-			Height:      new(int64(1080)),
-			Bitrate:     new(int64(5000000)),
-			RenderGroup: new(int64(1)),
-		}},
-	}
-	delta := CatalogDelta{
-		GeneratedAt: new(int64(1)),
-		CloneTracks: []TrackClone{{
-			Name:       "video-720",
-			Width:      new(int64(1280)),
-			Height:     new(int64(720)),
-			Bitrate:    new(int64(3000000)),
-			ParentName: "video-1080",
-		}},
-	}
-
-	updated, err := base.ApplyDelta(delta)
-	require.NoError(t, err)
-	require.Len(t, updated.Tracks, 2)
-	clone := updated.Tracks[1]
-	assert.Equal(t, "video-720", clone.Name)
-	assert.Equal(t, "av01", clone.Codec)
-	assert.Equal(t, int64(1280), *clone.Width)
-	assert.Equal(t, int64(720), *clone.Height)
-	assert.Equal(t, int64(3000000), *clone.Bitrate)
-	assert.Equal(t, int64(1), *clone.RenderGroup)
-}
-
-func TestCatalogApplyDelta_Errors(t *testing.T) {
-	tests := map[string]struct {
-		base         Catalog
-		delta        CatalogDelta
-		errorMessage string
-	}{
-		"remove unknown track": {
-			base: Catalog{
-				Version: CurrentVersion,
-				Tracks:  []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-			},
-			delta: CatalogDelta{
-				GeneratedAt:  new(int64(1)),
-				RemoveTracks: []TrackRef{{Name: "audio"}},
-			},
-			errorMessage: "cannot remove unknown track",
-		},
-		"clone unknown parent": {
-			base: Catalog{
-				Version: CurrentVersion,
-				Tracks:  []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-			},
-			delta: CatalogDelta{
-				GeneratedAt: new(int64(1)),
-				CloneTracks: []TrackClone{{Name: "audio", ParentName: "missing"}},
-			},
-			errorMessage: "cannot clone unknown parent track",
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			_, err := tt.base.ApplyDelta(tt.delta)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.errorMessage)
-		})
-	}
-}
-
-func TestCatalogApplyDelta_MergesMetadata(t *testing.T) {
-	generatedAt := int64(1234)
-	base := Catalog{
-		Version:          CurrentVersion,
-		DefaultNamespace: "live/demo",
-		Tracks:           []Track{{Namespace: "live/demo", Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-		ExtraFields:      map[string]json.RawMessage{"base": json.RawMessage(`true`)},
-	}
-	delta := CatalogDelta{
-		DefaultNamespace: "live/updated",
-		GeneratedAt:      &generatedAt,
-		ExtraFields:      map[string]json.RawMessage{"delta": json.RawMessage(`{"ok":true}`)},
-		AddTracks:        []Track{{Name: "audio", Packaging: PackagingLOC, IsLive: new(false)}},
-	}
-
-	updated, err := base.ApplyDelta(delta)
-	require.NoError(t, err)
-	assert.Equal(t, "live/updated", updated.DefaultNamespace)
-	require.NotNil(t, updated.GeneratedAt)
-	assert.Equal(t, generatedAt, *updated.GeneratedAt)
-	assert.False(t, updated.IsComplete)
-	assert.Contains(t, updated.ExtraFields, "base")
-	assert.Contains(t, updated.ExtraFields, "delta")
-	require.Len(t, updated.Tracks, 2)
-	assert.Equal(t, "audio", updated.Tracks[1].Name)
-}
-
-func TestCatalogApplyDelta_RejectsChangingDefaultNamespaceForInheritedTracks(t *testing.T) {
-	base := Catalog{
-		Version:          CurrentVersion,
-		DefaultNamespace: "live/demo",
-		Tracks: []Track{{
-			Name:      "video",
-			Packaging: PackagingLOC,
-			IsLive:    new(true),
-		}},
-	}
-	delta := CatalogDelta{
-		GeneratedAt:      new(int64(1)),
-		DefaultNamespace: "live/updated",
-		AddTracks: []Track{{
-			Namespace: "live/updated",
-			Name:      "audio",
-			Packaging: PackagingLOC,
-			IsLive:    new(false),
-		}},
-	}
-
-	_, err := base.ApplyDelta(delta)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot change default namespace")
-}
-
-func TestCatalogDeltaValidate_RemoveTracksRejectExtraFields(t *testing.T) {
-	var delta CatalogDelta
-	require.NoError(t, json.Unmarshal([]byte(`{
-		"generatedAt": 1, "deltaUpdate": [
-			{"op": "remove", "tracks": [{"name": "video", "codec": "av01"}]}
-		]
-	}`), &delta))
-
-	err := delta.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "remove track entries may contain only name and optional namespace")
-}
-
 func TestValidationError_EmptyProblems(t *testing.T) {
 	err := &ValidationError{}
 	assert.Equal(t, "msf: validation failed", err.Error())
@@ -590,153 +315,6 @@ func TestCatalogUnmarshalJSON_IsComplete(t *testing.T) {
 	assert.True(t, catalog.IsComplete)
 }
 
-func TestTrack_applyOverrides_AllFields(t *testing.T) {
-	base := Track{
-		Name:      "video",
-		Packaging: PackagingLOC,
-		IsLive:    new(true),
-	}
-
-	override := Track{
-		Namespace:     "live/new",
-		Name:          "audio",
-		Packaging:     PackagingCMAF,
-		EventType:     "scene",
-		Role:          RoleAudio,
-		IsLive:        new(false),
-		TargetLatency: new(int64(200)),
-		Label:         "SD",
-		RenderGroup:   new(int64(5)),
-		AltGroup:      new(int64(3)),
-		InitRef:       "init1",
-		Depends:       []Dependency{{TrackName: "sub"}},
-		TemporalID:    new(int64(2)),
-		SpatialID:     new(int64(0)),
-		Codec:         "opus",
-		MimeType:      "audio/opus",
-		Framerate:     new(int64(60)),
-		Timescale:     new(int64(48000)),
-		Bitrate:       new(int64(128000)),
-		Width:         new(int64(640)),
-		Height:        new(int64(480)),
-		SampleRate:    new(int64(44100)),
-		ChannelConfig: "mono",
-		DisplayWidth:  new(int64(640)),
-		DisplayHeight: new(int64(480)),
-		Language:      "ja",
-		TrackDuration: new(int64(60000)),
-	}
-
-	base.applyOverrides(override)
-
-	assert.Equal(t, "live/new", base.Namespace)
-	assert.Equal(t, "audio", base.Name)
-	assert.Equal(t, PackagingCMAF, base.Packaging)
-	assert.Equal(t, "scene", base.EventType)
-	assert.Equal(t, RoleAudio, base.Role)
-	require.NotNil(t, base.IsLive)
-	assert.False(t, *base.IsLive)
-	assert.Equal(t, int64(200), *base.TargetLatency)
-	assert.Equal(t, "SD", base.Label)
-	assert.Equal(t, int64(5), *base.RenderGroup)
-	assert.Equal(t, int64(3), *base.AltGroup)
-	assert.Equal(t, "init1", base.InitRef)
-	assert.Equal(t, []Dependency{{TrackName: "sub"}}, base.Depends)
-	assert.Equal(t, int64(2), *base.TemporalID)
-	assert.Equal(t, int64(0), *base.SpatialID)
-	assert.Equal(t, "opus", base.Codec)
-	assert.Equal(t, "audio/opus", base.MimeType)
-	assert.Equal(t, int64(60), *base.Framerate)
-	assert.Equal(t, int64(48000), *base.Timescale)
-	assert.Equal(t, int64(128000), *base.Bitrate)
-	assert.Equal(t, int64(640), *base.Width)
-	assert.Equal(t, int64(480), *base.Height)
-	assert.Equal(t, int64(44100), *base.SampleRate)
-	assert.Equal(t, "mono", base.ChannelConfig)
-	assert.Equal(t, int64(640), *base.DisplayWidth)
-	assert.Equal(t, int64(480), *base.DisplayHeight)
-	assert.Equal(t, "ja", base.Language)
-	assert.Equal(t, int64(60000), *base.TrackDuration)
-}
-
-func TestCatalogApplyDelta_AddDuplicateTrack(t *testing.T) {
-	base := Catalog{
-		Version: CurrentVersion,
-		Tracks:  []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-	}
-	delta := CatalogDelta{
-		GeneratedAt: new(int64(1)),
-		AddTracks:   []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(false)}},
-	}
-
-	_, err := base.ApplyDelta(delta)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot add duplicate track")
-}
-
-func TestCatalogApplyDelta_CloneDuplicateTrack(t *testing.T) {
-	base := Catalog{
-		Version: CurrentVersion,
-		Tracks: []Track{
-			{Name: "video", Packaging: PackagingLOC, IsLive: new(true)},
-			{Name: "video-copy", Packaging: PackagingLOC, IsLive: new(true)},
-		},
-	}
-	delta := CatalogDelta{
-		GeneratedAt: new(int64(1)),
-		CloneTracks: []TrackClone{{
-			Name:       "video-copy",
-			ParentName: "video",
-		}},
-	}
-
-	_, err := base.ApplyDelta(delta)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot clone into duplicate track")
-}
-
-func TestCatalogApplyDelta_CloneMissingName(t *testing.T) {
-	base := Catalog{
-		Version: CurrentVersion,
-		Tracks:  []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-	}
-	delta := CatalogDelta{
-		GeneratedAt: new(int64(1)),
-		CloneTracks: []TrackClone{{
-			Track:      Track{},
-			ParentName: "video",
-		}},
-	}
-
-	_, err := base.ApplyDelta(delta)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "name is required")
-}
-
-func TestCatalogApplyDelta_InvalidBaseCatalog(t *testing.T) {
-	base := Catalog{}
-	delta := CatalogDelta{
-		GeneratedAt: new(int64(1)),
-		AddTracks:   []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-	}
-
-	_, err := base.ApplyDelta(delta)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "catalog version is required")
-}
-
-func TestCatalogApplyDelta_InvalidDelta(t *testing.T) {
-	base := Catalog{
-		Version: CurrentVersion,
-		Tracks:  []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-	}
-	delta := CatalogDelta{}
-
-	_, err := base.ApplyDelta(delta)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "delta catalog must contain")
-}
-
 func TestDecodeOrderedObject_InvalidJSON(t *testing.T) {
 	tests := map[string]struct {
 		input        string
@@ -842,406 +420,10 @@ func TestTrackDuration_VODRoundTrip(t *testing.T) {
 	assert.Contains(t, string(data), `"trackDuration":120000`)
 }
 
-func TestCatalogDelta_Clone(t *testing.T) {
-	generatedAt := int64(5000)
-	delta := CatalogDelta{
-		DefaultNamespace: "live/demo",
-		GeneratedAt:      &generatedAt,
-		AddTracks:        []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-		RemoveTracks:     []TrackRef{{Name: "old", Namespace: "ns"}},
-		CloneTracks:      []TrackClone{{Track: Track{Name: "video-720"}, ParentName: "video-1080"}},
-		UpdateTracks:     []TrackUpdate{{Track: Track{Bitrate: new(int64(1))}, ParentName: "video"}},
-		ExtraFields:      map[string]json.RawMessage{"ext": json.RawMessage(`1`)},
-		ops:              []deltaOp{{kind: deltaOperationAdd, n: 1}, {kind: deltaOperationRemove, n: 1}, {kind: deltaOperationClone, n: 1}},
-	}
-
-	clone := delta.Clone()
-	assert.Equal(t, delta.DefaultNamespace, clone.DefaultNamespace)
-	require.NotNil(t, clone.GeneratedAt)
-	assert.Equal(t, generatedAt, *clone.GeneratedAt)
-	require.Len(t, clone.AddTracks, 1)
-	assert.Equal(t, "video", clone.AddTracks[0].Name)
-	require.Len(t, clone.RemoveTracks, 1)
-	assert.Equal(t, "old", clone.RemoveTracks[0].Name)
-	require.Len(t, clone.CloneTracks, 1)
-	assert.Equal(t, "video-720", clone.CloneTracks[0].Name)
-	require.Len(t, clone.UpdateTracks, 1)
-	assert.Equal(t, "video", clone.UpdateTracks[0].ParentName)
-	assert.Contains(t, clone.ExtraFields, "ext")
-	assert.Equal(t, []deltaOp{{kind: deltaOperationAdd, n: 1}, {kind: deltaOperationRemove, n: 1}, {kind: deltaOperationClone, n: 1}}, clone.ops)
-
-	// Mutating clone should not affect original.
-	clone.AddTracks[0].Name = "mutated"
-	assert.Equal(t, "video", delta.AddTracks[0].Name)
-	*clone.GeneratedAt = 1
-	assert.Equal(t, generatedAt, *delta.GeneratedAt)
-	*clone.UpdateTracks[0].Bitrate = 2
-	assert.Equal(t, int64(1), *delta.UpdateTracks[0].Bitrate)
-
-	clone.ops[0].kind = deltaOperationRemove
-	assert.Equal(t, []deltaOp{{kind: deltaOperationAdd, n: 1}, {kind: deltaOperationRemove, n: 1}, {kind: deltaOperationClone, n: 1}}, delta.ops)
-}
-
-func TestCatalogDelta_MarshalJSON_RoundTrip(t *testing.T) {
-	generatedAt := int64(42)
-	delta := CatalogDelta{
-		GeneratedAt: &generatedAt,
-		AddTracks:   []Track{{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}},
-		RemoveTracks: []TrackRef{{
-			Namespace: "live",
-			Name:      "old",
-		}},
-		CloneTracks: []TrackClone{{
-			Name: "video-720", Width: new(int64(1280)),
-			ParentName: "video-1080",
-		}},
-		ExtraFields: map[string]json.RawMessage{"custom": json.RawMessage(`true`)},
-	}
-
-	data, err := json.Marshal(delta)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"deltaUpdate"`)
-	assert.Contains(t, string(data), `"generatedAt":42`)
-	assert.NotContains(t, string(data), `"isComplete"`)
-	assert.Contains(t, string(data), `"op":"add"`)
-	assert.Contains(t, string(data), `"op":"remove"`)
-	assert.Contains(t, string(data), `"op":"clone"`)
-	assert.Contains(t, string(data), `"custom":true`)
-
-	var decoded CatalogDelta
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	require.NotNil(t, decoded.GeneratedAt)
-	assert.Equal(t, int64(42), *decoded.GeneratedAt)
-	require.Len(t, decoded.AddTracks, 1)
-	assert.Equal(t, "video", decoded.AddTracks[0].Name)
-	require.Len(t, decoded.RemoveTracks, 1)
-	assert.Equal(t, "old", decoded.RemoveTracks[0].Name)
-	require.Len(t, decoded.CloneTracks, 1)
-	assert.Equal(t, "video-720", decoded.CloneTracks[0].Name)
-	assert.Equal(t, "video-1080", decoded.CloneTracks[0].ParentName)
-}
-
-func TestCatalogDelta_MarshalJSON_EmptyDelta(t *testing.T) {
-	delta := CatalogDelta{}
-	data, err := json.Marshal(delta)
-	require.NoError(t, err)
-	assert.Equal(t, `{"deltaUpdate":[]}`, string(data))
-}
-
-func TestTrackRef_MarshalJSON_RoundTrip(t *testing.T) {
-	ref := TrackRef{
-		Namespace: "live/demo",
-		Name:      "video",
-	}
-
-	data, err := json.Marshal(ref)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"namespace":"live/demo"`)
-	assert.Contains(t, string(data), `"name":"video"`)
-
-	var decoded TrackRef
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	assert.Equal(t, "live/demo", decoded.Namespace)
-	assert.Equal(t, "video", decoded.Name)
-}
-
-func TestTrackRef_Clone(t *testing.T) {
-	ref := TrackRef{
-		Namespace: "live",
-		Name:      "video",
-		ExtraFields: map[string]json.RawMessage{
-			"x":      json.RawMessage(`[1, 2, 3]`),
-			"nilval": nil,
-		},
-	}
-
-	clone := ref.Clone()
-	assert.Equal(t, ref.Namespace, clone.Namespace)
-	assert.Equal(t, ref.Name, clone.Name)
-	assert.Contains(t, clone.ExtraFields, "x")
-	assert.Contains(t, clone.ExtraFields, "nilval")
-	assert.Nil(t, clone.ExtraFields["nilval"])
-
-	// Test byte slice deep copy: mutating clone's underlying slice should not affect original
-	clone.ExtraFields["x"][1] = '9'
-	assert.Equal(t, byte('1'), ref.ExtraFields["x"][1], "original byte slice should not be mutated")
-
-	// Test map shallow copy: re-assigning map entry should not affect original
-	clone.ExtraFields["y"] = json.RawMessage(`[4, 5, 6]`)
-	assert.NotContains(t, ref.ExtraFields, "y")
-}
-
-func TestTrackRef_ID(t *testing.T) {
-	tests := map[string]struct {
-		ref              TrackRef
-		defaultNamespace string
-		expected         TrackID
-	}{
-		"explicit namespace": {
-			ref:              TrackRef{Namespace: "live", Name: "video"},
-			defaultNamespace: "other",
-			expected:         TrackID{Namespace: "live", Name: "video"},
-		},
-		"inherits default": {
-			ref:              TrackRef{Name: "audio"},
-			defaultNamespace: "live/demo",
-			expected:         TrackID{Namespace: "live/demo", Name: "audio"},
-		},
-		"sentinel when both empty": {
-			ref:              TrackRef{Name: "data"},
-			defaultNamespace: "",
-			expected:         TrackID{Namespace: inheritedNamespaceSentinel, Name: "data"},
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, tt.ref.ID(tt.defaultNamespace))
-		})
-	}
-}
-
-func TestTrackClone_MarshalJSON_RoundTrip(t *testing.T) {
-	clone := TrackClone{
-		Name:       "video-720",
-		Width:      new(int64(1280)),
-		Height:     new(int64(720)),
-		Bitrate:    new(int64(3000000)),
-		ParentName: "video-1080",
-	}
-
-	data, err := json.Marshal(clone)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"parentName":"video-1080"`)
-	assert.Contains(t, string(data), `"name":"video-720"`)
-
-	var decoded TrackClone
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	assert.Equal(t, "video-720", decoded.Name)
-	assert.Equal(t, "video-1080", decoded.ParentName)
-	require.NotNil(t, decoded.Width)
-	assert.Equal(t, int64(1280), *decoded.Width)
-}
-
-func TestTrackClone_MarshalJSON(t *testing.T) {
-	t.Run("with parent name", func(t *testing.T) {
-		clone := TrackClone{
-			Name:       "video-720",
-			ParentName: "video-1080",
-		}
-		data, err := clone.MarshalJSON()
-		require.NoError(t, err)
-		assert.JSONEq(t, `{"name":"video-720","parentName":"video-1080"}`, string(data))
-	})
-
-	t.Run("without parent name", func(t *testing.T) {
-		clone := TrackClone{
-			Name: "video-720",
-		}
-		data, err := clone.MarshalJSON()
-		require.NoError(t, err)
-		assert.JSONEq(t, `{"name":"video-720"}`, string(data))
-	})
-}
-
-func TestTrackClone_Clone(t *testing.T) {
-	original := TrackClone{
-		Name:  "video-720",
-		Codec: "av01",
-		ExtraFields: map[string]json.RawMessage{
-			"x": json.RawMessage(`[1, 2, 3]`),
-		},
-		ParentName: "video-1080",
-	}
-
-	clone := original.Clone()
-	assert.Equal(t, "video-720", clone.Name)
-	assert.Equal(t, "video-1080", clone.ParentName)
-	assert.Equal(t, "av01", clone.Codec)
-	assert.Contains(t, clone.ExtraFields, "x")
-
-	// Test byte slice deep copy
-	clone.ExtraFields["x"][1] = '9'
-	assert.Equal(t, byte('1'), original.ExtraFields["x"][1], "original byte slice should not be mutated")
-
-	clone.Name = "mutated"
-	assert.Equal(t, "video-720", original.Name)
-}
-
-func TestTrackClone_Validate(t *testing.T) {
-	tests := map[string]struct {
-		clone          TrackClone
-		expectedErrors []string
-	}{
-		"valid": {
-			clone:          TrackClone{Track: Track{Name: "video-720"}, ParentName: "video-1080"},
-			expectedErrors: nil,
-		},
-		"missing name": {
-			clone:          TrackClone{Track: Track{}, ParentName: "parent"},
-			expectedErrors: []string{"test: name is required"},
-		},
-		"missing parentName": {
-			clone:          TrackClone{Track: Track{Name: "video"}},
-			expectedErrors: []string{"test: parentName is required for clone tracks"},
-		},
-		"missing both": {
-			clone:          TrackClone{Track: Track{}},
-			expectedErrors: []string{"test: name is required", "test: parentName is required for clone tracks"},
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			problems := tt.clone.Validate("test")
-			if len(tt.expectedErrors) == 0 {
-				require.Empty(t, problems)
-			} else {
-				require.Equal(t, tt.expectedErrors, problems)
-			}
-		})
-	}
-}
-
-func TestCatalogDeltaValidate_Valid(t *testing.T) {
-	delta := CatalogDelta{
-		GeneratedAt: new(int64(1)),
-		AddTracks: []Track{
-			{Name: "video", Packaging: PackagingLOC, IsLive: new(true)},
-		},
-	}
-	require.NoError(t, delta.Validate())
-}
-
-func TestCatalogDeltaValidate_Errors(t *testing.T) {
-	tests := map[string]struct {
-		delta        CatalogDelta
-		errorMessage string
-	}{
-		"missing operations": {
-			delta:        CatalogDelta{},
-			errorMessage: "delta catalog must contain at least one add, remove, clone, or update track",
-		},
-		"add track invalid": {
-			delta: CatalogDelta{
-				GeneratedAt: new(int64(1)),
-				AddTracks:   []Track{{Packaging: PackagingLOC}}, // missing name
-			},
-			errorMessage: "add[0]: name is required",
-		},
-		"remove track invalid": {
-			delta: CatalogDelta{
-				GeneratedAt:  new(int64(1)),
-				RemoveTracks: []TrackRef{{Namespace: "ns"}}, // missing name
-			},
-			errorMessage: "remove[0]: name is required",
-		},
-		"clone track invalid": {
-			delta: CatalogDelta{
-				GeneratedAt: new(int64(1)),
-				CloneTracks: []TrackClone{{Name: "video"}}, // missing parentName
-			},
-			errorMessage: "clone[0]: parentName is required for clone tracks",
-		},
-		"multiple invalid": {
-			delta: CatalogDelta{
-				GeneratedAt:  new(int64(1)),
-				AddTracks:    []Track{{Packaging: PackagingLOC}}, // missing name
-				RemoveTracks: []TrackRef{{Namespace: "ns"}},      // missing name
-			},
-			errorMessage: "add[0]: name is required",
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			err := tt.delta.Validate()
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.errorMessage)
-		})
-	}
-}
-
-func TestCatalogDelta_UnmarshalJSON_MissingDeltaUpdate(t *testing.T) {
-	_, err := ParseCatalogDelta([]byte(`{"addTracks":[{"name":"video","packaging":"loc","isLive":true}]}`))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "delta catalog must include a deltaUpdate array")
-}
-
-func TestCatalogDelta_UnmarshalJSON_DeltaUpdateFalse(t *testing.T) {
-	_, err := ParseCatalogDelta([]byte(`{"deltaUpdate":false}`))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "deltaUpdate must be an array of operation objects")
-}
-
-func TestCatalogDelta_UnmarshalJSON_CloneTracks(t *testing.T) {
-	input := `{
-		"generatedAt": 1, "deltaUpdate": [
-			{"op": "clone", "tracks": [{"name": "video-720", "parentName": "video-1080", "width": 1280}]}
-		]
-	}`
-
-	delta, err := ParseCatalogDeltaString(input)
-	require.NoError(t, err)
-	require.Len(t, delta.CloneTracks, 1)
-	assert.Equal(t, "video-720", delta.CloneTracks[0].Name)
-	assert.Equal(t, "video-1080", delta.CloneTracks[0].ParentName)
-	require.NotNil(t, delta.CloneTracks[0].Width)
-	assert.Equal(t, int64(1280), *delta.CloneTracks[0].Width)
-}
-
-func TestTrackRef_MarshalJSON_ExtraFields(t *testing.T) {
-	ref := TrackRef{
-		Name: "video",
-		ExtraFields: map[string]json.RawMessage{
-			"customField": json.RawMessage(`"customValue"`),
-		},
-	}
-
-	data, err := json.Marshal(ref)
-	require.NoError(t, err)
-
-	var decoded map[string]any
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	assert.Equal(t, "video", decoded["name"])
-	assert.Equal(t, "customValue", decoded["customField"])
-}
-
-func TestTrackRef_MarshalJSON_NameOnly(t *testing.T) {
-	ref := TrackRef{Name: "video"}
-
-	data, err := json.Marshal(ref)
-	require.NoError(t, err)
-
-	var decoded map[string]any
-	require.NoError(t, json.Unmarshal(data, &decoded))
-	assert.Equal(t, "video", decoded["name"])
-	_, hasNS := decoded["namespace"]
-	assert.False(t, hasNS)
-}
-
 func TestTrack_Clone_NilBoolPtr(t *testing.T) {
 	track := Track{Name: "video", Packaging: PackagingLOC} // IsLive nil
 	clone := track.Clone()
 	assert.Nil(t, clone.IsLive)
-}
-
-func TestTrackRef_Clone_NilExtraFields(t *testing.T) {
-	ref := TrackRef{Name: "video"} // ExtraFields nil
-	clone := ref.Clone()
-	assert.NotNil(t, clone.ExtraFields)
-	assert.Empty(t, clone.ExtraFields)
-}
-
-func TestCatalogDelta_Clone_NilSlices(t *testing.T) {
-	delta := CatalogDelta{
-		GeneratedAt: new(int64(1)),
-		AddTracks:   nil, RemoveTracks: nil, CloneTracks: nil,
-	}
-	clone := delta.Clone()
-	assert.Nil(t, clone.AddTracks)
-	assert.Nil(t, clone.RemoveTracks)
-	assert.Nil(t, clone.CloneTracks)
 }
 
 func TestTrackUnmarshalJSON_InvalidJSON(t *testing.T) {
@@ -1324,222 +506,6 @@ func TestDecodeOrderedObject_TrailingGarbage(t *testing.T) {
 	// Non-JSON trailing bytes cause a non-EOF error on the second token read.
 	_, err := decodeOrderedObject([]byte(`{"version": "draft-02"}abc`))
 	require.Error(t, err)
-}
-
-func TestCatalogDelta_UnmarshalJSON_FieldErrors(t *testing.T) {
-	tests := map[string]struct {
-		input string
-	}{
-		"bad generatedAt":  {`{"generatedAt": 1, "deltaUpdate": [{"op":"add","tracks":[]}], "generatedAt": "not-a-number"}`},
-		"bad addTracks":    {`{"generatedAt": 1, "deltaUpdate": [{"op":"add","tracks":"not-an-array"}]}`},
-		"bad removeTracks": {`{"generatedAt": 1, "deltaUpdate": [{"op":"remove","tracks":"not-an-array"}]}`},
-		"bad cloneTracks":  {`{"generatedAt": 1, "deltaUpdate": [{"op":"clone","tracks":"not-an-array"}]}`},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			_, err := ParseCatalogDeltaString(tt.input)
-			require.Error(t, err)
-		})
-	}
-}
-
-func TestTrackRef_UnmarshalJSON(t *testing.T) {
-	tests := map[string]struct {
-		input    string
-		expected TrackRef
-	}{
-		"empty object": {
-			input: `{}`,
-			expected: TrackRef{
-				ExtraFields: map[string]json.RawMessage{},
-			},
-		},
-		"name only": {
-			input: `{"name":"video"}`,
-			expected: TrackRef{
-				Name:        "video",
-				ExtraFields: map[string]json.RawMessage{},
-			},
-		},
-		"namespace and name": {
-			input: `{"namespace":"live/demo","name":"video"}`,
-			expected: TrackRef{
-				Namespace:   "live/demo",
-				Name:        "video",
-				ExtraFields: map[string]json.RawMessage{},
-			},
-		},
-		"with extra fields": {
-			input: `{"name":"video","extra":"value"}`,
-			expected: TrackRef{
-				Name: "video",
-				ExtraFields: map[string]json.RawMessage{
-					"extra": json.RawMessage(`"value"`),
-				},
-			},
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			var ref TrackRef
-			err := json.Unmarshal([]byte(tt.input), &ref)
-			require.NoError(t, err)
-			assert.Equal(t, tt.expected, ref)
-		})
-	}
-}
-
-func TestTrackRef_UnmarshalJSON_FieldErrors(t *testing.T) {
-	tests := map[string]struct {
-		input string
-	}{
-		"invalid JSON":  {`"not-an-object"`},
-		"bad namespace": {`{"namespace": 123}`},
-		"bad name":      {`{"name": 123}`},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			var ref TrackRef
-			err := json.Unmarshal([]byte(tt.input), &ref)
-			require.Error(t, err)
-		})
-	}
-}
-
-func TestTrackClone_UnmarshalJSON_FieldErrors(t *testing.T) {
-	tests := map[string]struct {
-		input string
-	}{
-		"invalid JSON":    {`"not-an-object"`},
-		"bad parentName":  {`{"name": "v", "parentName": 123}`},
-		"bad track field": {`{"name": 123, "parentName": "parent"}`},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			var clone TrackClone
-			err := json.Unmarshal([]byte(tt.input), &clone)
-			require.Error(t, err)
-		})
-	}
-}
-
-func TestTrackRef_Validate(t *testing.T) {
-	tests := map[string]struct {
-		ref      TrackRef
-		path     string
-		expected []string
-	}{
-		"valid": {
-			ref: TrackRef{
-				Namespace: "foo",
-				Name:      "bar",
-			},
-			path:     "test",
-			expected: nil,
-		},
-		"empty name": {
-			ref: TrackRef{
-				Namespace: "foo",
-				Name:      "",
-			},
-			path:     "test",
-			expected: []string{"test: name is required"},
-		},
-		"extra fields": {
-			ref: TrackRef{
-				Namespace: "foo",
-				Name:      "bar",
-				ExtraFields: map[string]json.RawMessage{
-					"unknown": json.RawMessage(`"value"`),
-				},
-			},
-			path:     "test",
-			expected: []string{"test: remove track entries may contain only name and optional namespace"},
-		},
-		"empty name and extra fields": {
-			ref: TrackRef{
-				Namespace: "foo",
-				Name:      "",
-				ExtraFields: map[string]json.RawMessage{
-					"unknown": json.RawMessage(`"value"`),
-				},
-			},
-			path: "test",
-			expected: []string{
-				"test: name is required",
-				"test: remove track entries may contain only name and optional namespace",
-			},
-		},
-	}
-
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			problems := tc.ref.Validate(tc.path)
-			assert.Equal(t, tc.expected, problems)
-		})
-	}
-}
-
-func TestTrackRoundTrip_NewFields(t *testing.T) {
-	target := int64(500)
-	min := int64(100)
-	max := int64(2000)
-	track := Track{
-		Namespace:        "live/demo",
-		Name:             "video",
-		Packaging:        PackagingLOC,
-		IsLive:           new(true),
-		InitRef:          "init1",
-		Buffers:          &Buffers{Target: &target, Min: &min, Max: &max},
-		AvgBitrate:       new(int64(2500000)),
-		MaxGopDuration:   new(int64(1000)),
-		MaxGroupDuration: new(int64(2000)),
-		ConnectionURI:    "moqt://example.com/live",
-		EncryptionScheme: "cenc",
-		CipherSuite:      "AES_256_GCM",
-		KeyID:            "k1",
-		TrackBaseKey:     "base64key",
-		AuthInfo:         map[string]json.RawMessage{"bearer": json.RawMessage(`"xyz"`)},
-		Accessibility:    []AccessibilityDescriptor{{Scheme: "cea", Value: "608"}},
-
-		PackagingMetadata:    "streamMapping=object",
-		AccessibleWindowTime: new(int64(30000)),
-		KeyframeSpacing:      new(int64(60)),
-	}
-
-	data, err := json.Marshal(track)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"connectionURI":"moqt://example.com/live"`)
-	assert.Contains(t, string(data), `"packagingMetadata":"streamMapping=object"`)
-	assert.Contains(t, string(data), `"accessibleWindowTime":30000`)
-	assert.Contains(t, string(data), `"keyframeSpacing":60`)
-
-	var decoded Track
-	require.NoError(t, json.Unmarshal(data, &decoded))
-
-	assert.Equal(t, "init1", decoded.InitRef)
-	require.NotNil(t, decoded.Buffers)
-	require.NotNil(t, decoded.Buffers.Target)
-	assert.Equal(t, target, *decoded.Buffers.Target)
-	assert.Equal(t, "cenc", decoded.EncryptionScheme)
-	assert.Equal(t, "AES_256_GCM", decoded.CipherSuite)
-	assert.Equal(t, "k1", decoded.KeyID)
-	assert.Equal(t, "base64key", decoded.TrackBaseKey)
-	assert.Equal(t, "moqt://example.com/live", decoded.ConnectionURI)
-	assert.Equal(t, "streamMapping=object", decoded.PackagingMetadata)
-	assert.Equal(t, StreamMappingObject, decoded.StreamMapping())
-	require.NotNil(t, decoded.AccessibleWindowTime)
-	assert.Equal(t, int64(30000), *decoded.AccessibleWindowTime)
-	require.NotNil(t, decoded.KeyframeSpacing)
-	assert.Equal(t, int64(60), *decoded.KeyframeSpacing)
-	require.Len(t, decoded.Accessibility, 1)
-	assert.Equal(t, "cea", decoded.Accessibility[0].Scheme)
-	assert.Equal(t, "608", decoded.Accessibility[0].Value)
-	assert.Contains(t, decoded.AuthInfo, "bearer")
 }
 
 func TestCatalog_PublishTracksAndInitDataList_RoundTrip(t *testing.T) {
@@ -1841,7 +807,7 @@ func TestTrackValidate_Draft02Rules(t *testing.T) {
 			errMatch: "depends[0]: depends entry must not be an empty track name",
 		},
 		"mediatimeline with template": {
-			track:    Track{Name: "timeline", Packaging: PackagingMediaTimeline, IsLive: new(true), Depends: []Dependency{DependsOnTrack("v")}, Template: &Template{}},
+			track:    Track{Name: "timeline", Packaging: PackagingMediaTimeline, IsLive: new(true), Depends: []Dependency{{TrackName: "v"}}, Template: &Template{}},
 			errMatch: "mediatimeline tracks must not also carry a template",
 		},
 		"moqlog in tracks": {
@@ -1871,38 +837,6 @@ func TestTrackValidate_Draft02Rules(t *testing.T) {
 			problems := tt.track.validate(tt.list)
 			require.NotEmpty(t, problems)
 			assert.Contains(t, strings.Join(problems, "; "), tt.errMatch)
-		})
-	}
-}
-
-func TestTrackUnmarshalJSON_ExplicitEmptyNamespaceIsInvalid(t *testing.T) {
-	tests := map[string]struct {
-		input  string
-		decode func([]byte) error
-	}{
-		"track": {
-			input:  `{"namespace":"","name":"video","packaging":"loc","isLive":true}`,
-			decode: func(b []byte) error { var v Track; return json.Unmarshal(b, &v) },
-		},
-		"remove entry": {
-			input:  `{"namespace":"","name":"video"}`,
-			decode: func(b []byte) error { var v TrackRef; return json.Unmarshal(b, &v) },
-		},
-		"clone parentNamespace": {
-			input:  `{"parentName":"video","parentNamespace":"","name":"v2"}`,
-			decode: func(b []byte) error { var v TrackClone; return json.Unmarshal(b, &v) },
-		},
-		"update parentNamespace": {
-			input:  `{"parentName":"video","parentNamespace":""}`,
-			decode: func(b []byte) error { var v TrackUpdate; return json.Unmarshal(b, &v) },
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			err := tt.decode([]byte(tt.input))
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "must not be empty")
 		})
 	}
 }
@@ -1972,29 +906,6 @@ func TestTrackUnmarshalJSON_NullUnknownFieldRoundTrips(t *testing.T) {
 	assert.JSONEq(t, `null`, string(track.ExtraFields["com.example"]))
 }
 
-func TestParseCatalog_NullGeneratedAtIsAbsent(t *testing.T) {
-	catalog, err := ParseCatalogString(`{"version":"draft-02","generatedAt":null,"tracks":[]}`)
-	require.NoError(t, err)
-	assert.Nil(t, catalog.GeneratedAt)
-
-	delta, err := ParseCatalogDeltaString(`{"generatedAt":null,"deltaUpdate":[]}`)
-	require.NoError(t, err)
-	assert.Nil(t, delta.GeneratedAt)
-}
-
-// TestTrack_applyOverrides_ClearedFieldDoesNotOverride checks that an override
-// decoded with a field which code then clears no longer overrides it.
-func TestTrack_applyOverrides_ClearedFieldDoesNotOverride(t *testing.T) {
-	var update TrackUpdate
-	require.NoError(t, json.Unmarshal([]byte(`{"parentName":"v","bitrate":5,"label":"x"}`), &update))
-	update.Bitrate = nil
-
-	base := Track{Name: "v", Bitrate: new(int64(1))}
-	base.applyOverrides(update.Track)
-	assert.Equal(t, int64(1), *base.Bitrate)
-	assert.Equal(t, "x", base.Label)
-}
-
 func TestTrackValidate_ParentFieldsOnlyInCloneOrUpdate(t *testing.T) {
 	catalog, err := ParseCatalogString(`{"version":"draft-02","tracks":[
 		{"name":"video","packaging":"loc","isLive":true,"parentName":"x","parentNamespace":"y"}]}`)
@@ -2041,30 +952,30 @@ func TestCatalogValidate_Dependencies(t *testing.T) {
 		publishTracks []Track
 		errMatch      string
 	}{
-		"track name resolves":   {tracks: []Track{video, timeline(DependsOnTrack("video"))}},
-		"render group resolves": {tracks: []Track{video, timeline(DependsOnRenderGroup(1))}},
+		"track name resolves":   {tracks: []Track{video, timeline(Dependency{TrackName: "video"})}},
+		"render group resolves": {tracks: []Track{video, timeline(Dependency{RenderGroup: new(int64(1))})}},
 		"publish track depends on a media track": {
 			tracks:        []Track{video},
-			publishTracks: []Track{{Name: "events", Packaging: PackagingEventTimeline, EventType: "com.example.e", IsLive: new(true), Depends: []Dependency{DependsOnTrack("video")}}},
+			publishTracks: []Track{{Name: "events", Packaging: PackagingEventTimeline, EventType: "com.example.e", IsLive: new(true), Depends: []Dependency{{TrackName: "video"}}}},
 		},
 		"unknown track name": {
-			tracks:   []Track{video, timeline(DependsOnTrack("audio"))},
+			tracks:   []Track{video, timeline(Dependency{TrackName: "audio"})},
 			errMatch: `tracks[1]: depends[0]: track name "audio" does not match any other track`,
 		},
 		"self reference": {
-			tracks:   []Track{video, timeline(DependsOnTrack("timeline"))},
+			tracks:   []Track{video, timeline(Dependency{TrackName: "timeline"})},
 			errMatch: `track name "timeline" does not match any other track`,
 		},
 		"ambiguous track name": {
 			tracks: []Track{
 				video,
 				{Namespace: "other/ns", Name: "video", Packaging: PackagingLOC, IsLive: new(true)},
-				timeline(DependsOnTrack("video")),
+				timeline(Dependency{TrackName: "video"}),
 			},
 			errMatch: `track name "video" matches 2 tracks; it must match exactly one`,
 		},
 		"unknown render group": {
-			tracks:   []Track{video, timeline(DependsOnRenderGroup(2))},
+			tracks:   []Track{video, timeline(Dependency{RenderGroup: new(int64(2))})},
 			errMatch: "tracks[1]: depends[0]: renderGroup 2 does not match any track",
 		},
 	}
@@ -2191,4 +1102,74 @@ func TestCatalogMarshalJSON_EmptyTracksIsAnArray(t *testing.T) {
 	data, err := json.Marshal(catalog)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"version":"draft-02","generatedAt":1746104606044,"isComplete":true,"tracks":[]}`, string(data))
+}
+
+func TestTrackRoundTrip_NewFields(t *testing.T) {
+	target := int64(500)
+	min := int64(100)
+	max := int64(2000)
+	track := Track{
+		Namespace:        "live/demo",
+		Name:             "video",
+		Packaging:        PackagingLOC,
+		IsLive:           new(true),
+		InitRef:          "init1",
+		Buffers:          &Buffers{Target: &target, Min: &min, Max: &max},
+		AvgBitrate:       new(int64(2500000)),
+		MaxGopDuration:   new(int64(1000)),
+		MaxGroupDuration: new(int64(2000)),
+		ConnectionURI:    "moqt://example.com/live",
+		EncryptionScheme: "cenc",
+		CipherSuite:      "AES_256_GCM",
+		KeyID:            "k1",
+		TrackBaseKey:     "base64key",
+		AuthInfo:         map[string]json.RawMessage{"bearer": json.RawMessage(`"xyz"`)},
+		Accessibility:    []AccessibilityDescriptor{{Scheme: "cea", Value: "608"}},
+
+		PackagingMetadata:    "streamMapping=object",
+		AccessibleWindowTime: new(int64(30000)),
+		KeyframeSpacing:      new(int64(60)),
+	}
+
+	data, err := json.Marshal(track)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"connectionURI":"moqt://example.com/live"`)
+	assert.Contains(t, string(data), `"packagingMetadata":"streamMapping=object"`)
+	assert.Contains(t, string(data), `"accessibleWindowTime":30000`)
+	assert.Contains(t, string(data), `"keyframeSpacing":60`)
+
+	var decoded Track
+	require.NoError(t, json.Unmarshal(data, &decoded))
+
+	assert.Equal(t, "init1", decoded.InitRef)
+	require.NotNil(t, decoded.Buffers)
+	require.NotNil(t, decoded.Buffers.Target)
+	assert.Equal(t, target, *decoded.Buffers.Target)
+	assert.Equal(t, "cenc", decoded.EncryptionScheme)
+	assert.Equal(t, "AES_256_GCM", decoded.CipherSuite)
+	assert.Equal(t, "k1", decoded.KeyID)
+	assert.Equal(t, "base64key", decoded.TrackBaseKey)
+	assert.Equal(t, "moqt://example.com/live", decoded.ConnectionURI)
+	assert.Equal(t, "streamMapping=object", decoded.PackagingMetadata)
+	require.NotNil(t, decoded.AccessibleWindowTime)
+	assert.Equal(t, int64(30000), *decoded.AccessibleWindowTime)
+	require.NotNil(t, decoded.KeyframeSpacing)
+	assert.Equal(t, int64(60), *decoded.KeyframeSpacing)
+	require.Len(t, decoded.Accessibility, 1)
+	assert.Equal(t, "cea", decoded.Accessibility[0].Scheme)
+	assert.Equal(t, "608", decoded.Accessibility[0].Value)
+	assert.Contains(t, decoded.AuthInfo, "bearer")
+}
+
+func TestTrackUnmarshalJSON_ExplicitEmptyNamespaceIsInvalid(t *testing.T) {
+	var track Track
+	err := json.Unmarshal([]byte(`{"namespace":"","name":"video","packaging":"loc","isLive":true}`), &track)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must not be empty")
+}
+
+func TestParseCatalog_NullGeneratedAtIsAbsent(t *testing.T) {
+	catalog, err := ParseCatalogString(`{"version":"draft-02","generatedAt":null,"tracks":[]}`)
+	require.NoError(t, err)
+	assert.Nil(t, catalog.GeneratedAt)
 }

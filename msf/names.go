@@ -20,19 +20,6 @@ const namespaceDelimiter = "/"
 // begin with (draft-ietf-moq-msf-02 §11.2.1).
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
-// SplitNamespace splits a catalog namespace string into the Track Namespace
-// Fields it denotes (draft-ietf-moq-msf-02 §5.2.2). Every U+002F SOLIDUS is a
-// field boundary. The string must yield between 1 and 32 fields, every field
-// must be non-empty, and every field must satisfy the naming rules of §11.2
-// (valid UTF-8, no NUL). The returned fields are the exact bytes of the MOQT
-// Track Namespace Fields: no normalization or case folding is applied.
-func SplitNamespace(namespace string) ([]string, error) {
-	if err := validateNamespace(namespace); err != nil {
-		return nil, err
-	}
-	return strings.Split(namespace, namespaceDelimiter), nil
-}
-
 // validateNamespace checks a catalog namespace string without allocating.
 func validateNamespace(namespace string) error {
 	if namespace == "" {

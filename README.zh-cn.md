@@ -53,7 +53,7 @@ mage interop:go
 
 ### 另请参阅
 - [moqt/](moqt/) — 核心包(帧、会话、轨道复用)
-- [msf/](msf/) — MSF 目录、增量、时间线及目录-轨道辅助包
+- [msf/](msf/) — MSF 目录及目录-轨道辅助包
 - [transport/](transport/) — 传输层接口 (StreamConn, Stream, SendStream, ReceiveStream)
 - [moqt/internal/](moqt/internal/) — 内部 QUIC (`quicgo`) 和 WebTransport (`webtransportgo`) 适配器
 - [moq-web/](moq-web/) — TypeScript / WebTransport 客户端实现
@@ -61,7 +61,7 @@ mage interop:go
 
 ## 组件
 - `moqt` — 用于媒体传输(MOQ)协议的核心 Go 包。
-- `msf` — MOQT Streaming Format 目录、增量和时间线建模包。
+- `msf` — MOQT Streaming Format 目录建模包。
 - `moq-web` — Web 客户端的 TypeScript 实现。
 - `cmd/interop` — 互操作性服务器和客户端(Go/TypeScript)。
 - `examples` — 演示应用(广播、回显、原生 QUIC、中继)。

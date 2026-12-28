@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"strconv"
 	"strings"
 )
@@ -38,15 +37,6 @@ const (
 )
 
 const inheritedNamespaceSentinel = "\x00catalog"
-
-type deltaOperationKind string
-
-const (
-	deltaOperationAdd    deltaOperationKind = "add"
-	deltaOperationRemove deltaOperationKind = "remove"
-	deltaOperationClone  deltaOperationKind = "clone"
-	deltaOperationUpdate deltaOperationKind = "update"
-)
 
 // EncryptionSchemeMoQSecureObjects is the encryptionScheme value for MoQ
 // Secure Objects, the scheme for which cipherSuite is required
@@ -198,13 +188,10 @@ func newValidationError(problems []string) error {
 // Catalog represents an independent MSF catalog object as defined in
 // draft-ietf-moq-msf-02.
 //
-// Delta updates are modeled separately by CatalogDelta so that the type system
-// can distinguish a complete catalog snapshot from a set of incremental
-// catalog operations. DefaultNamespace is not serialized; it represents the
-// namespace implied by the catalog track itself (the Track Namespace under
-// which the catalog was subscribed) and is used to resolve track namespace
-// inheritance. A track that declares a namespace replaces, rather than
-// extends, DefaultNamespace.
+// DefaultNamespace is not serialized; it represents the namespace implied by
+// the catalog track itself (the Track Namespace under which the catalog was
+// subscribed) and is used to resolve track namespace inheritance. A track
+// that declares a namespace replaces, rather than extends, DefaultNamespace.
 type Catalog struct {
 	DefaultNamespace string `json:"-"`
 
@@ -252,7 +239,7 @@ type Catalog struct {
 // ExtraFields round-trips unknown keys through the custom JSON marshaling.
 type Track struct {
 	// Namespace of the track as a '/'-delimited string of 1 to 32 non-empty
-	// Track Namespace Fields (see SplitNamespace). If empty, the catalog's
+	// Track Namespace Fields (§5.2.2). If empty, the catalog's
 	// DefaultNamespace is inherited; a declared namespace replaces it.
 	Namespace string `json:"-"`
 	// Name of the track; non-empty, and the Full Track Name (namespace and
@@ -262,7 +249,7 @@ type Track struct {
 	Packaging Packaging `json:"-"`
 	// PackagingMetadata holds additional parameters for the packaging as a
 	// semicolon-separated list of key=value pairs (draft-ietf-moq-msf-02
-	// §5.2.5). See PackagingMetadataValue and StreamMapping.
+	// §5.2.5).
 	PackagingMetadata string `json:"-"`
 	// For eventtimeline tracks, the event type identifier.
 	EventType string `json:"-"`
@@ -386,7 +373,7 @@ func (c Catalog) Clone() Catalog {
 // an alternate group share accessibleWindowTime (§5.2.45).
 //
 // A catalog that uses variable substitution must be validated after
-// substitution (§5.4.1, §13.5); Catalog.ResolveVariables does so.
+// substitution (§5.4.1, §13.5), which this package does not perform.
 func (c Catalog) Validate() error {
 	var problems []string
 
@@ -588,87 +575,6 @@ func (c Catalog) appendAltGroupProblems(problems []string) []string {
 	return problems
 }
 
-// ApplyDelta applies a catalog delta to the receiver and returns the updated
-// catalog (draft-ietf-moq-msf-02 §5.3). Operations apply in order, each to the
-// result of the previous one. An illogical operation (adding or cloning to an
-// existing Full Track Name, removing or updating an unknown track) rejects the
-// whole delta, as does a result that fails Validate.
-//
-// A catalog with IsComplete set rejects every delta with ErrCatalogComplete:
-// isComplete commits that no tracks will be added and no content published
-// (§5.1.3), a delta cannot carry isComplete itself (§5.3), so a delta after
-// it could only change a finished broadcast.
-func (c Catalog) ApplyDelta(delta CatalogDelta) (Catalog, error) {
-	if c.IsComplete {
-		return Catalog{}, ErrCatalogComplete
-	}
-	if err := c.Validate(); err != nil {
-		return Catalog{}, err
-	}
-	if err := delta.Validate(); err != nil {
-		return Catalog{}, err
-	}
-
-	result := c.Clone()
-	if delta.DefaultNamespace != "" && delta.DefaultNamespace != result.DefaultNamespace {
-		if result.hasInheritedNamespaceTracks() {
-			return Catalog{}, fmt.Errorf("msf: cannot change default namespace when catalog contains tracks that inherit it")
-		}
-		result.DefaultNamespace = delta.DefaultNamespace
-	}
-	if delta.GeneratedAt != nil {
-		value := *delta.GeneratedAt
-		result.GeneratedAt = &value
-	}
-	maps.Copy(result.ExtraFields, cloneRawMessages(delta.ExtraFields))
-
-	for _, op := range delta.operations() {
-		switch op.kind {
-		case deltaOperationAdd:
-			for _, track := range delta.AddTracks[op.lo:op.hi] {
-				if err := result.addTrack(track); err != nil {
-					return Catalog{}, err
-				}
-			}
-		case deltaOperationRemove:
-			for _, track := range delta.RemoveTracks[op.lo:op.hi] {
-				if err := result.removeTrack(track); err != nil {
-					return Catalog{}, err
-				}
-			}
-		case deltaOperationClone:
-			for _, track := range delta.CloneTracks[op.lo:op.hi] {
-				if err := result.cloneTrack(track); err != nil {
-					return Catalog{}, err
-				}
-			}
-		case deltaOperationUpdate:
-			for _, track := range delta.UpdateTracks[op.lo:op.hi] {
-				if err := result.updateTrack(track); err != nil {
-					return Catalog{}, err
-				}
-			}
-		}
-	}
-	if err := result.Validate(); err != nil {
-		return Catalog{}, err
-	}
-
-	return result, nil
-}
-
-// hasInheritedNamespaceTracks reports whether any track currently relies on DefaultNamespace.
-func (c Catalog) hasInheritedNamespaceTracks() bool {
-	for _, list := range [2][]Track{c.Tracks, c.PublishTracks} {
-		for i := range list {
-			if list[i].Namespace == "" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // ParseCatalog decodes an independent MSF catalog from JSON bytes. It rejects
 // the delta-only deltaUpdate field, and documents that begin with a byte order
 // mark, are not UTF-8, or contain an unpaired surrogate escape
@@ -691,86 +597,6 @@ func ParseCatalog(data []byte) (Catalog, error) {
 // provided for convenience when the catalog is already available as a string.
 func ParseCatalogString(s string) (Catalog, error) {
 	return ParseCatalog([]byte(s))
-}
-
-// addTrack appends a new track after checking that its resolved identity is unique.
-func (c *Catalog) addTrack(track Track) error {
-	id := track.ID(c.DefaultNamespace)
-	if _, idx, ok := c.findTrack(id); ok {
-		return fmt.Errorf("msf: cannot add duplicate track %q at index %d", id.String(), idx)
-	}
-
-	c.Tracks = append(c.Tracks, track.Clone())
-	return nil
-}
-
-// removeTrack removes the track identified by track from the catalog.
-func (c *Catalog) removeTrack(track TrackRef) error {
-	id := track.ID(c.DefaultNamespace)
-	_, idx, ok := c.findTrack(id)
-	if !ok {
-		return fmt.Errorf("msf: cannot remove unknown track %q", id.String())
-	}
-
-	c.Tracks = append(c.Tracks[:idx], c.Tracks[idx+1:]...)
-	return nil
-}
-
-// cloneTrack creates a new track by cloning an existing parent and applying overrides.
-func (c *Catalog) cloneTrack(track TrackClone) error {
-	parentID := TrackID{Namespace: parentEffectiveNamespace(track.ParentNamespace, c.DefaultNamespace), Name: track.ParentName}
-	parent, _, ok := c.findTrack(parentID)
-	if !ok {
-		return fmt.Errorf("msf: cannot clone unknown parent track %q", parentID.String())
-	}
-
-	cloned := parent.Clone()
-	cloned.applyOverrides(track.Track)
-
-	newID := cloned.ID(c.DefaultNamespace)
-	if _, idx, exists := c.findTrack(newID); exists {
-		return fmt.Errorf("msf: cannot clone into duplicate track %q at index %d", newID.String(), idx)
-	}
-
-	c.Tracks = append(c.Tracks, cloned)
-	return nil
-}
-
-// updateTrack overrides the declared fields of an existing track
-// (draft-ietf-moq-msf-02 §5.1.6 "update"). An update that renames the track
-// must not collide with another track, and isLive must not go from false back
-// to true (§5.2.8).
-func (c *Catalog) updateTrack(update TrackUpdate) error {
-	targetID := TrackID{Namespace: parentEffectiveNamespace(update.ParentNamespace, c.DefaultNamespace), Name: update.ParentName}
-	target, idx, ok := c.findTrack(targetID)
-	if !ok {
-		return fmt.Errorf("msf: cannot update unknown track %q", targetID.String())
-	}
-	if target.IsLive != nil && !*target.IsLive && update.IsLive != nil && *update.IsLive {
-		return fmt.Errorf("msf: cannot update track %q: isLive must not change from false to true", targetID.String())
-	}
-
-	updated := target.Clone()
-	updated.applyOverrides(update.Track)
-
-	if newID := updated.ID(c.DefaultNamespace); newID != targetID {
-		if _, other, exists := c.findTrack(newID); exists {
-			return fmt.Errorf("msf: cannot update track %q into duplicate track %q at index %d", targetID.String(), newID.String(), other)
-		}
-	}
-
-	c.Tracks[idx] = updated
-	return nil
-}
-
-// findTrack looks up a track by resolved identity and returns the track and its index.
-func (c Catalog) findTrack(id TrackID) (Track, int, bool) {
-	for i, track := range c.Tracks {
-		if track.ID(c.DefaultNamespace) == id {
-			return track, i, true
-		}
-	}
-	return Track{}, -1, false
 }
 
 var (
@@ -1064,142 +890,6 @@ func (t *Track) appendPublishOnlyProblems(problems []string, list trackList, rol
 		problems = append(problems, string(t.Packaging)+" track name must be a level from \"0\" to \"7\"")
 	}
 	return problems
-}
-
-// applyOverrides copies explicitly declared fields from override onto the receiver.
-func (t *Track) applyOverrides(override Track) {
-	if override.hasField("namespace") {
-		t.Namespace = override.Namespace
-	}
-	if override.hasField("name") {
-		t.Name = override.Name
-	}
-	if override.hasField("packaging") {
-		t.Packaging = override.Packaging
-	}
-	if override.hasField("packagingMetadata") {
-		t.PackagingMetadata = override.PackagingMetadata
-	}
-	if override.hasField("eventType") {
-		t.EventType = override.EventType
-	}
-	if override.hasField("role") {
-		t.Role = override.Role
-	}
-	if override.hasField("isLive") {
-		t.IsLive = cloneBoolPtr(override.IsLive)
-	}
-	if override.hasField("targetLatency") {
-		t.TargetLatency = cloneInt64Ptr(override.TargetLatency)
-	}
-	if override.hasField("label") {
-		t.Label = override.Label
-	}
-	if override.hasField("renderGroup") {
-		t.RenderGroup = cloneInt64Ptr(override.RenderGroup)
-	}
-	if override.hasField("altGroup") {
-		t.AltGroup = cloneInt64Ptr(override.AltGroup)
-	}
-	if override.hasField("initRef") {
-		t.InitRef = override.InitRef
-	}
-	if override.hasField("buffers") {
-		t.Buffers = override.Buffers.Clone()
-	}
-	if override.hasField("template") {
-		t.Template = override.Template.Clone()
-	}
-	if override.hasField("depends") {
-		t.Depends = cloneDependencies(override.Depends)
-	}
-	if override.hasField("temporalId") {
-		t.TemporalID = cloneInt64Ptr(override.TemporalID)
-	}
-	if override.hasField("spatialId") {
-		t.SpatialID = cloneInt64Ptr(override.SpatialID)
-	}
-	if override.hasField("codec") {
-		t.Codec = override.Codec
-	}
-	if override.hasField("mimeType") {
-		t.MimeType = override.MimeType
-	}
-	if override.hasField("framerate") {
-		t.Framerate = cloneInt64Ptr(override.Framerate)
-	}
-	if override.hasField("timescale") {
-		t.Timescale = cloneInt64Ptr(override.Timescale)
-	}
-	if override.hasField("bitrate") {
-		t.Bitrate = cloneInt64Ptr(override.Bitrate)
-	}
-	if override.hasField("avgBitrate") {
-		t.AvgBitrate = cloneInt64Ptr(override.AvgBitrate)
-	}
-	if override.hasField("maxGopDuration") {
-		t.MaxGopDuration = cloneInt64Ptr(override.MaxGopDuration)
-	}
-	if override.hasField("maxGroupDuration") {
-		t.MaxGroupDuration = cloneInt64Ptr(override.MaxGroupDuration)
-	}
-	if override.hasField("width") {
-		t.Width = cloneInt64Ptr(override.Width)
-	}
-	if override.hasField("height") {
-		t.Height = cloneInt64Ptr(override.Height)
-	}
-	if override.hasField("samplerate") {
-		t.SampleRate = cloneInt64Ptr(override.SampleRate)
-	}
-	if override.hasField("channelConfig") {
-		t.ChannelConfig = override.ChannelConfig
-	}
-	if override.hasField("displayWidth") {
-		t.DisplayWidth = cloneInt64Ptr(override.DisplayWidth)
-	}
-	if override.hasField("displayHeight") {
-		t.DisplayHeight = cloneInt64Ptr(override.DisplayHeight)
-	}
-	if override.hasField("lang") {
-		t.Language = override.Language
-	}
-	if override.hasField("trackDuration") {
-		t.TrackDuration = cloneInt64Ptr(override.TrackDuration)
-	}
-	if override.hasField("connectionURI") {
-		t.ConnectionURI = override.ConnectionURI
-	}
-	if override.hasField("encryptionScheme") {
-		t.EncryptionScheme = override.EncryptionScheme
-	}
-	if override.hasField("cipherSuite") {
-		t.CipherSuite = override.CipherSuite
-	}
-	if override.hasField("keyId") {
-		t.KeyID = override.KeyID
-	}
-	if override.hasField("trackBaseKey") {
-		t.TrackBaseKey = override.TrackBaseKey
-	}
-	if override.hasField("authInfo") {
-		t.AuthInfo = cloneRawMessages(override.AuthInfo)
-	}
-	if override.hasField("accessibility") {
-		t.Accessibility = cloneAccessibility(override.Accessibility)
-	}
-	if override.hasField("accessibleWindowTime") {
-		t.AccessibleWindowTime = cloneInt64Ptr(override.AccessibleWindowTime)
-	}
-	if override.hasField("keyframeSpacing") {
-		t.KeyframeSpacing = cloneInt64Ptr(override.KeyframeSpacing)
-	}
-	if t.ExtraFields == nil {
-		t.ExtraFields = make(map[string]json.RawMessage)
-	}
-	for key, raw := range override.ExtraFields {
-		t.ExtraFields[key] = cloneRawMessage(raw)
-	}
 }
 
 var (
@@ -1554,9 +1244,6 @@ func (t *Track) UnmarshalJSON(data []byte) error {
 	}
 	return t.unmarshalObject(raw)
 }
-
-// ErrCatalogComplete reports a delta applied to a catalog marked isComplete.
-var ErrCatalogComplete = errors.New("msf: cannot apply a delta to a complete catalog")
 
 // errEmptyNamespace reports an explicitly empty namespace, which makes the
 // catalog invalid (draft-ietf-moq-msf-02 §5.2.2); an absent one is inherited.

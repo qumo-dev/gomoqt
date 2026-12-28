@@ -26,25 +26,6 @@ func BenchmarkCatalog_Validate(b *testing.B) {
 	}
 }
 
-// BenchmarkCatalogDelta_Validate measures the happy-path cost of
-// CatalogDelta.Validate (deferred per-entry prefix formatting).
-func BenchmarkCatalogDelta_Validate(b *testing.B) {
-	delta := CatalogDelta{
-		// draft-02 requires generatedAt; without it this would time the error path.
-		GeneratedAt: new(int64(1746104606044)),
-		AddTracks: []Track{
-			{Name: "video", Packaging: PackagingLOC, IsLive: new(true)},
-			{Name: "audio", Packaging: PackagingLOC, IsLive: new(false)},
-		},
-		RemoveTracks: []TrackRef{{Name: "old"}},
-	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_ = delta.Validate()
-	}
-}
-
 func TestCatalog_Validate_SmallCatalogDoesNotAllocate(t *testing.T) {
 	catalog := Catalog{
 		Version:          CurrentVersion,

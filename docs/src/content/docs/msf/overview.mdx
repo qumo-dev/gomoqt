@@ -1,6 +1,6 @@
 ---
 title: "MSF"
-description: "The MOQT Streaming Format in gomoqt: catalogs, catalog deltas, timelines and the Broadcast helper."
+description: "The MOQT Streaming Format in gomoqt: catalogs and the Broadcast helper."
 ---
 
 import CatalogFigure from "../../../components/msf/CatalogFigure.astro";
@@ -31,17 +31,7 @@ A catalog describes:
 
 The top-level catalog is delivered as a track named `"catalog"` within the broadcast, so it can be subscribed to like any other track. It may reference further catalogs.
 
-See [Catalog](/msf/catalog/) to parse, validate and inspect catalog snapshots, and
-[Catalog Delta](/msf/catalog_delta/) for incremental updates.
-
-## Timeline
-
-MSF defines **timeline records** that map media timestamps to MoQ group/object locations:
-
-- **Media Timeline** — maps media presentation timestamps to `[groupID, objectID]` locations with wallclock times, or a fixed-interval template
-- **Event Timeline** — records events indexed by wallclock time (`T`), object location (`L`), or media time (`M`), carrying arbitrary JSON payloads
-
-See [Timeline](/msf/timeline/) for location, media timeline and event timeline records.
+See [Catalog](/msf/catalog/) to parse, validate and inspect catalog snapshots.
 
 ## Broadcast
 

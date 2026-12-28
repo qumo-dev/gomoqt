@@ -2,7 +2,7 @@ import { z } from "zod";
 import { asRecord, decodeCatalogJSON, splitKnown, withoutNullish, zodSchemaError } from "./json.ts";
 import { namespaceProblem, nameTextProblem } from "./names.ts";
 import { type OpenString, packagingMetadataProblem } from "./track_fields.ts";
-import { decodeTemplate, encodeTemplate, type Template } from "./timeline.ts";
+import { decodeTemplate, encodeTemplate, type Template } from "./template.ts";
 
 /**
  * The MSF version of the catalogs this package produces and accepts
@@ -86,8 +86,8 @@ export interface AccessibilityDescriptor {
  */
 export interface Track {
 	/**
-	 * `/`-delimited string of 1 to 32 non-empty Track Namespace Fields (see
-	 * {@link splitNamespace}). When absent the catalog's default namespace is
+	 * `/`-delimited string of 1 to 32 non-empty Track Namespace Fields
+	 * (draft-ietf-moq-msf-02 §5.2.2). When absent the catalog's default namespace is
 	 * inherited; a declared namespace replaces it.
 	 */
 	namespace?: string;
@@ -293,10 +293,10 @@ const BUFFERS_KEYS: ReadonlySet<string> = new Set(["target", "min", "max"]);
 const ACCESSIBILITY_KEYS: ReadonlySet<string> = new Set(["scheme", "value"]);
 
 /** The namespace a track resolves to when neither it nor the catalog has one. Internal. */
-export const INHERITED_NAMESPACE = "\u0000catalog";
+const INHERITED_NAMESPACE = "\u0000catalog";
 
 /** The message for an explicitly empty namespace (draft-ietf-moq-msf-02 §5.2.2). */
-export const EMPTY_NAMESPACE_MESSAGE =
+const EMPTY_NAMESPACE_MESSAGE =
 	"msf: namespace must not be empty; omit it to inherit the catalog namespace";
 
 /** Reports whether a track field value counts as present. */
@@ -445,12 +445,12 @@ export function trackId(
 }
 
 /** An unambiguous key for a Full Track Name. Internal. */
-export function identityKey(namespace: string, name: string): string {
+function identityKey(namespace: string, name: string): string {
 	return JSON.stringify([namespace, name]);
 }
 
 /** Returns the key of a track's resolved Full Track Name. Internal. */
-export function trackKey(
+function trackKey(
 	value: { namespace?: string; name?: string },
 	defaultNamespace: string | undefined,
 ): string {
@@ -458,7 +458,7 @@ export function trackKey(
 }
 
 /** Renders a Full Track Name for messages: `namespace/name`, or the bare name when inherited. */
-export function displayName(namespace: string, name: string): string {
+function displayName(namespace: string, name: string): string {
 	if (namespace === "" || namespace === INHERITED_NAMESPACE) {
 		return name;
 	}
@@ -466,7 +466,7 @@ export function displayName(namespace: string, name: string): string {
 }
 
 /** Renders a track's resolved Full Track Name for messages. Internal. */
-export function displayTrack(
+function displayTrack(
 	value: { namespace?: string; name?: string },
 	defaultNamespace: string | undefined,
 ): string {
@@ -499,7 +499,7 @@ function dependencyProblem(dep: Dependency): string | undefined {
  * in list and returns the problems, unprefixed. Cross-track rules are checked
  * by {@link validateCatalog}. Internal.
  */
-export function trackProblems(track: Track, list: TrackList): string[] {
+function trackProblems(track: Track, list: TrackList): string[] {
 	const problems: string[] = [];
 	if (!track.name) {
 		problems.push("name is required and must not be empty");
@@ -834,7 +834,7 @@ function withExtra(
 }
 
 /** Returns the JSON object form of a track. Internal. */
-export function trackToJSON(track: Track): Record<string, unknown> {
+function trackToJSON(track: Track): Record<string, unknown> {
 	const obj: Record<string, unknown> = { ...track.extraFields };
 	for (const key of TRACK_FIELD_KEYS) {
 		const value = track[key];
@@ -862,27 +862,6 @@ export function trackToJSON(track: Track): Record<string, unknown> {
 		}
 	}
 	return obj;
-}
-
-/**
- * Returns base with every field override declares (see {@link Track} on
- * presence) replaced, and override's extraFields merged in. Internal.
- */
-export function applyTrackOverrides(base: Track, override: Track): Track {
-	const next = cloneTrack(base);
-	for (const key of TRACK_FIELD_KEYS) {
-		if (isPresent(override[key])) {
-			copyField(next, override, key);
-		}
-	}
-	if (override.extraFields) {
-		next.extraFields = { ...next.extraFields, ...structuredClone(override.extraFields) };
-	}
-	return next;
-}
-
-function copyField<K extends TrackFieldKey>(target: Track, source: Track, key: K): void {
-	target[key] = structuredClone(source[key]);
 }
 
 /**

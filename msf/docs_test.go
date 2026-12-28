@@ -109,11 +109,11 @@ func TestDocs_GoBlocksMatchExamples(t *testing.T) {
 				"the block in %s differs from %s in example_test.go", block.page, m[1])
 		})
 	}
-	assert.GreaterOrEqual(t, mirrored, 8, "the docs should mirror the examples")
+	assert.GreaterOrEqual(t, mirrored, 5, "the docs should mirror the examples")
 }
 
 // TestDocs_JSONBlocksValidate checks that every JSON block in the docs is a
-// catalog or delta that parses and validates.
+// catalog that parses and validates.
 func TestDocs_JSONBlocksValidate(t *testing.T) {
 	for i, block := range readDocBlocks(t) {
 		if block.lang != "json" {
@@ -121,12 +121,6 @@ func TestDocs_JSONBlocksValidate(t *testing.T) {
 		}
 		t.Run(block.page+"/"+itoa(i), func(t *testing.T) {
 			data := []byte(block.body)
-			if isDeltaJSON(data) {
-				delta, err := ParseCatalogDelta(data)
-				require.NoError(t, err)
-				assert.NoError(t, delta.Validate())
-				return
-			}
 			catalog, err := ParseCatalog(data)
 			require.NoError(t, err)
 			assert.NoError(t, catalog.Validate())

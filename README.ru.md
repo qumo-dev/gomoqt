@@ -55,7 +55,7 @@ mage interop:go
 
 ### Также см.
 - [moqt/](moqt/) — основной пакет (фреймы, сессии, мультиплексирование треков)
-- [msf/](msf/) — пакет MSF: каталог, дельта, таймлайн и вспомогательные функции каталог-трек
+- [msf/](msf/) — пакет MSF: каталог и вспомогательные функции каталог-трек
 - [transport/](transport/) — интерфейсы транспортного уровня (StreamConn, Stream, SendStream, ReceiveStream)
 - [moqt/internal/](moqt/internal/) — внутренние адаптеры QUIC (`quicgo`) и WebTransport (`webtransportgo`)
 - [moq-web/](moq-web/) — реализация веб-клиента на TypeScript / WebTransport
@@ -63,7 +63,7 @@ mage interop:go
 
 ## Компоненты
 - `moqt` — основной Go-пакет для протокола Media over QUIC (MOQ).
-- `msf` — пакет моделирования каталогов, дельт и таймлайнов MOQT Streaming Format.
+- `msf` — пакет моделирования каталогов MOQT Streaming Format.
 - `moq-web` — реализация для веб-клиента на TypeScript.
 - `cmd/interop` — сервер и клиенты для тестирования совместимости (Go/TypeScript).
 - `examples` — демонстрационные приложения (broadcast, echo, native_quic, relay).

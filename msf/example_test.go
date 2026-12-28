@@ -1,7 +1,6 @@
 package msf_test
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -64,66 +63,6 @@ func ExampleValidationError() {
 	// tracks[0]: framerate is required for loc tracks with role video
 }
 
-func ExampleCatalog_ApplyDelta() {
-	base := msf.Catalog{
-		Version: msf.CurrentVersion,
-		Tracks: []msf.Track{
-			{Name: "video", Packaging: msf.PackagingLOC, IsLive: new(true), Bitrate: new(int64(5000000))},
-			{Name: "old-audio", Packaging: msf.PackagingLOC, IsLive: new(true)},
-		},
-	}
-
-	delta, err := msf.ParseCatalogDelta([]byte(`{
-		"generatedAt": 1746104606044,
-		"deltaUpdate": [
-			{"op": "update", "tracks": [{"parentName": "video", "bitrate": 4000000}]},
-			{"op": "add", "tracks": [{"name": "subtitle", "packaging": "loc", "isLive": true, "role": "subtitle"}]},
-			{"op": "remove", "tracks": [{"name": "old-audio"}]}
-		]
-	}`))
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	updated, err := base.ApplyDelta(delta)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	for _, track := range updated.Tracks {
-		fmt.Println(track.Name)
-	}
-	fmt.Println("video bitrate:", *updated.Tracks[0].Bitrate)
-	// Output:
-	// video
-	// subtitle
-	// video bitrate: 4000000
-}
-
-func ExampleCatalog_ResolveVariables() {
-	catalog := msf.Catalog{
-		Version: msf.CurrentVersion,
-		Tracks: []msf.Track{{
-			Name:      "tracking-%id%",
-			Namespace: "advertising/%event%",
-			Packaging: msf.PackagingEventTimeline,
-			EventType: "com.example.iab.vast",
-			IsLive:    new(true),
-		}},
-	}
-
-	vars := msf.ParseFragmentVariables("msf:live-demo--catalog&id=c3e5s7w&event=xyz")
-	resolved, err := catalog.ResolveVariables(vars)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	fmt.Println(resolved.Tracks[0].Namespace, resolved.Tracks[0].Name)
-	// Output:
-	// advertising/xyz tracking-c3e5s7w
-}
-
 func ExampleNewBroadcast() {
 	catalog := msf.Catalog{
 		Version: msf.CurrentVersion,
@@ -168,7 +107,7 @@ func ExampleBroadcast_RegisterTrack() {
 	}
 	err = broadcast.RegisterTrack(msf.Track{
 		Name: "timeline", Packaging: msf.PackagingMediaTimeline, IsLive: new(true),
-		Depends: []msf.Dependency{msf.DependsOnTrack("video")},
+		Depends: []msf.Dependency{{TrackName: "video"}},
 	}, serveVideo)
 	fmt.Println(err, len(broadcast.Catalog().Tracks))
 	// Output:
@@ -181,7 +120,7 @@ func ExampleBroadcast_RemoveTrack() {
 		Tracks: []msf.Track{
 			{Name: "video", Packaging: msf.PackagingLOC, IsLive: new(true)},
 			{Name: "timeline", Packaging: msf.PackagingMediaTimeline, IsLive: new(true),
-				Depends: []msf.Dependency{msf.DependsOnTrack("video")}},
+				Depends: []msf.Dependency{{TrackName: "video"}}},
 		},
 	})
 	if err != nil {
@@ -201,38 +140,4 @@ func ExampleBroadcast_RemoveTrack() {
 	// true 2
 	// <nil> <nil>
 	// true
-}
-
-func ExampleEventTimelineRecord() {
-	record := msf.EventTimelineRecord{
-		Wallclock: new(int64(1756885678361)),
-		Data:      json.RawMessage(`{"homeScore":2,"awayScore":0}`),
-	}
-	if err := record.Validate(); err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	data, err := json.Marshal(record)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	fmt.Println(string(data))
-	// Output:
-	// {"T":1756885678361,"data":{"homeScore":2,"awayScore":0}}
-}
-
-func ExampleTemplate_Entry() {
-	template := msf.Template{
-		DeltaMediaTime: 2002,
-		DeltaLocation:  msf.Location{GroupID: 1},
-		StartWallclock: 1759924158381,
-		DeltaWallclock: 2002,
-	}
-
-	entry := template.Entry(3)
-	fmt.Println(entry.MediaTime, entry.Location.GroupID, entry.Wallclock)
-	// Output:
-	// 6006 3 1759924164387
 }

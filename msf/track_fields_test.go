@@ -13,7 +13,7 @@ func TestDependency_JSONRoundTrip(t *testing.T) {
 
 	var deps []Dependency
 	require.NoError(t, json.Unmarshal([]byte(input), &deps))
-	assert.Equal(t, []Dependency{DependsOnTrack("video"), DependsOnRenderGroup(1), DependsOnTrack("audio")}, deps)
+	assert.Equal(t, []Dependency{{TrackName: "video"}, {RenderGroup: new(int64(1))}, {TrackName: "audio"}}, deps)
 
 	data, err := json.Marshal(deps)
 	require.NoError(t, err)
@@ -37,8 +37,8 @@ func TestDependency_UnmarshalJSON_RejectsOtherTypes(t *testing.T) {
 }
 
 func TestDependency_String(t *testing.T) {
-	assert.Equal(t, "video", DependsOnTrack("video").String())
-	assert.Equal(t, "renderGroup 3", DependsOnRenderGroup(3).String())
+	assert.Equal(t, "video", Dependency{TrackName: "video"}.String())
+	assert.Equal(t, "renderGroup 3", Dependency{RenderGroup: new(int64(3))}.String())
 }
 
 func TestDependency_Validate(t *testing.T) {
@@ -46,11 +46,11 @@ func TestDependency_Validate(t *testing.T) {
 		dep      Dependency
 		errMatch string
 	}{
-		"track name":        {dep: DependsOnTrack("video")},
-		"render group":      {dep: DependsOnRenderGroup(0)},
+		"track name":        {dep: Dependency{TrackName: "video"}},
+		"render group":      {dep: Dependency{RenderGroup: new(int64(0))}},
 		"empty track name":  {dep: Dependency{}, errMatch: "empty track name"},
 		"both set":          {dep: Dependency{TrackName: "video", RenderGroup: new(int64(1))}, errMatch: "not both"},
-		"NUL in track name": {dep: DependsOnTrack("vi\x00deo"), errMatch: "NUL"},
+		"NUL in track name": {dep: Dependency{TrackName: "vi\x00deo"}, errMatch: "NUL"},
 	}
 
 	for name, tt := range tests {
@@ -66,7 +66,7 @@ func TestDependency_Validate(t *testing.T) {
 	}
 }
 
-func TestTrack_PackagingMetadataValue(t *testing.T) {
+func TestPackagingMetadataValue(t *testing.T) {
 	tests := map[string]struct {
 		metadata string
 		key      string
@@ -84,27 +84,9 @@ func TestTrack_PackagingMetadataValue(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			got, found := Track{PackagingMetadata: tt.metadata}.PackagingMetadataValue(tt.key)
+			got, found := packagingMetadataValue(tt.metadata, tt.key)
 			assert.Equal(t, tt.found, found)
 			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestTrack_StreamMapping(t *testing.T) {
-	tests := map[string]struct {
-		metadata string
-		want     StreamMapping
-	}{
-		"absent metadata defaults to group": {metadata: "", want: StreamMappingGroup},
-		"absent key defaults to group":      {metadata: "other=1", want: StreamMappingGroup},
-		"object":                            {metadata: "streamMapping=object", want: StreamMappingObject},
-		"group":                             {metadata: "streamMapping=group", want: StreamMappingGroup},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.want, Track{PackagingMetadata: tt.metadata}.StreamMapping())
 		})
 	}
 }

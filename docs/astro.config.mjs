@@ -58,8 +58,6 @@ export default defineConfig({
           items: [
             { label: "Concepts", slug: "msf/overview" },
             "msf/catalog",
-            "msf/catalog_delta",
-            "msf/timeline",
             "msf/broadcast",
           ],
         },

@@ -315,8 +315,8 @@ func TestBroadcastRegisterTrack_RejectsDuplicateTrackNamesAcrossNamespaces(t *te
 func TestBroadcast_RemoveTrack_KeepsCatalogValid(t *testing.T) {
 	video := Track{Name: "video", Packaging: PackagingLOC, IsLive: new(true), RenderGroup: new(int64(1))}
 	audio := Track{Name: "audio", Packaging: PackagingLOC, IsLive: new(true), RenderGroup: new(int64(1))}
-	byName := Track{Name: "timeline", Packaging: PackagingMediaTimeline, IsLive: new(true), Depends: []Dependency{DependsOnTrack("video")}}
-	byGroup := Track{Name: "timeline", Packaging: PackagingMediaTimeline, IsLive: new(true), Depends: []Dependency{DependsOnRenderGroup(1)}}
+	byName := Track{Name: "timeline", Packaging: PackagingMediaTimeline, IsLive: new(true), Depends: []Dependency{{TrackName: "video"}}}
+	byGroup := Track{Name: "timeline", Packaging: PackagingMediaTimeline, IsLive: new(true), Depends: []Dependency{{RenderGroup: new(int64(1))}}}
 
 	tests := map[string]struct {
 		tracks   []Track // registered in this order
@@ -379,7 +379,7 @@ func TestBroadcast_RegisterTrack_RequiresDependencyOrder(t *testing.T) {
 	require.NoError(t, err)
 	handler := &fakeTrackHandler{}
 
-	timeline := Track{Name: "timeline", Packaging: PackagingMediaTimeline, IsLive: new(true), Depends: []Dependency{DependsOnTrack("video")}}
+	timeline := Track{Name: "timeline", Packaging: PackagingMediaTimeline, IsLive: new(true), Depends: []Dependency{{TrackName: "video"}}}
 	require.Error(t, broadcast.RegisterTrack(timeline, handler), "a track cannot register before what it depends on")
 
 	require.NoError(t, broadcast.RegisterTrack(Track{Name: "video", Packaging: PackagingLOC, IsLive: new(true)}, handler))

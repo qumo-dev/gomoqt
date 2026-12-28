@@ -21,16 +21,6 @@ type Dependency struct {
 	RenderGroup *int64
 }
 
-// DependsOnTrack returns a dependency on the track named name.
-func DependsOnTrack(name string) Dependency {
-	return Dependency{TrackName: name}
-}
-
-// DependsOnRenderGroup returns a dependency on the render group group.
-func DependsOnRenderGroup(group int64) Dependency {
-	return Dependency{RenderGroup: &group}
-}
-
 // String returns the track name, or "renderGroup N" for a render-group
 // dependency.
 func (d Dependency) String() string {
@@ -100,30 +90,19 @@ func cloneDependencies(deps []Dependency) []Dependency {
 	return out
 }
 
-// StreamMapping is the LOC to MOQT Stream mapping mode signaled by the
-// streamMapping key of a loc track's packagingMetadata
-// (draft-ietf-moq-msf-02 §4.1.1).
-type StreamMapping string
-
+// The LOC to MOQT Stream mapping modes a loc track's streamMapping key may
+// signal (draft-ietf-moq-msf-02 §4.1.1).
 const (
-	// StreamMappingGroup sends all Objects of a Group in a single Subgroup,
+	// streamMappingGroup sends all Objects of a Group in a single Subgroup,
 	// in Object ID order. It is the default.
-	StreamMappingGroup StreamMapping = "group"
-	// StreamMappingObject sends each Object in its own Subgroup.
-	StreamMappingObject StreamMapping = "object"
+	streamMappingGroup = "group"
+	// streamMappingObject sends each Object in its own Subgroup.
+	streamMappingObject = "object"
 )
 
 // packagingMetadataStreamMapping is the packagingMetadata key that carries the
 // LOC stream mapping mode.
 const packagingMetadataStreamMapping = "streamMapping"
-
-// PackagingMetadataValue returns the value of key in the track's
-// packagingMetadata (draft-ietf-moq-msf-02 §5.2.5), a semicolon-separated
-// list of key=value pairs. If key appears more than once the first
-// occurrence is used. Keys are case-sensitive.
-func (t Track) PackagingMetadataValue(key string) (string, bool) {
-	return packagingMetadataValue(t.PackagingMetadata, key)
-}
 
 // packagingMetadataValue returns the first value of key in metadata.
 func packagingMetadataValue(metadata, key string) (string, bool) {
@@ -137,16 +116,6 @@ func packagingMetadataValue(metadata, key string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// StreamMapping returns the track's LOC stream mapping mode from the
-// streamMapping key of its packagingMetadata, or StreamMappingGroup when the
-// key is absent (draft-ietf-moq-msf-02 §4.1.1).
-func (t Track) StreamMapping() StreamMapping {
-	if v, ok := t.PackagingMetadataValue(packagingMetadataStreamMapping); ok {
-		return StreamMapping(v)
-	}
-	return StreamMappingGroup
 }
 
 // validatePackagingMetadata checks the list syntax of draft-ietf-moq-msf-02
@@ -177,10 +146,10 @@ func validatePackagingMetadata(metadata string, packaging Packaging) error {
 		return nil
 	}
 	if v, ok := packagingMetadataValue(metadata, packagingMetadataStreamMapping); ok {
-		switch StreamMapping(v) {
-		case StreamMappingGroup, StreamMappingObject:
+		switch v {
+		case streamMappingGroup, streamMappingObject:
 		default:
-			return fmt.Errorf("packagingMetadata streamMapping %q must be %q or %q", v, StreamMappingGroup, StreamMappingObject)
+			return fmt.Errorf("packagingMetadata streamMapping %q must be %q or %q", v, streamMappingGroup, streamMappingObject)
 		}
 	}
 	return nil
