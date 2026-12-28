@@ -18,7 +18,7 @@ import "github.com/qumo-dev/gomoqt/moqt"
 
 For detailed usage examples and API documentation, see:
 - [Documentation](https://gomoqt.pages.dev/) - Complete API reference and guides
-- [Examples](../examples/) - Working examples (broadcast, relay, echo)
+- [Examples](../examples/) - Working examples (broadcast, echo)
 
 ## Features & Implementation Status
 

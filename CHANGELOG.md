@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ProtocolMismatchError` (`moq-web`).** `connect` and `connectAny` now fail a session whose server picked a MOQ version the client did not offer, or picked none while several were offered, instead of running a session the two ends speak differently. The error is the `cause` of the connect error and names the versions offered (`offered`) and the one picked (`negotiated`). A server that names no version while one was offered is still taken to speak it. The versions offered come from one list, `OFFERED_PROTOCOLS` in `transport.ts` (moq-lite-06 today), which WebTransport and the WebSocket subprotocol both use, so a later version is offered by adding its codec to that list.
 - **README: moving on GOAWAY (`moq-web`).** How to leave a relay that sends GOAWAY and connect where its URI, or the application's own discovery, says.
 
+### Removed
+
+- **`examples/native_quic`.** It did not work: its server listened on port 4444 and its client dialed 4469. The broadcast example's README now says how to reach a server over native QUIC with a `moqt://` URL. The READMEs, in every language, and `moqt/README.md` no longer list it or `examples/relay`, which does not exist.
+- **`moq-web/api-extractor.json` and `moq-web/temp/`.** Nothing ran API Extractor, and its output in `temp/` described the package under its old name. The `temp/` exclude in `deno.json`, and `temp/` and `etc/` in `moq-web/.gitignore`, go with them.
+
 ### Fixed
 
 - **`Session.protocol` was always empty on WebTransport (`moq-web`).** It was read when the session was made, before the handshake that sets it. It is now read from the transport, so it gives the version the server picked once `ready` resolves, as documented.

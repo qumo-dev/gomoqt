@@ -67,8 +67,7 @@
 	"exclude": [
 		".git",
 		"coverage/",
-		"cov/",
-		"temp/"
+		"cov/"
 	],
 	"test": {
 		"include": ["src/**/*_test.ts"]
