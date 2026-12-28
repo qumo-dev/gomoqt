@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert";
-import { packagingMetadataValue, streamMapping } from "./mod.ts";
+import { packagingMetadataValue } from "./track_fields.ts";
 
 Deno.test("packagingMetadataValue returns the first value of a key", async (t) => {
 	const cases: { metadata?: string; key: string; expected?: string }[] = [
@@ -17,12 +17,4 @@ Deno.test("packagingMetadataValue returns the first value of a key", async (t) =
 			);
 		});
 	}
-});
-
-Deno.test("streamMapping defaults to group", () => {
-	assertEquals(streamMapping({}), "group");
-});
-
-Deno.test("streamMapping reads the streamMapping key", () => {
-	assertEquals(streamMapping({ packagingMetadata: "x=1;streamMapping=object" }), "object");
 });

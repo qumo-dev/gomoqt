@@ -1,19 +1,13 @@
-import { assertEquals, assertThrows } from "@std/assert";
-import { splitNamespace } from "./mod.ts";
+import { assertEquals, assertStringIncludes } from "@std/assert";
+import { namespaceProblem } from "./names.ts";
 
-Deno.test("splitNamespace splits at every slash, keeping the fields exactly", () => {
-	assertEquals(splitNamespace("conference.example.com/Café/alice"), [
-		"conference.example.com",
-		"Café",
-		"alice",
-	]);
+Deno.test("namespaceProblem accepts 1 to 32 fields, whatever their case and script", () => {
+	for (const namespace of ["conference.example.com/Café/alice", Array(32).fill("x").join("/")]) {
+		assertEquals(namespaceProblem(namespace), undefined);
+	}
 });
 
-Deno.test("splitNamespace accepts 32 fields", () => {
-	assertEquals(splitNamespace(Array(32).fill("x").join("/")).length, 32);
-});
-
-Deno.test("splitNamespace rejects namespaces that break §5.2.2", async (t) => {
+Deno.test("namespaceProblem rejects namespaces that break §5.2.2", async (t) => {
 	const cases: { name: string; namespace: string; message: string }[] = [
 		{ name: "empty", namespace: "", message: "namespace must not be empty" },
 		{ name: "leading slash", namespace: "/a", message: "contains an empty field" },
@@ -25,7 +19,7 @@ Deno.test("splitNamespace rejects namespaces that break §5.2.2", async (t) => {
 	];
 	for (const c of cases) {
 		await t.step(c.name, () => {
-			assertThrows(() => splitNamespace(c.namespace), Error, c.message);
+			assertStringIncludes(namespaceProblem(c.namespace) ?? "", c.message);
 		});
 	}
 });

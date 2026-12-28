@@ -69,9 +69,6 @@ func ParseCatalog(data []byte) (Catalog, error)
 func ParseCatalogString(s string) (Catalog, error)
 func (c Catalog) Validate() error
 func (c Catalog) Clone() Catalog
-func (c Catalog) ApplyDelta(delta CatalogDelta) (Catalog, error)
-func (c Catalog) ResolveVariables(vars map[string]string) (Catalog, error)
-func (c Catalog) CatalogRefs() []TrackID
 ```
 
 | Field              | Type            | Description                                                          |
@@ -180,33 +177,3 @@ if errors.As(catalog.Validate(), &validationErr) {
     }
 }
 ```
-
-## Variable Substitution
-
-Catalog values may hold `%name%` variables, resolved from the fragment of the catalog URI. `ResolveVariables` substitutes every string value except `connectionURI`, then validates the result:
-
-```go
-// Example: ExampleCatalog_ResolveVariables
-catalog := msf.Catalog{
-    Version: msf.CurrentVersion,
-    Tracks: []msf.Track{{
-        Name:      "tracking-%id%",
-        Namespace: "advertising/%event%",
-        Packaging: msf.PackagingEventTimeline,
-        EventType: "com.example.iab.vast",
-        IsLive:    new(true),
-    }},
-}
-
-vars := msf.ParseFragmentVariables("msf:live-demo--catalog&id=c3e5s7w&event=xyz")
-resolved, err := catalog.ResolveVariables(vars)
-if err != nil {
-    fmt.Println(err)
-    return
-}
-fmt.Println(resolved.Tracks[0].Namespace, resolved.Tracks[0].Name)
-```
-
-## Catalog References
-
-A track with packaging `"catalog"` references another catalog. `msf.WalkCatalogRefs` loads and visits a catalog and every catalog it references, each once, and stops with `msf.ErrCatalogCycle` on a cycle, or with `msf.ErrCatalogDepth`, `msf.ErrTooManyCatalogs` or `msf.ErrTooManyCatalogRefs` past the `msf.CatalogWalkLimits` (8 levels, 64 catalogs and 32 references per catalog by default).

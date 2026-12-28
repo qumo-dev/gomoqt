@@ -8,13 +8,6 @@
 /** Any string, while editors still suggest the listed literals. @internal */
 export type OpenString = string & Record<never, never>;
 
-/**
- * The LOC to MOQT stream mapping mode of a loc track (draft-ietf-moq-msf-02
- * §4.1.1): `"group"` sends all Objects of a Group in one Subgroup (the
- * default), `"object"` sends each Object in its own Subgroup.
- */
-export type StreamMapping = "group" | "object" | OpenString;
-
 const STREAM_MAPPING_KEY = "streamMapping";
 
 /** Matches a Unicode white space character. */
@@ -23,7 +16,7 @@ const WHITESPACE = /\p{White_Space}/u;
 /**
  * Returns the value of key in a packagingMetadata string, a
  * semicolon-separated list of key=value pairs. When key repeats, the first
- * value is used. Keys are case-sensitive.
+ * value is used. Keys are case-sensitive. Internal.
  */
 export function packagingMetadataValue(
 	track: { packagingMetadata?: string },
@@ -40,15 +33,6 @@ export function packagingMetadataValue(
 		}
 	}
 	return undefined;
-}
-
-/**
- * Returns a track's LOC stream mapping mode from the streamMapping key of
- * its packagingMetadata, or `"group"` when the key is absent.
- */
-export function streamMapping(track: { packagingMetadata?: string }): StreamMapping {
-	const mode = packagingMetadataValue(track, STREAM_MAPPING_KEY);
-	return mode ?? "group";
 }
 
 /**

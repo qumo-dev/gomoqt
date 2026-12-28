@@ -53,7 +53,7 @@ mage interop:go
 
 ### See also
 - [moqt/](moqt/) — core package (frames, session, track muxing)
-- [msf/](msf/) — MSF catalog, delta, timeline, and catalog-track helper package
+- [msf/](msf/) — MSF catalog and catalog-track helper package
 - [transport/](transport/) — transport layer interfaces (StreamConn, Stream, SendStream, ReceiveStream)
 - [moqt/internal/](moqt/internal/) — internal QUIC (`quicgo`) and WebTransport (`webtransportgo`) adapters
 - [moq-web/](moq-web/) — TypeScript / WebTransport client implementation
@@ -61,7 +61,7 @@ mage interop:go
 
 ## Components
 - `moqt` — Core Go package for Media over QUIC (MOQ) protocol.
-- `msf` — MOQT Streaming Format catalog, delta, and timeline modeling package.
+- `msf` — MOQT Streaming Format catalog modeling package.
 - `moq-web` — TypeScript implementation for the web client side.
 - `cmd/interop` — Interoperability server and clients (Go/TypeScript).
 - `examples` — Demonstration apps (broadcast, echo, native_quic, relay).

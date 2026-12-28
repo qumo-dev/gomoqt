@@ -1,11 +1,9 @@
 // Package msf implements the MOQT Streaming Format (MSF) draft-ietf-moq-msf-02.
 //
-// The package provides a self-contained representation of MSF catalog objects
-// and timeline records, along with validation and delta-application logic.
-// Independent catalog snapshots are modeled by Catalog, while incremental
-// updates are modeled by CatalogDelta. Delta operations that have a narrower
-// JSON shape than a full track entry are represented by TrackRef,
-// TrackClone and TrackUpdate.
+// The package provides a self-contained representation of independent MSF
+// catalog objects, modeled by Catalog, along with their validation. Catalog
+// deltas, variable substitution and timeline records are not implemented;
+// ParseCatalog rejects a delta update.
 //
 // Naming fields map to MOQT bytes as their UTF-8 encoding, compared byte for
 // byte with no normalization (draft-ietf-moq-msf-02 §11.2). Terminology
@@ -22,9 +20,7 @@
 //
 // Most optional catalog fields use pointer types so that the distinction
 // between "field absent" and "field present with zero value" is preserved
-// after decoding.  That choice supports both the `omitempty` JSON behavior and
-// the delta/clone algorithms which need to know exactly which values were
-// supplied by the sender.
+// after decoding, so a catalog round-trips without gaining or losing fields.
 //
 // Example:
 //

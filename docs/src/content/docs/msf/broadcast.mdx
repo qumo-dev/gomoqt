@@ -69,7 +69,7 @@ if err != nil {
 }
 err = broadcast.RegisterTrack(msf.Track{
     Name: "timeline", Packaging: msf.PackagingMediaTimeline, IsLive: new(true),
-    Depends: []msf.Dependency{msf.DependsOnTrack("video")},
+    Depends: []msf.Dependency{{TrackName: "video"}},
 }, serveVideo)
 fmt.Println(err, len(broadcast.Catalog().Tracks))
 ```
@@ -87,7 +87,7 @@ broadcast, err := msf.NewBroadcast(msf.Catalog{
     Tracks: []msf.Track{
         {Name: "video", Packaging: msf.PackagingLOC, IsLive: new(true)},
         {Name: "timeline", Packaging: msf.PackagingMediaTimeline, IsLive: new(true),
-            Depends: []msf.Dependency{msf.DependsOnTrack("video")}},
+            Depends: []msf.Dependency{{TrackName: "video"}}},
     },
 })
 if err != nil {

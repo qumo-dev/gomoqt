@@ -8,38 +8,36 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSplitNamespace(t *testing.T) {
+func TestValidateNamespace(t *testing.T) {
 	tests := map[string]struct {
 		namespace string
-		want      []string
 		errMatch  string
 	}{
-		"spec example":        {namespace: "example.com/live/channel1", want: []string{"example.com", "live", "channel1"}},
-		"single field":        {namespace: "live", want: []string{"live"}},
-		"non-ASCII is kept":   {namespace: "customer/café", want: []string{"customer", "café"}},
-		"32 fields":           {namespace: strings.Repeat("a/", 31) + "a", want: strings.Split(strings.Repeat("a/", 31)+"a", "/")},
-		"empty":               {namespace: "", errMatch: "must not be empty"},
-		"leading slash":       {namespace: "/live", errMatch: "empty field"},
-		"trailing slash":      {namespace: "live/", errMatch: "empty field"},
-		"double slash":        {namespace: "live//demo", errMatch: "empty field"},
-		"lone slash":          {namespace: "/", errMatch: "empty field"},
-		"33 fields":           {namespace: strings.Repeat("a/", 32) + "a", errMatch: "at most 32"},
-		"NUL character":       {namespace: "live/de\x00mo", errMatch: "NUL"},
-		"invalid UTF-8":       {namespace: "live/\xff", errMatch: "not valid UTF-8"},
-		"encoded surrogate":   {namespace: "live/\xed\xba\xad", errMatch: "not valid UTF-8"},
-		"case is significant": {namespace: "Live/Demo", want: []string{"Live", "Demo"}},
+		"spec example":      {namespace: "example.com/live/channel1"},
+		"single field":      {namespace: "live"},
+		"non-ASCII":         {namespace: "customer/café"},
+		"32 fields":         {namespace: strings.Repeat("a/", 31) + "a"},
+		"empty":             {namespace: "", errMatch: "must not be empty"},
+		"leading slash":     {namespace: "/live", errMatch: "empty field"},
+		"trailing slash":    {namespace: "live/", errMatch: "empty field"},
+		"double slash":      {namespace: "live//demo", errMatch: "empty field"},
+		"lone slash":        {namespace: "/", errMatch: "empty field"},
+		"33 fields":         {namespace: strings.Repeat("a/", 32) + "a", errMatch: "at most 32"},
+		"NUL character":     {namespace: "live/de\x00mo", errMatch: "NUL"},
+		"invalid UTF-8":     {namespace: "live/\xff", errMatch: "not valid UTF-8"},
+		"encoded surrogate": {namespace: "live/\xed\xba\xad", errMatch: "not valid UTF-8"},
+		"mixed case":        {namespace: "Live/Demo"},
 	}
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			got, err := SplitNamespace(tt.namespace)
-			if tt.errMatch != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tt.errMatch)
+			err := validateNamespace(tt.namespace)
+			if tt.errMatch == "" {
+				assert.NoError(t, err)
 				return
 			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.errMatch)
 		})
 	}
 }
@@ -103,12 +101,6 @@ func TestParseCatalog_AcceptsValidEscapes(t *testing.T) {
 			assert.Equal(t, tt.name, catalog.Tracks[0].Name)
 		})
 	}
-}
-
-func TestParseCatalogDelta_RejectsInvalidText(t *testing.T) {
-	_, err := ParseCatalogDeltaString("\xEF\xBB\xBF" + `{"generatedAt":1,"deltaUpdate":[]}`)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "byte order mark")
 }
 
 // TestCatalogValidate_NamesCompareByMappedBytes checks the §11.2 examples:

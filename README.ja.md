@@ -54,7 +54,7 @@ mage interop:go
 
 ### あわせて参照
 - [moqt/](moqt/) — コアパッケージ (フレーム、セッション、トラック多重化)
-- [msf/](msf/) — MSF カタログ、デルタ、タイムライン、カタログ-トラック ヘルパーパッケージ
+- [msf/](msf/) — MSF カタログ、カタログ-トラック ヘルパーパッケージ
 - [transport/](transport/) — トランスポート層インターフェース (StreamConn, Stream, SendStream, ReceiveStream)
 - [moqt/internal/](moqt/internal/) — 内部 QUIC (`quicgo`) および WebTransport (`webtransportgo`) アダプター
 - [moq-web/](moq-web/) — TypeScript / WebTransport クライアント実装
@@ -62,7 +62,7 @@ mage interop:go
 
 ## コンポーネント
 - `moqt` — Media over QUIC (MOQ) プロトコルの Go 実装パッケージ
-- `msf` — MOQT Streaming Format のカタログ、デルタ、タイムラインモデリングパッケージ
+- `msf` — MOQT Streaming Format のカタログモデリングパッケージ
 - `moq-web` — Web クライアント向け TypeScript 実装
 - `cmd/interop` — Interop サーバー/クライアント (Go/TypeScript)
 - `examples` — デモアプリ (broadcast, echo, native_quic, relay)

@@ -1,7 +1,6 @@
 /**
- * Naming rules of draft-ietf-moq-msf-02 §5.2.2 and §11.2: how a catalog
- * namespace string maps to MOQT Track Namespace Fields, and which strings
- * may name a track.
+ * Naming rules of draft-ietf-moq-msf-02 §5.2.2 and §11.2: which strings may
+ * be a catalog namespace or name a track.
  *
  * @module
  */
@@ -14,22 +13,6 @@ const MAX_NAMESPACE_FIELDS = 32;
  * @internal
  */
 export const LONE_SURROGATE = /\p{Cs}/u;
-
-/**
- * Splits a catalog namespace string into the Track Namespace Fields it
- * denotes (draft-ietf-moq-msf-02 §5.2.2). Every `/` is a field boundary. The
- * string must yield 1 to 32 fields, none empty, each satisfying the naming
- * rules of §11.2 (no NUL, no lone surrogate). The fields are returned as
- * given, without normalization or case folding.
- * @throws Error if the namespace breaks these rules.
- */
-export function splitNamespace(namespace: string): string[] {
-	const problem = namespaceProblem(namespace);
-	if (problem !== undefined) {
-		throw new Error(`msf: ${problem}`);
-	}
-	return namespace.split("/");
-}
 
 /** Describes what makes namespace invalid, or returns undefined. */
 export function namespaceProblem(namespace: string): string | undefined {
