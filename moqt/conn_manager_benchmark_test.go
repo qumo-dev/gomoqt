@@ -2,10 +2,12 @@ package moqt
 
 import (
 	"testing"
+
+	"github.com/qumo-dev/gomoqt/transport"
 )
 
 // sinkConns keeps the snapshot live so the compiler cannot elide conns().
-var sinkConns []StreamConn
+var sinkConns []transport.StreamConn
 
 // BenchmarkConnManager_AddRemove measures the per-connection hot path: every
 // accepted connection calls addConn on accept and removeConn on teardown, both

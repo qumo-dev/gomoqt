@@ -1,6 +1,10 @@
 package moqt
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/qumo-dev/gomoqt/transport"
+)
 
 var _ WebTransportServer = (*fakeWebTransportServer)(nil)
 
@@ -9,12 +13,12 @@ type fakeWebTransportServer struct {
 	mu sync.Mutex
 
 	// serveNotify receives each served connection. Sends are non-blocking.
-	serveNotify chan<- StreamConn
+	serveNotify chan<- transport.StreamConn
 
 	closeCalls int
 }
 
-func (m *fakeWebTransportServer) ServeQUICConn(conn StreamConn) error {
+func (m *fakeWebTransportServer) ServeQUICConn(conn transport.StreamConn) error {
 	m.mu.Lock()
 	notify := m.serveNotify
 	m.mu.Unlock()

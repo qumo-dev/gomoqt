@@ -417,7 +417,7 @@ func TestSession_handleTrackStream_PatternWithoutProviderIsNotFound(t *testing.T
 	var request bytes.Buffer
 	require.NoError(t, message.TrackMessage{BroadcastPath: "/room/1", TrackName: "video"}.Encode(&request))
 	stream := &fakeQUICStream{reads: []streamResult{{Data: request.Bytes()}}}
-	sess := newSession(&fakeStreamConn{}, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(&fakeStreamConn{}, mux, nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "")
 
 	sess.handleTrackStream(stream)
@@ -451,7 +451,7 @@ func TestSession_handleTrackStream_PatternProviderGetsThePath(t *testing.T) {
 			var request bytes.Buffer
 			require.NoError(t, message.TrackMessage{BroadcastPath: string(tt.path), TrackName: "video"}.Encode(&request))
 			stream := &fakeQUICStream{reads: []streamResult{{Data: request.Bytes()}}}
-			sess := newSession(&fakeStreamConn{}, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+			sess := newSession(&fakeStreamConn{}, mux, nil, nil, nil, nil, nil, nil, sessionSetup{})
 			defer sess.CloseWithError(NoError, "")
 
 			sess.handleTrackStream(stream)

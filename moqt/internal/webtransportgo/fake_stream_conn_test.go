@@ -34,15 +34,7 @@ func (m *fakeStreamConn) LocalAddr() net.Addr {
 	return &net.TCPAddr{}
 }
 
-func (m *fakeStreamConn) OpenStream() (transport.Stream, error) {
-	return nil, nil
-}
-
 func (m *fakeStreamConn) OpenStreamSync(ctx context.Context) (transport.Stream, error) {
-	return nil, nil
-}
-
-func (m *fakeStreamConn) OpenUniStream() (transport.SendStream, error) {
 	return nil, nil
 }
 

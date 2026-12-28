@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	_ StreamConn                    = (*fakeStreamConn)(nil)
+	_ transport.StreamConn          = (*fakeStreamConn)(nil)
 	_ transport.WebTransportSession = (*fakeWebTransportSession)(nil)
 )
 
@@ -42,7 +42,7 @@ type closeCall struct {
 	Reason string
 }
 
-// fakeStreamConn is a fake implementation of StreamConn that models quic-go
+// fakeStreamConn is a fake implementation of transport.StreamConn that models quic-go
 // connection semantics:
 //   - CloseWithError cancels Context() with *transport.ApplicationError as cause (first-writer-wins, idempotent, always returns nil)
 //   - After CloseWithError, AcceptStream/AcceptUniStream/OpenStream/OpenUniStream/OpenStreamSync/OpenUniStreamSync return the close error
@@ -165,7 +165,7 @@ func (m *fakeStreamConn) AcceptUniStream(ctx context.Context) (transport.Receive
 	return r.Stream, r.Err
 }
 
-func (m *fakeStreamConn) OpenStream() (transport.Stream, error) {
+func (m *fakeStreamConn) OpenStreamSync(ctx context.Context) (transport.Stream, error) {
 	m.mu.Lock()
 	m.openCalls++
 	if m.closedErr != nil {
@@ -182,30 +182,6 @@ func (m *fakeStreamConn) OpenStream() (transport.Stream, error) {
 	m.mu.Unlock()
 
 	return r.Stream, r.Err
-}
-
-func (m *fakeStreamConn) OpenUniStream() (transport.SendStream, error) {
-	m.mu.Lock()
-	if m.closedErr != nil {
-		err := m.closedErr
-		m.mu.Unlock()
-		return nil, err
-	}
-	if len(m.openUniStreams) == 0 {
-		m.mu.Unlock()
-		return nil, nil
-	}
-	r := m.openUniStreams[min(m.openUniIdx, len(m.openUniStreams)-1)]
-	m.openUniIdx++
-	m.mu.Unlock()
-
-	return r.Stream, nil
-}
-
-// OpenStreamSync models the blocking open as the non-blocking one, so tests
-// that populate OpenStreams cover production paths calling either form.
-func (m *fakeStreamConn) OpenStreamSync(ctx context.Context) (transport.Stream, error) {
-	return m.OpenStream()
 }
 
 func (m *fakeStreamConn) OpenUniStreamSync(ctx context.Context) (transport.SendStream, error) {

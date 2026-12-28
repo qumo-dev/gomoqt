@@ -4,28 +4,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qumo-dev/gomoqt/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestConnManager_AddSession(t *testing.T) {
 	tests := map[string]struct {
-		sessions  []StreamConn
+		sessions  []transport.StreamConn
 		wantCount int
 	}{
 		"nil session is ignored": {
-			sessions:  []StreamConn{nil},
+			sessions:  []transport.StreamConn{nil},
 			wantCount: 0,
 		},
 		"duplicate session is counted once": {
-			sessions: func() []StreamConn {
+			sessions: func() []transport.StreamConn {
 				session := &fakeStreamConn{}
-				return []StreamConn{session, session}
+				return []transport.StreamConn{session, session}
 			}(),
 			wantCount: 1,
 		},
 		"multiple distinct sessions are counted": {
-			sessions:  []StreamConn{&fakeStreamConn{}, &fakeStreamConn{}},
+			sessions:  []transport.StreamConn{&fakeStreamConn{}, &fakeStreamConn{}},
 			wantCount: 2,
 		},
 	}
@@ -168,7 +169,7 @@ func TestConnManager_drain(t *testing.T) {
 	drained := manager.drain()
 	manager.addConn(after)
 
-	assert.Equal(t, []StreamConn{before}, drained)
+	assert.Equal(t, []transport.StreamConn{before}, drained)
 	assert.True(t, manager.tracks(before))
 	assert.False(t, manager.tracks(after), "a connection that comes while draining is refused")
 	assert.Equal(t, 1, manager.countSessions())

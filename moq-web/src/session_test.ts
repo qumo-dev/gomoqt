@@ -1615,25 +1615,19 @@ Deno.test({
 					stats,
 				});
 
-				const session = new Session({
-					transport: mock,
-					options: {
-						probeIntervalMs: 10,
-						probeMaxDelta: 1000.0, // huge delta
-					},
-				});
+				const session = new Session({ transport: mock });
 				await session.ready;
 
 				// Wait for initial detection
-				await new Promise((resolve) => setTimeout(resolve, 50));
+				await new Promise((resolve) => setTimeout(resolve, 300));
 				let currentStats = await session.getStats();
 				assertEquals(currentStats.estimatedBitrate, 8000);
 
 				// Update bitrate by a small amount
-				stats.estimatedSendRate = 8100; // 1.25% change, much smaller than 100000%
+				stats.estimatedSendRate = 8100; // 1.25% change, smaller than the 10% that re-sends
 
 				// Wait for next tick
-				await new Promise((resolve) => setTimeout(resolve, 50));
+				await new Promise((resolve) => setTimeout(resolve, 300));
 				currentStats = await session.getStats();
 				assertEquals(currentStats.estimatedBitrate, 8100);
 

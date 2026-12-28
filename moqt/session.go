@@ -70,7 +70,7 @@ type Session struct {
 
 	wg sync.WaitGroup // WaitGroup for session cleanup
 
-	conn StreamConn
+	conn transport.StreamConn
 
 	mux *TrackMux
 
@@ -139,9 +139,6 @@ type Session struct {
 	incomingProbeStream transport.Stream
 	probeTargetsCh      chan ProbeResult
 
-	// counters optionally points to the Server accept pipeline counters.
-	counters *ServerCounters
-
 	bitrateTracker bitrateTracker
 
 	probeMonitorOnce sync.Once // starts the bitrate monitor lazily (only when a probe stream arrives)
@@ -156,7 +153,7 @@ type Session struct {
 }
 
 func newSession(
-	conn StreamConn,
+	conn transport.StreamConn,
 	mux *TrackMux,
 	manager *connManager,
 	config *Config,
@@ -165,7 +162,6 @@ func newSession(
 	onGoaway func(newSessionURI string),
 	logger *slog.Logger,
 	setup sessionSetup,
-	counters *ServerCounters,
 ) *Session {
 	if mux == nil {
 		mux = DefaultMux
@@ -207,7 +203,6 @@ func newSession(
 		peerCost:        message.DefaultCost,
 		probeResponseCh: make(chan ProbeResult, 1), // latest-value semantics
 		probeTargetsCh:  make(chan ProbeResult, 1), // latest-value semantics
-		counters:        counters,
 		authHandler:     authHandler,
 		rescopeCh:       make(chan struct{}, 1),
 	}
@@ -228,7 +223,7 @@ func newSession(
 	}
 
 	provider, _ := conn.(probeStatsProvider)
-	sess.bitrateTracker = newBitrateTracker(config, provider)
+	sess.bitrateTracker = newBitrateTracker(provider)
 	if provider != nil {
 		// The bitrate tracker can measure and report the current sending
 		// rate, so advertise the Report capability in SETUP.
@@ -1028,10 +1023,6 @@ func (sess *Session) handleBiStreams() {
 			return
 		}
 
-		if sess.counters != nil {
-			sess.counters.BiStreamAccepts.Add(1)
-		}
-
 		// Handle the stream. Tracked on sess.wg so CloseWithError joins in-flight
 		// stream handlers before closing the probe channels (avoids send-on-close races).
 		sess.wg.Go(func() {
@@ -1149,16 +1140,9 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 	var sm message.SubscribeMessage
 	err := sm.Decode(stream)
 	if err != nil {
-		if sess.counters != nil {
-			sess.counters.SubscribeErrors.Add(1)
-		}
 		sess.logError("failed to decode SUBSCRIBE message", err)
 		cancelStreamWithError(stream, transport.StreamErrorCode(SubscribeErrorCodeInternal))
 		return
-	}
-
-	if sess.counters != nil {
-		sess.counters.SubscribesReceived.Add(1)
 	}
 
 	if !sess.mayServe(BroadcastPath(sm.BroadcastPath)) {
@@ -1213,10 +1197,6 @@ func (sess *Session) handleSubscribeStream(stream transport.Stream) {
 		track.CloseWithError(SubscribeErrorCodeUnauthorized)
 		cancelTrack()
 		return
-	}
-
-	if sess.counters != nil {
-		sess.counters.SubscribesServed.Add(1)
 	}
 
 	sess.mux.serveTrack(track)
@@ -1585,7 +1565,7 @@ func (sess *Session) startProbeMonitorOnce() {
 }
 
 func (sess *Session) detectBitrateChanges(provider probeStatsProvider) {
-	sess.bitrateTracker.monitor(sess.ctx, sess.config.probeInterval(), provider, func(bitrate, rtt uint64) {
+	sess.bitrateTracker.monitor(sess.ctx, probeInterval, provider, func(bitrate, rtt uint64) {
 		sess.incomingProbeMu.Lock()
 		stream := sess.incomingProbeStream
 		sess.incomingProbeMu.Unlock()
@@ -1637,10 +1617,10 @@ type bitrateTracker struct {
 // newBitrateTracker builds a tracker for a session. provider is nil when the
 // connection exposes no stats (some WebTransport conns, test fakes); such a
 // tracker stays inert — EstimatedBitrate stays zero and the monitor never runs.
-func newBitrateTracker(config *Config, provider probeStatsProvider) bitrateTracker {
+func newBitrateTracker(provider probeStatsProvider) bitrateTracker {
 	return bitrateTracker{
-		maxAge:   config.probeMaxAge(),
-		maxDelta: config.probeMaxDelta(),
+		maxAge:   probeMaxAge,
+		maxDelta: probeMaxDelta,
 		provider: provider,
 	}
 }

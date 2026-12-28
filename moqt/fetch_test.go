@@ -108,28 +108,3 @@ func TestFetchRequest_WithContext(t *testing.T) {
 		assert.Panics(t, func() { r.WithContext(nilCtx) })
 	})
 }
-
-func TestFetchRequest_Clone(t *testing.T) {
-	t.Run("returns deep copy with new context", func(t *testing.T) {
-		ctx := context.WithValue(context.Background(), "key", "value")
-		r := &FetchRequest{
-			BroadcastPath: "/test",
-			TrackName:     "video",
-			Priority:      3,
-			GroupSequence: 42,
-		}
-		r2 := r.Clone(ctx)
-
-		assert.Equal(t, ctx, r2.Context())
-		assert.Equal(t, r.BroadcastPath, r2.BroadcastPath)
-		assert.Equal(t, r.TrackName, r2.TrackName)
-		assert.Equal(t, r.Priority, r2.Priority)
-		assert.Equal(t, r.GroupSequence, r2.GroupSequence)
-	})
-
-	t.Run("panics on nil context", func(t *testing.T) {
-		r := &FetchRequest{}
-		var nilCtx context.Context
-		assert.Panics(t, func() { r.Clone(nilCtx) })
-	})
-}

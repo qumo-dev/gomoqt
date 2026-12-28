@@ -263,7 +263,7 @@ func TestServer_connContext_AppliesCustomAndInjectsServer(t *testing.T) {
 	type customKey struct{}
 
 	s := &Server{
-		ConnContext: func(ctx context.Context, conn StreamConn) context.Context {
+		ConnContext: func(ctx context.Context, conn transport.StreamConn) context.Context {
 			return context.WithValue(ctx, customKey{}, "ok")
 		},
 	}
@@ -279,7 +279,7 @@ func TestServer_connContext_AppliesCustomAndInjectsServer(t *testing.T) {
 
 func TestServer_connContext_PanicsOnNilCustomContext(t *testing.T) {
 	s := &Server{
-		ConnContext: func(ctx context.Context, conn StreamConn) context.Context {
+		ConnContext: func(ctx context.Context, conn transport.StreamConn) context.Context {
 			return nil
 		},
 	}
@@ -352,7 +352,7 @@ func TestServer_ListenAndServe_ConfiguresDefaultsBeforeListen(t *testing.T) {
 	s := &Server{
 		Addr:      "localhost:0",
 		TLSConfig: &tls.Config{},
-		ListenFunc: func(addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (QUICListener, error) {
+		ListenFunc: func(addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (transport.QUICListener, error) {
 			called = true
 			gotTLS = tlsConfig
 			gotQUIC = quicConfig
@@ -480,7 +480,7 @@ func TestServer_Shutdown_NoSessions(t *testing.T) {
 
 func TestWebTransportHandler_upgradeWebTransport_WithoutServerContext(t *testing.T) {
 	u := &WebTransportHandler{
-		UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error) {
+		UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (transport.WebTransportSession, error) {
 			conn := &fakeWebTransportSession{}
 			return conn, nil
 		},
@@ -644,7 +644,7 @@ func TestWebTransportHandler_ServeHTTP_HandlerSeesRequestURI(t *testing.T) {
 			var got string
 			u := &WebTransportHandler{
 				TrackMux: NewTrackMux(0),
-				UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error) {
+				UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (transport.WebTransportSession, error) {
 					sess := &fakeWebTransportSession{}
 					sess.remoteAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}
 					sess.localAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443}
@@ -671,7 +671,7 @@ func TestWebTransportHandler_ServeHTTP_UpgradeSuccessWithConnManager(t *testing.
 	handlerCalled := false
 	u := &WebTransportHandler{
 		TrackMux: NewTrackMux(0),
-		UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error) {
+		UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (transport.WebTransportSession, error) {
 			sess := &fakeWebTransportSession{}
 			sess.remoteAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}
 			sess.localAddrValue = &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443}
@@ -695,7 +695,7 @@ func TestWebTransportHandler_ServeHTTP_UpgradeSuccessWithConnManager(t *testing.
 func TestWebTransportHandler_ServeHTTP_UpgradeFailFallback(t *testing.T) {
 	called := false
 	u := &WebTransportHandler{
-		UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error) {
+		UpgradeFunc: func(w http.ResponseWriter, r *http.Request) (transport.WebTransportSession, error) {
 			return nil, errors.New("upgrade failed")
 		},
 		FallbackHandler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -727,7 +727,7 @@ func TestWebTransportHandler_Fallback_WithHandler(t *testing.T) {
 }
 
 func TestServer_ServeQUICListener_AcceptsAndServesConn(t *testing.T) {
-	served := make(chan StreamConn, 1)
+	served := make(chan transport.StreamConn, 1)
 	s := &Server{
 		WebTransportServer: &fakeWebTransportServer{
 			serveNotify: served,
@@ -781,27 +781,9 @@ func TestServer_ServeQUICListener_AcceptError(t *testing.T) {
 	err := s.ServeQUICListener(ln)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to accept QUIC connection")
-	require.NotNil(t, s.Counters)
-	assert.Equal(t, int64(1), s.Counters.AcceptErrors.Load())
-	assert.Equal(t, int64(0), s.Counters.QUICAccepts.Load())
 }
 
-func TestServer_Counters_AutoInitialized(t *testing.T) {
-	s := &Server{}
-	s.init()
-
-	require.NotNil(t, s.Counters, "Server.init should allocate a default ServerCounters when none is set")
-}
-
-func TestServer_Counters_PreservesCallerSupplied(t *testing.T) {
-	counters := &ServerCounters{}
-	s := &Server{Counters: counters}
-	s.init()
-
-	assert.Same(t, counters, s.Counters, "Server.init must not overwrite a caller-supplied ServerCounters")
-}
-
-func TestServer_handleNativeQUIC_IncrementsNativeSessions(t *testing.T) {
+func TestServer_handleNativeQUIC_CallsHandler(t *testing.T) {
 	called := make(chan struct{})
 	s := &Server{
 		Handler: HandleFunc(func(sess *Session) {
@@ -819,8 +801,6 @@ func TestServer_handleNativeQUIC_IncrementsNativeSessions(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for Handler to be called")
 	}
-
-	assert.Equal(t, int64(1), s.Counters.NativeSessions.Load())
 }
 
 func TestServer_ServeQUICConn_NilTLS(t *testing.T) {
@@ -945,7 +925,7 @@ func TestServer_ListenAndServeTLS_ConfiguresDefaults(t *testing.T) {
 
 	s := &Server{
 		Addr: "localhost:0",
-		ListenFunc: func(addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (QUICListener, error) {
+		ListenFunc: func(addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (transport.QUICListener, error) {
 			called = true
 			gotTLS = tlsConfig
 			gotQUIC = quicConfig
@@ -982,21 +962,6 @@ func TestNewWebTransportServer_DefaultConfig(t *testing.T) {
 	assert.Equal(t, int64(DefaultWebTransportMaxStreams), wtsImpl.Config.MaxIncomingStreams)
 	assert.Equal(t, int64(DefaultWebTransportMaxUniStreams), wtsImpl.Config.MaxIncomingUniStreams)
 	assert.Equal(t, int64(DefaultWebTransportMaxData), wtsImpl.Config.MaxIncomingData)
-}
-
-func TestNewWebTransportServerWithConfig(t *testing.T) {
-	customCfg := &WebTransportConfig{
-		MaxIncomingStreams:    50,
-		MaxIncomingUniStreams: 200,
-		MaxIncomingData:       5 * 1024 * 1024,
-	}
-	wts := NewWebTransportServerWithConfig(nil, customCfg)
-	wtsImpl, ok := wts.(*webtransportgo.Server)
-	require.True(t, ok)
-	require.NotNil(t, wtsImpl.Config)
-	assert.Equal(t, int64(50), wtsImpl.Config.MaxIncomingStreams)
-	assert.Equal(t, int64(200), wtsImpl.Config.MaxIncomingUniStreams)
-	assert.Equal(t, int64(5*1024*1024), wtsImpl.Config.MaxIncomingData)
 }
 
 func TestServer_Init_ResolvesWebTransportConfig(t *testing.T) {

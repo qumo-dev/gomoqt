@@ -62,8 +62,6 @@ import {
 	TooManyRedirectsError,
 } from "./error.ts";
 import type { Redirect } from "./error.ts";
-import type { MoqOptions } from "./options.ts";
-import { defaultProbeIntervalMs, defaultProbeMaxAgeMs, defaultProbeMaxDelta } from "./options.ts";
 import { ProbeResult } from "./probe.ts";
 import { DEFAULT_TIMESCALE, type Info } from "./info.ts";
 
@@ -164,16 +162,13 @@ export interface SessionInit {
 	 * third. Whatever it returns, `subscribe` stops after ten.
 	 */
 	checkRedirect?: (to: Redirect, via: Redirect[]) => Error | undefined;
-
-	/** MOQ tuning options (probe intervals, thresholds, etc.). */
-	options?: MoqOptions;
 }
 
 /**
  * A single MOQ session over a WebTransport connection.
  *
  * Provides methods for publishing, subscribing, announcing, fetching,
- * and probing. Created via {@link Client.dial} or directly with a
+ * and probing. Created via {@link connect} or directly with a
  * {@link SessionInit}.
  */
 export class Session {
@@ -253,9 +248,9 @@ export class Session {
 		this.#checkRedirect = options.checkRedirect;
 
 		this.#bitrateTracker = new BitrateTracker({
-			intervalMs: options.options?.probeIntervalMs ?? defaultProbeIntervalMs,
-			maxAgeMs: options.options?.probeMaxAgeMs ?? defaultProbeMaxAgeMs,
-			maxDelta: options.options?.probeMaxDelta ?? defaultProbeMaxDelta,
+			intervalMs: PROBE_INTERVAL_MS,
+			maxAgeMs: PROBE_MAX_AGE_MS,
+			maxDelta: PROBE_MAX_DELTA,
 		});
 
 		const [ctx, cancel] = withCancelCause(background());
@@ -1464,6 +1459,13 @@ interface BitrateTrackerConfig {
 	maxAgeMs: number;
 	maxDelta: number;
 }
+
+/** How often the publisher-side probe loop samples the bitrate (ms), as in moqt. */
+const PROBE_INTERVAL_MS = 100;
+/** The longest the probe loop goes without re-sending a probe (ms), as in moqt. */
+const PROBE_MAX_AGE_MS = 10_000;
+/** The fractional bitrate change that re-sends a probe sooner, as in moqt. */
+const PROBE_MAX_DELTA = 0.1;
 
 class BitrateTracker {
 	#intervalMs: number;

@@ -41,7 +41,7 @@ For a local server with a self-signed certificate, trust it (for example with
 | :--- | :--- |
 | `TLSConfig` | On native QUIC, the ALPN token is set to `moq-lite-06` (`moqt.NextProtoMOQ`) when `NextProtos` is empty. |
 | `QUICConfig` | Applies to native QUIC and to the connection under WebTransport, where datagrams and stream reset with partial delivery are turned on whatever it says. A WebSocket session takes the settings QMux shares with QUIC: stream limits, receive windows, keep-alive, idle and handshake timeouts, datagrams. A zero `KeepAlivePeriod` sends no keep-alives on any transport and a negative one is refused; a `wss://` session usually sets one, since without it there is no RTT and a proxy may close it while idle. |
-| `Config` | `SetupTimeout` (default 5 s) bounds the dial. The probe settings are on [Probe](/moq/probe/#configuring-probe-behaviour). |
+| `Config` | `SetupTimeout` (default 5 s) bounds the dial. |
 | `Transport` | A `quic.Transport` the default dials use, owned by you. Set it to move the session back onto this socket later with `Session.AddPath`. If nil, each dial gets its own. |
 | `DialQUICFunc`, `DialWebTransportFunc`, `DialWebSocketFunc` | Replace the handshake of one binding. `Dial` still parses the URL and picks the binding from it. Each receives `QUICConfig` as it is: turning on what WebTransport needs and refusing a negative keep-alive is left to the function. |
 | `FetchHandler` | Serves the FETCH requests the server sends on sessions this Dialer opens. If nil, they are not handled. See [Fetch](/moq/fetch/). |

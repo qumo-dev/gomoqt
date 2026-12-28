@@ -125,7 +125,8 @@ WebTransport, which `NewWebTransportServer` provides; a plain `net/http` server 
 it. Once you set `WebTransportServer`, the Server's `Handler`, `FetchHandler` and other
 session fields no longer reach WebTransport sessions: set them on the handler. To serve
 several paths differently, pass an `http.ServeMux` of handlers to `NewWebTransportServer`.
-`NewWebTransportServerWithConfig` takes a `WebTransportConfig` as well.
+It uses the default WebTransport stream limits; to change them, leave `WebTransportServer`
+unset and set `Server.WebTransportConfig`.
 
 | Field | What to know |
 | :--- | :--- |

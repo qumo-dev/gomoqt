@@ -134,9 +134,9 @@ gw, err = tw.OpenGroupAt(tw.Context(), moqt.GroupSequence(42))
   refused with `moqt.ErrGroupOutOfRange`, and nothing is sent.
 - **Order.** Subscribers receive newest first and expect sequences to increase; groups opened
   out of order complicate playback.
-- **Gaps.** `SkipGroups(n)` leaves out the next `n` sequences. `DropNextGroups(n, code)` and
-  `DropGroups` also tell the subscriber, with SUBSCRIBE_DROP, that a range will not come, so
-  it can [fetch](/moq/fetch/) it elsewhere.
+- **Gaps.** `OpenGroupAt` with a later sequence leaves out the ones before it. `DropGroups`
+  tells the subscriber, with SUBSCRIBE_DROP, that a range will not come, so it can
+  [fetch](/moq/fetch/) it elsewhere.
 
 ## Frames
 
@@ -220,22 +220,7 @@ func (h *trackHandler) TrackInfo(path moqt.BroadcastPath, name moqt.TrackName) (
 `moqt.Broadcast.RegisterWithInfo` takes the properties per track and implements it for you.
 
 `Frame.Timestamp` is a number of the track's `Timescale` units, which a relay passes on as it
-is. To work in time, convert at the edges with `moqt.MediaTime`, a timestamp together with its
-timescale. It computes each conversion in 128 bits and rounds once, so a timestamp computed
-from its position does not drift the way adding up an interval does:
-
-```go
-frame.Timestamp = moqt.MediaTimeOf(elapsed, info.Timescale).Timestamp()           // a time.Duration as a timestamp
-at := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Duration()                // a timestamp as a time.Duration
-frame.Timestamp = moqt.NewMediaTime(n*1001, 30_000).In(info.Timescale).Timestamp() // frame n at 29.97 fps
-us := moqt.NewMediaTime(rtpTimestamp, 48_000).In(1_000_000).Timestamp()           // another timescale
-later := moqt.NewMediaTime(frame.Timestamp, info.Timescale).Add(20 * time.Second)  // 20 s later
-lag := audio.Sub(video)                                                            // a time.Duration, across timescales
-```
-
-`Add` rounds its duration to a unit on each call, so add a total from a fixed base
-(`base.Add(time.Duration(n) * interval)`) rather than an interval again and again. A zero
-timescale is `DefaultTimescale`.
+is. A zero timescale is `DefaultTimescale`.
 
 The `TrackInfoProvider` check runs against the handler published for the path, not against
 the per-track handler passed to `msf.Broadcast.RegisterTrack`. `msf.Broadcast` does not

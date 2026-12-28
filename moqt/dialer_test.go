@@ -12,6 +12,7 @@ import (
 
 	"github.com/quic-go/quic-go"
 	"github.com/qumo-dev/gomoqt/moqt/internal/message"
+	"github.com/qumo-dev/gomoqt/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +21,7 @@ func TestDialer_Dial_HTTPSRoutesToDialWebTransport(t *testing.T) {
 	called := false
 	dialer := &Dialer{
 		Config: &Config{SetupTimeout: 50 * time.Millisecond},
-		DialWebTransportFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
+		DialWebTransportFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, transport.WebTransportSession, error) {
 			called = true
 			deadline, ok := ctx.Deadline()
 			require.True(t, ok)
@@ -55,7 +56,7 @@ func TestDialer_Dial_HTTPSRoutesToDialWebTransport(t *testing.T) {
 func webTransportDialer(target *string) *Dialer {
 	return &Dialer{
 		Config: &Config{SetupTimeout: 50 * time.Millisecond},
-		DialWebTransportFunc: func(_ context.Context, addr string, _ http.Header, _ *tls.Config, _ *quic.Config) (*http.Response, WebTransportSession, error) {
+		DialWebTransportFunc: func(_ context.Context, addr string, _ http.Header, _ *tls.Config, _ *quic.Config) (*http.Response, transport.WebTransportSession, error) {
 			*target = addr
 			conn := &fakeWebTransportSession{}
 			conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
@@ -70,7 +71,7 @@ func webTransportDialer(target *string) *Dialer {
 func nativeQUICDialer() *Dialer {
 	return &Dialer{
 		Config: &Config{SetupTimeout: 50 * time.Millisecond},
-		DialQUICFunc: func(context.Context, string, *tls.Config, *quic.Config) (StreamConn, error) {
+		DialQUICFunc: func(context.Context, string, *tls.Config, *quic.Config) (transport.StreamConn, error) {
 			conn := &fakeStreamConn{}
 			conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
 			conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
@@ -83,7 +84,7 @@ func TestDialer_Dial_MOQTRoutesToDialQUIC(t *testing.T) {
 	called := false
 	dialer := &Dialer{
 		Config: &Config{SetupTimeout: 50 * time.Millisecond},
-		DialQUICFunc: func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error) {
+		DialQUICFunc: func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (transport.StreamConn, error) {
 			called = true
 			deadline, ok := ctx.Deadline()
 			require.True(t, ok)
@@ -121,7 +122,7 @@ func TestDialer_Dial_WebTransportCustomDialError(t *testing.T) {
 	dialErr := errors.New("dial failed")
 	dialer := &Dialer{
 		Config: &Config{SetupTimeout: 25 * time.Millisecond},
-		DialWebTransportFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
+		DialWebTransportFunc: func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, transport.WebTransportSession, error) {
 			return nil, nil, dialErr
 		},
 	}
@@ -206,7 +207,7 @@ func TestDialer_Dial_QUICCarriesQuery(t *testing.T) {
 	setupStream := &fakeQUICSendStream{}
 	d := &Dialer{
 		Config: &Config{SetupTimeout: 50 * time.Millisecond},
-		DialQUICFunc: func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error) {
+		DialQUICFunc: func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (transport.StreamConn, error) {
 			conn := &fakeStreamConn{}
 			conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
 			conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
@@ -231,7 +232,7 @@ func TestDialer_Dial_QUICWithoutQueryAppendsNothing(t *testing.T) {
 	setupStream := &fakeQUICSendStream{}
 	d := &Dialer{
 		Config: &Config{SetupTimeout: 50 * time.Millisecond},
-		DialQUICFunc: func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error) {
+		DialQUICFunc: func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (transport.StreamConn, error) {
 			conn := &fakeStreamConn{}
 			conn.acceptStreams = []biStreamResult{{Err: context.Canceled}}
 			conn.acceptUniStreams = []recvStreamResult{{Err: context.Canceled}}
@@ -322,15 +323,15 @@ func TestDialer_Dial_DialFuncsReceiveQUICConfig(t *testing.T) {
 			dialer := &Dialer{
 				Config:     &Config{SetupTimeout: 50 * time.Millisecond},
 				QUICConfig: given,
-				DialQUICFunc: func(_ context.Context, _ string, _ *tls.Config, quicConfig *quic.Config) (StreamConn, error) {
+				DialQUICFunc: func(_ context.Context, _ string, _ *tls.Config, quicConfig *quic.Config) (transport.StreamConn, error) {
 					got = append(got, quicConfig)
 					return nil, stop
 				},
-				DialWebTransportFunc: func(_ context.Context, _ string, _ http.Header, _ *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
+				DialWebTransportFunc: func(_ context.Context, _ string, _ http.Header, _ *tls.Config, quicConfig *quic.Config) (*http.Response, transport.WebTransportSession, error) {
 					got = append(got, quicConfig)
 					return nil, nil, stop
 				},
-				DialWebSocketFunc: func(_ context.Context, _ string, _ http.Header, _ *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
+				DialWebSocketFunc: func(_ context.Context, _ string, _ http.Header, _ *tls.Config, quicConfig *quic.Config) (*http.Response, transport.WebTransportSession, error) {
 					got = append(got, quicConfig)
 					return nil, nil, stop
 				},

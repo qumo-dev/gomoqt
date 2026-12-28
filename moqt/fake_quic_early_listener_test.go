@@ -4,9 +4,11 @@ import (
 	"context"
 	"net"
 	"sync"
+
+	"github.com/qumo-dev/gomoqt/transport"
 )
 
-var _ QUICListener = (*fakeEarlyListener)(nil)
+var _ transport.QUICListener = (*fakeEarlyListener)(nil)
 
 // connResult is one queued outcome for a listener accept.
 // Block parks the call until Close or ctx cancellation, modelling a listener
@@ -14,12 +16,12 @@ var _ QUICListener = (*fakeEarlyListener)(nil)
 // a serve loop stops after the queued connections instead of re-accepting the
 // repeated last entry forever.
 type connResult struct {
-	Conn  StreamConn
+	Conn  transport.StreamConn
 	Err   error
 	Block bool
 }
 
-// fakeEarlyListener is a fake implementation of QUICListener that models
+// fakeEarlyListener is a fake implementation of transport.QUICListener that models
 // quic-go Listener/EarlyListener semantics:
 //   - Close() always returns nil, is idempotent (first-writer-wins)
 //   - After Close(), Accept() returns the close error (ErrServerClosed by default)
@@ -43,7 +45,7 @@ func (m *fakeEarlyListener) initCloseCh() {
 	}
 }
 
-func (m *fakeEarlyListener) Accept(ctx context.Context) (StreamConn, error) {
+func (m *fakeEarlyListener) Accept(ctx context.Context) (transport.StreamConn, error) {
 	m.mu.Lock()
 	if m.closed {
 		err := m.closeErr

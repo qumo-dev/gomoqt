@@ -47,24 +47,8 @@ func (s *session) AcceptUniStream(ctx context.Context) (transport.ReceiveStream,
 	return stream, nil
 }
 
-func (s *session) OpenStream() (transport.Stream, error) {
-	stream, err := s.conn.OpenStream()
-	if err != nil {
-		return nil, err
-	}
-	return stream, nil
-}
-
 func (s *session) OpenStreamSync(ctx context.Context) (transport.Stream, error) {
 	stream, err := s.conn.OpenStreamSync(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return stream, nil
-}
-
-func (s *session) OpenUniStream() (transport.SendStream, error) {
-	stream, err := s.conn.OpenUniStream()
 	if err != nil {
 		return nil, err
 	}

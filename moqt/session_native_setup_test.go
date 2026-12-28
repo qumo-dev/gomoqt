@@ -72,13 +72,13 @@ func TestReadClientSetup_ExtractsPathAndProbe(t *testing.T) {
 // and that a session whose binding supplied none reports "".
 func TestSession_RequestURI(t *testing.T) {
 	sess := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil,
-		sessionSetup{path: "/live/alice"}, nil)
+		sessionSetup{path: "/live/alice"})
 	defer sess.CloseWithError(NoError, "")
 
 	assert.Equal(t, "/live/alice", sess.RequestURI())
 
 	bare := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil,
-		sessionSetup{}, nil)
+		sessionSetup{})
 	defer bare.CloseWithError(NoError, "")
 
 	assert.Empty(t, bare.RequestURI())
@@ -92,7 +92,7 @@ func TestNewSession_InjectedPeerSetup(t *testing.T) {
 	conn := &fakeStreamConn{}
 	var sm message.SetupMessage
 	sm.AddProbe(message.ProbeLevelReport)
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{peerSetup: &sm}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{peerSetup: &sm})
 	defer sess.CloseWithError(NoError, "")
 
 	select {
@@ -115,7 +115,7 @@ func TestSession_ProcessBiStream_TrackStream(t *testing.T) {
 	mux.Publish(context.Background(), "/live", b)
 
 	conn := &fakeStreamConn{}
-	sess := newSession(conn, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, mux, nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "")
 
 	var req bytes.Buffer
@@ -146,7 +146,7 @@ func TestSession_ProcessBiStream_ProbeResetsWhenUnadvertised(t *testing.T) {
 	// noStatsConn does not implement probeStatsProvider, so localProbeLevel
 	// stays None and the Probe Stream must be reset.
 	conn := noStatsConn{}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "")
 	require.Equal(t, message.ProbeLevelNone, sess.localProbeLevel)
 
@@ -198,7 +198,7 @@ func TestSession_TrackInfo_DecodeError(t *testing.T) {
 // the stream rather than panicking.
 func TestSession_HandleTrackStream_DecodeError(t *testing.T) {
 	conn := &fakeStreamConn{}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "")
 
 	stream := &fakeQUICStream{
@@ -217,7 +217,7 @@ func TestSession_HandleTrackStream_EncodeError(t *testing.T) {
 		PublishInfo{Timescale: 1000}, TrackHandlerFunc(func(*TrackWriter) {})))
 	mux.Publish(context.Background(), "/live", b)
 
-	sess := newSession(noStatsConn{}, mux, nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(noStatsConn{}, mux, nil, nil, nil, nil, nil, nil, sessionSetup{})
 	defer sess.CloseWithError(NoError, "")
 
 	var req bytes.Buffer
@@ -292,7 +292,7 @@ func TestSession_TrackInfo_OpenStreamApplicationError(t *testing.T) {
 // protocol-violation branch.
 func TestSession_HandleSetupStream_MalformedSetup(t *testing.T) {
 	conn := &fakeStreamConn{}
-	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	// one mark: the setup goroutine closes the session; defer keeps it tidy.
 	defer sess.CloseWithError(NoError, "")
 
@@ -318,7 +318,7 @@ func TestSession_Probe_WaitPeerSetup_SessionCanceled(t *testing.T) {
 		// sess.ctx cancels on close and waitPeerSetup unblocks. Peer SETUP is
 		// never delivered, so waitPeerSetup blocks until that cancellation.
 		conn := &fakeStreamConn{}
-		sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+		sess := newSession(conn, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 
 		probeErr := make(chan error, 1)
 		go func() {

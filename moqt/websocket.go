@@ -68,7 +68,7 @@ type WebSocketHandler struct {
 
 	// UpgradeFunc performs the upgrade in place of the default one. A
 	// request it fails must have been answered.
-	UpgradeFunc func(w http.ResponseWriter, r *http.Request) (WebTransportSession, error)
+	UpgradeFunc func(w http.ResponseWriter, r *http.Request) (transport.WebTransportSession, error)
 
 	// Logger for events and errors. Optional; if nil, logging is disabled.
 	Logger *slog.Logger
@@ -103,7 +103,7 @@ func (h *WebSocketHandler) Accepts(r *http.Request) bool {
 	return h.upgrader().Accepts(r)
 }
 
-func (h *WebSocketHandler) upgrade(w http.ResponseWriter, r *http.Request) (WebTransportSession, error) {
+func (h *WebSocketHandler) upgrade(w http.ResponseWriter, r *http.Request) (transport.WebTransportSession, error) {
 	if h.UpgradeFunc != nil {
 		return h.UpgradeFunc(w, r)
 	}
@@ -158,7 +158,7 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx := s.connContext(r.Context(), conn)
 		setup.ctx, setup.lifetime = ctx, ctx
 	}
-	sess := newSession(conn, h.TrackMux, manager, h.Config, h.FetchHandler, h.AuthHandler, nil, h.Logger, setup, nil)
+	sess := newSession(conn, h.TrackMux, manager, h.Config, h.FetchHandler, h.AuthHandler, nil, h.Logger, setup)
 	// Clean up when the Handler returns, even if it did not close the
 	// session itself. Idempotent.
 	defer sess.CloseWithError(NoError, "session ended")

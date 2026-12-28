@@ -190,11 +190,6 @@ export class TrackWriter {
 		return this.#openGroupWithSequence(seq, options?.signal);
 	}
 
-	/** Advance the group counter by `n` without opening groups. */
-	skipGroups(n: number): void {
-		this.#groupCount += n;
-	}
-
 	/**
 	 * Notify the subscriber that groups in the given range were dropped.
 	 * @param drop - Range and error code of dropped groups.
@@ -207,21 +202,6 @@ export class TrackWriter {
 			return new Error(`invalid drop range: start=${drop.startGroup} end=${drop.endGroup}`);
 		}
 		return this.#subscribeStream.writeDrop(drop);
-	}
-
-	async dropNextGroups(n: number, code: SubscribeErrorCode): Promise<Error | undefined> {
-		if (n === 0) {
-			return undefined;
-		}
-		const start = this.#groupCount + 1;
-		const end = this.#groupCount + n;
-		this.#groupCount = end;
-
-		return this.dropGroups({
-			startGroup: start,
-			endGroup: end,
-			errorCode: code,
-		});
 	}
 
 	/**

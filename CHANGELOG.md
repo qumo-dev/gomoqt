@@ -12,6 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ProtocolMismatchError` (`moq-web`).** `connect` and `connectAny` now fail a session whose server picked a MOQ version the client did not offer, or picked none while several were offered, instead of running a session the two ends speak differently. The error is the `cause` of the connect error and names the versions offered (`offered`) and the one picked (`negotiated`). A server that names no version while one was offered is still taken to speak it. The versions offered come from one list, `OFFERED_PROTOCOLS` in `transport.ts` (moq-lite-06 today), which WebTransport and the WebSocket subprotocol both use, so a later version is offered by adding its codec to that list.
 - **README: moving on GOAWAY (`moq-web`).** How to leave a relay that sends GOAWAY and connect where its URI, or the application's own discovery, says.
 
+### Removed
+
+- **BREAKING: unused and duplicate API (`moqt`, `transport`, `moq-web`).** Nothing in gomoqt or the projects that use it called these, or each was a second way to do what another call does:
+  - `moqt.MediaTime`, `NewMediaTime` and `MediaTimeOf`.
+  - `OpenStream` and `OpenUniStream` on `transport.StreamConn`, deprecated since the `Sync` variants took over every stream gomoqt opens. A type that implements `StreamConn` drops the two methods.
+  - `FetchRequest.Clone`, which did what `WithContext` does.
+  - `TrackWriter.SkipGroups` and `DropNextGroups` (`moqt`), `skipGroups` and `dropNextGroups` (`moq-web`). Open a group at a later sequence with `OpenGroupAt`/`openGroupAt` to leave a gap, and call `DropGroups`/`dropGroups` to report it.
+  - `NewWebTransportServerWithConfig`. `NewWebTransportServer` uses the default stream limits; to change them, set `Server.WebTransportConfig` and leave `Server.WebTransportServer` unset.
+  - `Config.ProbeInterval`, `ProbeMaxAge` and `ProbeMaxDelta` (`moqt`); `MoqOptions`, `ConnectInit.options`, `SessionInit.options`, `defaultProbeIntervalMs`, `defaultProbeMaxAgeMs` and `defaultProbeMaxDelta` (`moq-web`). The probe loop always uses 100 ms, 10 s and 10%, the former defaults.
+  - `Server.Counters` and `ServerCounters`.
+  - The `moqt.StreamConn`, `moqt.QUICListener` and `moqt.WebTransportSession` aliases: use `transport.StreamConn`, `transport.QUICListener` and `transport.WebTransportSession`.
+  - The deprecated `Client` class (`moq-web`): call `connect`.
+
 ### Fixed
 
 - **`Session.protocol` was always empty on WebTransport (`moq-web`).** It was read when the session was made, before the handshake that sets it. It is now read from the transport, so it gives the version the server picked once `ready` resolves, as documented.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go"
+	"github.com/qumo-dev/gomoqt/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -100,7 +101,7 @@ func TestWebTransportSession_ConnContextCancelEndsSession(t *testing.T) {
 		QUICConfig: &quic.Config{EnableDatagrams: true},
 		TrackMux:   NewTrackMux(0),
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		ConnContext: func(ctx context.Context, _ StreamConn) context.Context {
+		ConnContext: func(ctx context.Context, _ transport.StreamConn) context.Context {
 			ctx, kick := context.WithCancelCause(ctx)
 			return context.WithValue(ctx, connKickKey{}, kick)
 		},

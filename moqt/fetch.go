@@ -60,18 +60,6 @@ func (r *FetchRequest) WithContext(ctx context.Context) *FetchRequest {
 	return r2
 }
 
-// Clone returns a deep copy of r with its context changed to ctx.
-// The provided ctx must be non-nil.
-func (r *FetchRequest) Clone(ctx context.Context) *FetchRequest {
-	if ctx == nil {
-		panic("nil context")
-	}
-	r2 := new(FetchRequest)
-	*r2 = *r
-	r2.ctx = ctx
-	return r2
-}
-
 type FetchHandler interface {
 	ServeFetch(w *GroupWriter, r *FetchRequest)
 }

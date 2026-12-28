@@ -309,13 +309,6 @@ func (w *TrackWriter) OpenGroupAt(ctx context.Context, seq GroupSequence) (*Grou
 	return w.openGroupWithSequence(ctx, seq)
 }
 
-// SkipGroups skips the next n group sequences without opening them.
-// This is useful when you need to intentionally create gaps in the sequence,
-// for example, when dropping groups due to packet loss or priority decisions.
-func (w *TrackWriter) SkipGroups(n uint64) {
-	w.groupSequence.Add(n)
-}
-
 func (w *TrackWriter) Context() context.Context {
 	return w.ctx
 }
@@ -342,32 +335,6 @@ func (w *TrackWriter) DropGroups(drop SubscribeDrop) error {
 	}
 
 	return w.subscribeStream.writeDrop(drop)
-}
-
-// DropNextGroups skips the next n groups and emits a SUBSCRIBE_DROP for the
-// skipped inclusive range.
-func (w *TrackWriter) DropNextGroups(n uint64, code SubscribeErrorCode) error {
-	if n == 0 {
-		return nil
-	}
-
-	for {
-		cur := w.groupSequence.Load()
-		start := GroupSequence(cur + 1)
-		end := GroupSequence(cur + n)
-
-		if end < start {
-			return fmt.Errorf("drop range overflow: start=%d end=%d", start, end)
-		}
-
-		if w.groupSequence.CompareAndSwap(cur, uint64(end)) {
-			return w.DropGroups(SubscribeDrop{
-				StartGroup: start,
-				EndGroup:   end,
-				ErrorCode:  code,
-			})
-		}
-	}
 }
 
 // TrackConfig returns the subscriber's current config. It reflects the latest

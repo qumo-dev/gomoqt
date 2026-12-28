@@ -11,6 +11,7 @@ import (
 	"github.com/qumo-dev/gomoqt/moqt/internal/qmux"
 	"github.com/qumo-dev/gomoqt/moqt/internal/quicgo"
 	"github.com/qumo-dev/gomoqt/moqt/internal/webtransportgo"
+	"github.com/qumo-dev/gomoqt/transport"
 )
 
 // Dialer is a MOQ client that can establish sessions with MOQ servers.
@@ -66,16 +67,16 @@ type Dialer struct {
 
 	// DialQUICFunc performs the QUIC handshake and establishes a connection.
 	// If nil, the default QUIC dialer is used.
-	DialQUICFunc func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error)
+	DialQUICFunc func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (transport.StreamConn, error)
 
 	// DialWebTransportFunc performs the WebTransport handshake and establishes a connection.
 	// If nil, the default dialer is used. quicConfig is the Dialer's QUICConfig.
-	DialWebTransportFunc func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error)
+	DialWebTransportFunc func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, transport.WebTransportSession, error)
 
 	// DialWebSocketFunc opens the WebSocket and starts the QMux session on
 	// it. If nil, the default dialer is used. quicConfig is the Dialer's
 	// QUICConfig.
-	DialWebSocketFunc func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error)
+	DialWebSocketFunc func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, transport.WebTransportSession, error)
 
 	// FetchHandler handles incoming fetch requests on WebTransport and
 	// WebSocket sessions. If nil, they are not handled.
@@ -171,7 +172,7 @@ func (d *Dialer) dialWebTransport(ctx context.Context, target *url.URL, mux *Tra
 
 	dial := d.DialWebTransportFunc
 	if dial == nil {
-		dial = func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
+		dial = func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, transport.WebTransportSession, error) {
 			if err := checkKeepAlive(quicConfig); err != nil {
 				return nil, nil, err
 			}
@@ -194,7 +195,7 @@ func (d *Dialer) dialWebTransport(ctx context.Context, target *url.URL, mux *Tra
 	// learns it from the request URI and this endpoint must not send a SETUP
 	// Path parameter.
 	return newSession(conn, mux, nil, d.Config, d.FetchHandler, nil, d.OnGoaway, d.Logger,
-		sessionSetup{path: target.RequestURI(), checkRedirect: d.CheckRedirect}, nil), nil
+		sessionSetup{path: target.RequestURI(), checkRedirect: d.CheckRedirect}), nil
 }
 
 // dialWebSocket establishes a new session over QMux on WebSocket. target is
@@ -206,7 +207,7 @@ func (d *Dialer) dialWebSocket(ctx context.Context, target *url.URL, mux *TrackM
 
 	dial := d.DialWebSocketFunc
 	if dial == nil {
-		dial = func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, WebTransportSession, error) {
+		dial = func(ctx context.Context, addr string, header http.Header, tlsConfig *tls.Config, quicConfig *quic.Config) (*http.Response, transport.WebTransportSession, error) {
 			if err := checkKeepAlive(quicConfig); err != nil {
 				return nil, nil, err
 			}
@@ -226,7 +227,7 @@ func (d *Dialer) dialWebSocket(ctx context.Context, target *url.URL, mux *TrackM
 	}
 
 	return newSession(conn, mux, nil, d.Config, d.FetchHandler, nil, d.OnGoaway, d.Logger,
-		sessionSetup{path: target.RequestURI(), checkRedirect: d.CheckRedirect}, nil), nil
+		sessionSetup{path: target.RequestURI(), checkRedirect: d.CheckRedirect}), nil
 }
 
 // dialQUIC establishes a new session over native QUIC by dialing the provided
@@ -252,11 +253,11 @@ func (d *Dialer) dialQUIC(ctx context.Context, addr, path string, mux *TrackMux)
 		tlsConfig.NextProtos = []string{NextProtoMOQ}
 	}
 
-	var dialFunc func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error)
+	var dialFunc func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (transport.StreamConn, error)
 	if d.DialQUICFunc != nil {
 		dialFunc = d.DialQUICFunc
 	} else {
-		dialFunc = func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (StreamConn, error) {
+		dialFunc = func(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config) (transport.StreamConn, error) {
 			if err := checkKeepAlive(quicConfig); err != nil {
 				return nil, err
 			}
@@ -274,5 +275,5 @@ func (d *Dialer) dialQUIC(ctx context.Context, addr, path string, mux *TrackMux)
 	// Native QUIC has no handshake-time request URI, so the client is the one
 	// role that conveys the request path in its own SETUP. sendPath drives that.
 	return newSession(conn, mux, nil, d.Config, d.FetchHandler, nil, d.OnGoaway, d.Logger,
-		sessionSetup{path: path, sendPath: true, checkRedirect: d.CheckRedirect}, nil), nil
+		sessionSetup{path: path, sendPath: true, checkRedirect: d.CheckRedirect}), nil
 }

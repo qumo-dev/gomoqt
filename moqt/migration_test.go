@@ -138,7 +138,7 @@ func TestDialer_Transport(t *testing.T) {
 func TestSession_AddPath_Unsupported(t *testing.T) {
 	// A WebSocket one, or one from DialQUICFunc: no QUIC connection gomoqt
 	// can reach.
-	sess := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{}, nil)
+	sess := newSession(&fakeStreamConn{}, NewTrackMux(0), nil, nil, nil, nil, nil, nil, sessionSetup{})
 	t.Cleanup(func() { _ = sess.CloseWithError(NoError, "test done") }) // not actionable: cleanup
 
 	p, err := sess.AddPath(&quic.Transport{Conn: listenLoopback(t)})
